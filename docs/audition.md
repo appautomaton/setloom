@@ -79,6 +79,12 @@ preserve contributions at their mix level. A timbre or master-processing compari
 may need matched loudness. Actual release level is another valid listening view.
 The controller does not choose among these policies.
 
+For matched-loudness preview encoding without independent solo normalization, use
+`matched_preview_gains` and `encode_aac_preview` from `setloom.audition`: measure
+the full mixes once, apply each mix's returned static gain to both that mix and
+its stems, and encode 256 kbps `.m4a` files atomically. `compact_wav_to_flac` and
+`prune_estimate_audio` manage working WAV and separation scratch after extraction.
+
 ## Preserve a song's presentation
 
 A custom template has exactly three assembly slots:
@@ -172,6 +178,11 @@ presentation change, rerun that adapter to rebuild the HTML alone:
 ```sh
 uv run --no-sync python tmp/my-song/audition/build_page.py
 ```
+
+When the user commissions a hosted Cloudflare Pages preview, stage and verify the
+referenced bundle with `scripts/publish_audition_pages.py` (`--deploy` uploads
+via `tools/cloudflare/node_modules/.bin/wrangler` using gitignored `.env.cloudflare`
+credentials and scans staged files to block credential or lossless-master leaks).
 
 ## Ownership and limits
 

@@ -20,7 +20,16 @@ Core Python tools:
 | `mido` | MIDI read and write for every part. |
 
 SoX and FFmpeg handle conversion and export. SuperCollider renders programmed
-instruments.
+instruments: enable `--group supercollider` (`supriya`) when a track synthesizes
+voices offline via `scsynth`, keeping `SynthDef` design and CC mappings in the
+track's own source and rendering a `supriya.Score` deterministically to disk.
+
+For phase-free percussion and evolving texture resynthesis from source evidence,
+`setloom.resynthesis` provides group-delay-compensated sub-band excitation,
+Mid/Side coherence reconstruction, and modal frequency tracking without copying
+source phase. `setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks
+such as macOS CoreAudio's `gs_instruments.dls` in pure Python; treat system
+General MIDI waves as a lightweight utility rather than a default orchestral sound.
 
 ## Artwork storage
 

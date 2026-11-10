@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Tests for audition media preparation, FLAC compaction, and Pages staging security."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import mido
+import numpy as np
+import pytest
+import soundfile as sf
+
+from setloom.audio import measure_loudness
+from setloom.audition import (
+    AudioOption,
+    Session,
+    build_page,
+    compact_wav_to_flac,
+    encode_aac_preview,
+    matched_preview_gains,
+    midi_lane_summary,
+    midi_notes_projection,
+    prune_estimate_audio,
+    spectral_lane_summary,
+    waveform_summary,
+)
+
+
+def _load_publish_module():
+    script = Path(__file__).resolve().parents[1] / "scripts/publish_audition_pages.py"
+    spec = importlib.util.spec_from_file_location("publish_audition_pages", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sine_stereo(amplitude: float, freq_hz: float = 220.0, duration_s: float = 2.0) -> np.ndarray:
+    sr = 44_100
+    t = np.arange(int(sr * duration_s), dtype=np.float32) / sr
+    wave = (amplitude * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
+    return np.column_stack([wave, wave])
+
+
+def test_matched_preview_gains_and_aac_encode(tmp_path: Path) -> None:
+    loud_wav = tmp_path / "loud.wav"
+    quiet_wav = tmp_path / "quiet.wav"
+    sf.write(loud_wav, _sine_stereo(0.5), 44_100, subtype="FLOAT")
+    sf.write(quiet_wav, _sine_stereo(0.125), 44_100, subtype="FLOAT")
+
+    target_lufs, gains = matched_preview_gains(
+        {"loud": loud_wav, "quiet": quiet_wav}, ceiling_lufs=-16.0, peak_headroom_db=1.5
+    )
+    assert target_lufs <= -16.0
+    assert gains["quiet"] > gains["loud"]
+
+    loud_m4a = encode_aac_preview(loud_wav, tmp_path / "audition/loud.m4a", gain_db=gains["loud"])
+    quiet_m4a = encode_aac_preview(
+        quiet_wav, tmp_path / "audition/quiet.m4a", gain_db=gains["quiet"]
+    )
+    m_loud = measure_loudness(loud_m4a)
+    m_quiet = measure_loudness(quiet_m4a)
+    assert m_loud["integrated_lufs"] is not None and m_quiet["integrated_lufs"] is not None
+    assert abs(m_loud["integrated_lufs"] - m_quiet["integrated_lufs"]) < 0.35
+
+
+def test_compact_wav_to_flac_and_prune_estimates(tmp_path: Path) -> None:
+    sub_zero = tmp_path / "stem.wav"
+    sf.write(sub_zero, _sine_stereo(0.4, duration_s=0.25), 44_100, subtype="FLOAT")
+    flac_path, err = compact_wav_to_flac(sub_zero, remove_source=True)
+    assert flac_path.is_file() and not sub_zero.is_file()
+    assert err <= 1.3e-7
+
+    hot = tmp_path / "hot.wav"
+    sf.write(hot, _sine_stereo(1.15, duration_s=0.1), 44_100, subtype="FLOAT")
+    with pytest.raises(ValueError, match="Float headroom"):
+        compact_wav_to_flac(hot, remove_source=True)
+    assert hot.is_file()
+
+    est = tmp_path / "reference-estimates/53stem"
+    est.mkdir(parents=True)
+    (est / "manifest.json").write_text('{"stems": []}\n', encoding="utf-8")
+    sf.write(est / "kick.wav", _sine_stereo(0.1, duration_s=0.05), 44_100)
+    removed = prune_estimate_audio(est.parent)
+    assert [p.name for p in removed] == ["kick.wav"]
+    assert (est / "manifest.json").is_file()
+
+
+def test_pages_staging_blocks_lossless_and_secret_leaks_and_redacts_logs(tmp_path: Path) -> None:
+    pub = _load_publish_module()
+    root = tmp_path / "song"
+    (root / "source").mkdir(parents=True)
+    (root / "source/secret-notes.json").write_text("{}", encoding="utf-8")
+
+    raw_wav = root / "render/mix.wav"
+    raw_wav.parent.mkdir(parents=True)
+    sf.write(raw_wav, _sine_stereo(0.2, duration_s=0.5), 44_100)
+    encode_aac_preview(raw_wav, root / "audio/mix.m4a")
+    build_page(root, Session("Song", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"))
+
+    fake_secret = "cf_secret_token_9876543210"
+    env_file = tmp_path / ".env.test"
+    env_file.write_text(
+        f"CLOUDFLARE_API_TOKEN={fake_secret}\nCLOUDFLARE_ACCOUNT_ID=acct_1234567890\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "publish/public"
+    receipt = pub.stage_bundle(
+        root, out_dir, project="setloom", branch="song-preview", env_file=env_file
+    )
+    assert receipt["file_count"] == 2
+    assert sorted(r["path"] for r in receipt["assets"]) == ["audio/mix.m4a", "index.html"]
+    assert not (out_dir / "source").exists()
+
+    # Injecting a credential into HTML must abort staging without leaking the secret.
+    leaked_root = tmp_path / "leaked"
+    shutil_audio = leaked_root / "audio/mix.m4a"
+    shutil_audio.parent.mkdir(parents=True)
+    shutil_audio.write_bytes((root / "audio/mix.m4a").read_bytes())
+    build_page(
+        leaked_root,
+        Session("Leaked", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"),
+        presentation={"note": fake_secret},
+    )
+    with pytest.raises(ValueError, match="Credential value detected") as exc_info:
+        pub.stage_bundle(
+            leaked_root,
+            tmp_path / "leaked-out/public",
+            project="setloom",
+            branch="bad",
+            env_file=env_file,
+        )
+    assert fake_secret not in str(exc_info.value)
+
+    # Mock Wrangler binary that echoes token in output to verify redaction.
+    fake_wrangler = tmp_path / "wrangler"
+    fake_wrangler.write_text(
+        "#!/bin/sh\n"
+        'echo "Deploying with $CLOUDFLARE_API_TOKEN to https://abc123.setloom.pages.dev"\n',
+        encoding="utf-8",
+    )
+    fake_wrangler.chmod(0o755)
+    deployed = pub.deploy_bundle(
+        out_dir,
+        env_file=env_file,
+        wrangler_bin=fake_wrangler,
+        commit_message="Test deploy",
+    )
+    assert deployed["public_url"] == "https://song-preview.setloom.pages.dev/"
+    assert deployed["deployment_url"] == "https://abc123.setloom.pages.dev/"
+    logged = (out_dir.parent / "deploy-output.txt").read_text(encoding="utf-8")
+    assert fake_secret not in logged and "[redacted]" in logged
+
+
+def test_waveform_summary_and_midi_notes_projection(tmp_path: Path) -> None:
+    wav_path = tmp_path / "tone.wav"
+    sf.write(wav_path, _sine_stereo(0.3, duration_s=1.0), 44_100)
+    m4a_path = encode_aac_preview(wav_path, tmp_path / "tone.m4a")
+    summary = waveform_summary(m4a_path, points=64)
+    assert len(summary) == 64
+    assert max(summary) == 1.0
+    assert min(summary) >= 0.0
+
+    mid_path = tmp_path / "part.mid"
+    mid = mido.MidiFile(ticks_per_beat=480)
+    tempo_track = mido.MidiTrack()
+    tempo_track.append(mido.MetaMessage("set_tempo", tempo=500_000, time=0))  # 120 BPM
+    note_track = mido.MidiTrack()
+    note_track.append(mido.Message("note_on", note=60, velocity=96, time=480))  # 0.5 s
+    note_track.append(mido.Message("note_off", note=60, velocity=0, time=480))  # 1.0 s
+    mid.tracks.extend([tempo_track, note_track])
+    mid.save(mid_path)
+
+    projected = midi_notes_projection(mid_path, grid_origin_s=0.25)
+    assert projected == [[0.75, 1.25, 60, 96]]
+
+    # Low sine (90 Hz) vs high sine (4500 Hz) classify into low vs high spectral bands.
+    low_wav = tmp_path / "sub.wav"
+    high_wav = tmp_path / "air.wav"
+    sf.write(low_wav, _sine_stereo(0.4, freq_hz=90.0, duration_s=0.5), 44_100)
+    sf.write(high_wav, _sine_stereo(0.4, freq_hz=4500.0, duration_s=0.5), 44_100)
+    low_spec = spectral_lane_summary(low_wav, points=20)
+    high_spec = spectral_lane_summary(high_wav, points=20)
+    assert low_spec["register"] == "low"
+    assert high_spec["register"] == "high"
+    assert low_spec["bins"][10][1] > 70
+    assert high_spec["bins"][10][2] > 70
+
+    midi_spec = midi_lane_summary(projected, duration_s=2.0, points=20, kind="tonal")
+    assert len(midi_spec["bins"]) == 20
+    assert any(row[0] > 0 for row in midi_spec["bins"])
+

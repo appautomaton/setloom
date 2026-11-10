@@ -2,8 +2,98 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}}</title><!-- AUDITION_STYLE --></head>
-<body><main><p class="eyebrow">SETLOOM / LISTENING ROOM</p><h1>{{TITLE}}</h1>
-<p>Choose a listening view. Switching preserves your position within its available range.</p>
-<div id="options" aria-label="Listening views"></div>
-<!-- AUDITION_AUDIO --><p id="status" role="status">Paused. Playback starts with Play.</p>
+<body><main class="room">
+  <header class="masthead">
+    <div class="masthead-primary">
+      <p id="eyebrow" class="eyebrow">SETLOOM / LISTENING ROOM</p>
+      <h1>{{TITLE}}</h1>
+      <p id="subtitle" class="subtitle" hidden></p>
+    </div>
+    <aside id="masthead-specs" class="masthead-specs" hidden>
+      <ul id="meta" class="meta-strip" hidden></ul>
+      <div id="brief" class="brief-ledger" hidden>
+        <p id="verdict" class="verdict" hidden></p>
+        <p id="question" class="question" hidden></p>
+      </div>
+    </aside>
+  </header>
+
+  <section class="transport-deck" aria-label="Playback controls">
+    <div class="transport-row">
+      <button id="play-btn" class="play-btn" type="button" aria-label="Play">
+        <svg id="icon-play" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2.5 1.7L10.3 6L2.5 10.3V1.7Z"/></svg>
+        <svg id="icon-pause" width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" hidden><rect x="2.2" y="1.8" width="2.7" height="8.4" rx="0.6"/><rect x="7.1" y="1.8" width="2.7" height="8.4" rx="0.6"/></svg>
+        <span id="play-label">Play</span>
+      </button>
+      <div class="time-block">
+        <span id="clock" class="clock">00:00.0</span>
+        <span id="total-clock" class="total-clock">/ 0:00</span>
+        <span id="bar-beat" class="bar-beat" hidden></span>
+        <span id="hover-clock" class="hover-clock" hidden></span>
+        <span id="chapter" class="chapter" hidden></span>
+      </div>
+      <div class="transport-actions">
+        <div id="editions" class="segmented-editions" role="group" aria-label="Editions" hidden></div>
+        <button id="ab-btn" class="pill-btn pill-compact" type="button" title="Flip between current and previous version (Key: A)" hidden>A/B</button>
+        <button id="loop-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" hidden>Loop</button>
+        <label class="volume-control"><span>Vol</span><input id="volume" class="studio-fader" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"></label>
+      </div>
+    </div>
+    <div id="waveform-wrap" class="waveform-wrap" hidden><canvas id="waveform" aria-label="Master spectral timeline"></canvas></div>
+    <input id="seek" class="seek-bar" type="range" min="0" max="1" step="0.05" value="0" aria-label="Seek position">
+    <div class="status-row">
+      <p id="status" role="status">Paused. Playback starts with Play.</p>
+      <details class="native-audio"><summary>Audio element</summary><!-- AUDITION_AUDIO --></details>
+    </div>
+  </section>
+
+  <section id="passages-section" class="panel-section" hidden aria-label="Musical passages">
+    <div class="section-head">
+      <h2 class="section-title">Architecture &amp; Passages</h2>
+      <p id="passage-focus" class="passage-focus"></p>
+    </div>
+    <div id="passages" class="passages-strip"></div>
+  </section>
+
+  <section id="matrix-section" class="panel-section" hidden aria-label="Spectral timeline">
+    <div class="console-bar">
+      <div class="console-left">
+        <h2 id="console-heading" class="section-title">Spectral Stems</h2>
+        <button id="full-mix-btn" class="pill-btn pill-compact" type="button" aria-pressed="true" hidden>Full mix</button>
+      </div>
+      <div class="spectral-legend" aria-label="Spectral frequency bands">
+        <span><i class="swatch swatch-low"></i>Low 20–250Hz</span>
+        <span><i class="swatch swatch-mid"></i>Mid 250–2.5k</span>
+        <span><i class="swatch swatch-high"></i>High 2.5k+</span>
+      </div>
+    </div>
+    <p id="stem-context" class="stem-context"></p>
+    <div id="stems-console" class="stems-console" role="group" aria-label="Spectral lanes"></div>
+    <div id="stems-ruler" class="stems-ruler" aria-hidden="true"></div>
+  </section>
+
+  <div id="options" class="options-bar" aria-label="Listening views"></div>
+
+  <details id="score-panel" class="score-panel" hidden>
+    <summary class="score-summary">
+      <span>MIDI Score &amp; Velocity · <strong id="score-part-title"></strong></span>
+      <span class="summary-hint">Decoupled from audio selection</span>
+    </summary>
+    <div class="score-toolbar">
+      <label>Part <select id="score-part" aria-label="Inspected MIDI part"></select></label>
+      <label>Window <select id="score-zoom" aria-label="Time window"><option value="8">8 s</option><option value="16" selected>16 s</option><option value="32">32 s</option></select></label>
+      <a id="score-midi-link" class="download-chip" download hidden>Download part MIDI</a>
+    </div>
+    <p id="score-guide" class="score-guide" hidden></p>
+    <div class="roll-wrap"><canvas id="piano-roll" aria-label="MIDI piano roll and velocity"></canvas></div>
+    <p id="note-detail" class="note-detail">Click a note capsule to inspect pitch, timing and velocity.</p>
+  </details>
+
+  <footer id="downloads-section" class="downloads-footer" hidden>
+    <div class="footer-row">
+      <div id="downloads" class="downloads-list"></div>
+      <p id="shortcuts" class="shortcuts"></p>
+    </div>
+    <p id="footnote" class="footnote" hidden></p>
+  </footer>
 </main><!-- AUDITION_PLAYER --></body></html>

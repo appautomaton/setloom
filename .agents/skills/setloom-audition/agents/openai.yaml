@@ -1,0 +1,6 @@
+interface:
+  display_name: "Setloom Audition Rooms"
+  short_description: "Build token-themed offline HTML listening rooms"
+  default_prompt: "Use $setloom-audition to design and build a directly openable local HTML audition room for this music."
+policy:
+  allow_implicit_invocation: true

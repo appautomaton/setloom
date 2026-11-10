@@ -271,3 +271,45 @@ test('back-forward cache suspension pauses without destroying the controller', a
   assert.equal(pageEvents.has('pagehide'), false);
   assert.equal(raf.size, 0);
 });
+
+test('EditionMatrix tracks asymmetric counterparts without silent substitution', async () => {
+  const {SetloomAudition, transport} = (() => {
+    const context = setup();
+    const sandbox = {globalThis: {}};
+    vm.runInNewContext(source, sandbox);
+    return {SetloomAudition: sandbox.globalThis.SetloomAudition, transport: context.transport};
+  })();
+
+  assert.equal(SetloomAudition.formatTime(125.9), '2:05');
+  assert.equal(SetloomAudition.pitchName(60), 'C4');
+  assert.equal(SetloomAudition.pitchName(61), 'C♯4');
+
+  const matrix = new SetloomAudition.EditionMatrix(transport, {
+    editions: [
+      {id: 'rev03', label: 'Revision 03', mixOption: 'one'},
+      {id: 'orig', label: 'Original', mixOption: 'two'},
+    ],
+    parts: [
+      {id: 'harmony', name: 'Harmony', options: {rev03: 'excerpt', orig: null}},
+    ],
+  });
+
+  assert.equal(matrix.edition, 'rev03');
+  assert.equal(matrix.solo, null);
+  assert.equal(matrix.available('orig', null), true);
+  assert.equal(matrix.available('orig', 'harmony'), false);
+
+  await matrix.toggleSolo('harmony');
+  assert.equal(transport.state().option, 'excerpt');
+  assert.equal(matrix.solo, 'harmony');
+  assert.equal(matrix.available('orig', matrix.solo), false);
+
+  await assert.rejects(() => matrix.selectEdition('orig'), /No matching counterpart/);
+  assert.equal(transport.state().option, 'excerpt');
+
+  await matrix.toggleSolo('harmony');
+  assert.equal(matrix.solo, null);
+  await matrix.selectEdition('orig');
+  assert.equal(transport.state().option, 'two');
+  transport.destroy();
+});

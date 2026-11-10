@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Stage and optionally deploy a local HTML audition to Cloudflare Pages.
+
+Staging copies only the assembled ``index.html`` and its referenced in-root
+assets, strips Finder ``.DS_Store`` files, enforces the 25 MiB Pages asset
+limit, rejects uncompressed audio unless explicitly allowed, and scans every
+staged file to ensure secrets from ``.env.cloudflare`` never enter a public
+bundle. Deployment is opt-in via ``--deploy`` and redacts credentials from logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024
+PAGES_MAX_FILES = 20_000
+LOSSLESS_SUFFIXES = {".wav", ".wv", ".flac", ".aif", ".aiff"}
+
+
+def _repo_root() -> Path:
+    here = Path(__file__).resolve()
+    for parent in here.parents:
+        if (parent / "pyproject.toml").is_file() and (parent / "src/setloom").is_dir():
+            return parent
+    raise RuntimeError("Could not locate Setloom repository root")
+
+
+def _sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _parse_env_file(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        cleaned = value.strip().strip("\"'")
+        if cleaned:
+            values[key.strip()] = cleaned
+    return values
+
+
+def _secret_tokens(env_values: dict[str, str]) -> list[str]:
+    return [value for value in env_values.values() if len(value) >= 8]
+
+
+def _redact(text: str, secrets: list[str]) -> str:
+    redacted = text
+    for secret in secrets:
+        if secret:
+            redacted = redacted.replace(secret, "[redacted]")
+    return redacted
+
+
+def _ensure_env_not_tracked(env_file: Path, repo: Path) -> None:
+    resolved = env_file.resolve()
+    if not resolved.is_relative_to(repo.resolve()):
+        return
+    check = subprocess.run(
+        ["git", "ls-files", "--error-unmatch", str(resolved)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode == 0:
+        raise ValueError(f"Refusing to read Git-tracked credential file: {env_file.name}")
+
+
+class _AuditionReferenceParser(HTMLParser):
+    """Collect relative HTML asset links and embedded Setloom audition payload."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_payload = False
+        self._payload_chunks: list[str] = []
+        self.links: set[str] = set()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "script" and values.get("id") == "setloom-audition-data":
+            self._in_payload = True
+        for key in ("src", "href"):
+            raw = values.get(key)
+            if not raw or raw.startswith("#"):
+                continue
+            parsed = urlsplit(raw)
+            if parsed.scheme or parsed.netloc:
+                continue
+            if parsed.path:
+                self.links.add(unquote(parsed.path))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self._in_payload = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_payload:
+            self._payload_chunks.append(data)
+
+    def option_paths(self) -> set[str]:
+        if not self._payload_chunks:
+            return set()
+        payload = json.loads("".join(self._payload_chunks))
+        options = payload.get("session", {}).get("options", [])
+        return {unquote(opt["path"]) for opt in options if opt.get("path")}
+
+
+def _contained_asset(root: Path, relative: str, *, allow_lossless: bool) -> Path:
+    rel = Path(relative)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"Public asset must stay inside audition root: {relative}")
+    resolved = (root / rel).resolve()
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        raise ValueError(f"Missing or out-of-root public asset: {relative}")
+    if not allow_lossless and resolved.suffix.lower() in LOSSLESS_SUFFIXES:
+        raise ValueError(
+            f"Refusing lossless audio in public bundle without --allow-lossless: {relative}"
+        )
+    if resolved.stat().st_size >= PAGES_MAX_FILE_BYTES:
+        raise ValueError(f"Asset exceeds Cloudflare Pages 25 MiB file limit: {relative}")
+    return resolved
+
+
+def _scan_for_secrets(public_dir: Path, secrets: list[str]) -> None:
+    secret_bytes = [s.encode("utf-8") for s in secrets]
+    if not secret_bytes:
+        return
+    for path in sorted(public_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        content = path.read_bytes()
+        for needle in secret_bytes:
+            if needle in content:
+                rel = path.relative_to(public_dir)
+                raise ValueError(f"Credential value detected inside staged asset: {rel}")
+
+
+def stage_bundle(
+    root: Path,
+    out_dir: Path,
+    *,
+    project: str,
+    branch: str,
+    env_file: Path | None = None,
+    allow_lossless: bool = False,
+    overwrite: bool = False,
+) -> dict:
+    """Stage referenced audition files into ``out_dir`` and write ``publication.json``."""
+    root = root.resolve(strict=True)
+    entry = root / "index.html"
+    if not entry.is_file():
+        raise FileNotFoundError(f"Missing audition entry page: {entry}")
+
+    parser = _AuditionReferenceParser()
+    parser.feed(entry.read_text(encoding="utf-8"))
+    required = {"index.html", *parser.links, *parser.option_paths()}
+    if len(required) > PAGES_MAX_FILES:
+        raise ValueError("Bundle exceeds Cloudflare Pages 20,000-file limit")
+
+    sources = {
+        rel: _contained_asset(root, rel, allow_lossless=allow_lossless)
+        for rel in sorted(required)
+    }
+
+    secrets: list[str] = []
+    if env_file is not None and env_file.is_file():
+        secrets = _secret_tokens(_parse_env_file(env_file))
+
+    out_dir = out_dir.resolve()
+    if out_dir == root or root.is_relative_to(out_dir):
+        raise ValueError("Staging output directory must be separate from the audition root")
+    if out_dir.exists():
+        if not overwrite:
+            raise FileExistsError(f"{out_dir} already exists; pass --overwrite to replace it")
+        shutil.rmtree(out_dir)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    for relative, source in sources.items():
+        destination = out_dir / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        src_hash = _sha256(source)
+        dst_hash = _sha256(destination)
+        if src_hash != dst_hash:
+            raise ValueError(f"Staged copy hash mismatch: {relative}")
+        rows.append({"path": relative, "bytes": destination.stat().st_size, "sha256": dst_hash})
+
+    for ds_store in out_dir.rglob(".DS_Store"):
+        ds_store.unlink()
+
+    _scan_for_secrets(out_dir, secrets)
+
+    receipt = {
+        "project": project,
+        "branch": branch,
+        "public_url": f"https://{branch}.{project}.pages.dev/",
+        "file_count": len(rows),
+        "total_bytes": sum(row["bytes"] for row in rows),
+        "largest_file_bytes": max(row["bytes"] for row in rows),
+        "assets": rows,
+    }
+    manifest_path = out_dir.parent / "publication.json"
+    manifest_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return receipt
+
+
+def deploy_bundle(
+    out_dir: Path,
+    *,
+    env_file: Path,
+    wrangler_bin: Path,
+    commit_message: str,
+    repo: Path | None = None,
+) -> dict:
+    """Verify staged ``publication.json`` and deploy via local Wrangler with log redaction."""
+    out_dir = out_dir.resolve(strict=True)
+    manifest_path = out_dir.parent / "publication.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing publication manifest: {manifest_path}")
+    if repo is not None:
+        _ensure_env_not_tracked(env_file, repo)
+
+    credentials = _parse_env_file(env_file)
+    token = credentials.get("CLOUDFLARE_API_TOKEN", "")
+    account = credentials.get("CLOUDFLARE_ACCOUNT_ID", "")
+    if not token or not account:
+        raise ValueError("Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in env file")
+    secrets = _secret_tokens(credentials)
+
+    for ds_store in out_dir.rglob(".DS_Store"):
+        ds_store.unlink()
+
+    publication = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected = {row["path"]: row["sha256"] for row in publication["assets"]}
+    actual = {str(p.relative_to(out_dir)) for p in out_dir.rglob("*") if p.is_file()}
+    if actual != set(expected):
+        raise ValueError("Staged directory contents do not match publication.json")
+    for relative in sorted(actual):
+        if _sha256(out_dir / relative) != expected[relative]:
+            raise ValueError(f"Staged asset hash changed since staging: {relative}")
+
+    _scan_for_secrets(out_dir, secrets)
+
+    if not wrangler_bin.is_file():
+        raise FileNotFoundError(f"Local Wrangler binary not found: {wrangler_bin}")
+
+    environment = os.environ.copy()
+    environment.update(
+        CLOUDFLARE_API_TOKEN=token,
+        CLOUDFLARE_ACCOUNT_ID=account,
+        WRANGLER_SEND_METRICS="false",
+        CI="true",
+        WRANGLER_LOG_PATH=str(out_dir.parent / "wrangler.log"),
+    )
+    project = publication["project"]
+    branch = publication["branch"]
+    result = subprocess.run(
+        [
+            str(wrangler_bin),
+            "pages",
+            "deploy",
+            str(out_dir),
+            "--project-name",
+            project,
+            "--branch",
+            branch,
+            "--commit-dirty=true",
+            "--commit-message",
+            commit_message,
+        ],
+        cwd=out_dir.parent,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    log_path = out_dir.parent / "wrangler.log"
+    if log_path.is_file():
+        log_path.write_text(_redact(log_path.read_text(errors="ignore"), secrets), encoding="utf-8")
+
+    output = _redact(result.stdout + result.stderr, secrets)
+    (out_dir.parent / "deploy-output.txt").write_text(output, encoding="utf-8")
+    if result.returncode != 0:
+        raise RuntimeError(f"Wrangler deploy failed (exit {result.returncode}):\n{output}")
+
+    urls = re.findall(rf"https://[a-z0-9-]+\.{re.escape(project)}\.pages\.dev", output)
+    public_url = f"https://{branch}.{project}.pages.dev/"
+    unique_urls = [u for u in urls if u.rstrip("/") != public_url.rstrip("/")]
+    receipt = {
+        "project": project,
+        "branch": branch,
+        "public_url": public_url,
+        "deployment_url": unique_urls[-1] + "/" if unique_urls else None,
+        "file_count": len(expected),
+        "total_bytes": publication["total_bytes"],
+    }
+    (out_dir.parent / "deployment.json").write_text(
+        json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
+    )
+    return receipt
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo = _repo_root()
+    parser = argparse.ArgumentParser(description="Stage or deploy a Setloom HTML audition to Pages")
+    parser.add_argument("--root", required=True, type=Path, help="audition root containing index.html")
+    parser.add_argument("--out", required=True, type=Path, help="staging public/ directory")
+    parser.add_argument("--branch", required=True, help="Cloudflare Pages branch / subdomain slug")
+    parser.add_argument("--project", default="setloom", help="Cloudflare Pages project name")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=repo / ".env.cloudflare",
+        help="gitignored Cloudflare credentials file (default: .env.cloudflare)",
+    )
+    parser.add_argument(
+        "--wrangler",
+        type=Path,
+        default=repo / "tools/cloudflare/node_modules/.bin/wrangler",
+        help="local Wrangler CLI binary",
+    )
+    parser.add_argument("--allow-lossless", action="store_true", help="allow lossless audio in bundle")
+    parser.add_argument("--overwrite", action="store_true", help="replace an existing staging folder")
+    parser.add_argument("--deploy", action="store_true", help="deploy after staging verification")
+    parser.add_argument(
+        "--commit-message",
+        default="Publish Setloom HTML audition",
+        help="Pages deployment commit message",
+    )
+    args = parser.parse_args(argv)
+
+    if args.env_file.is_file():
+        _ensure_env_not_tracked(args.env_file, repo)
+
+    staged = stage_bundle(
+        args.root,
+        args.out,
+        project=args.project,
+        branch=args.branch,
+        env_file=args.env_file,
+        allow_lossless=args.allow_lossless,
+        overwrite=args.overwrite,
+    )
+    if not args.deploy:
+        print(
+            json.dumps(
+                {k: staged[k] for k in ("public_url", "file_count", "total_bytes", "largest_file_bytes")},
+                indent=2,
+            )
+        )
+        return 0
+
+    deployed = deploy_bundle(
+        args.out,
+        env_file=args.env_file,
+        wrangler_bin=args.wrangler,
+        commit_message=args.commit_message,
+        repo=repo,
+    )
+    print(json.dumps(deployed, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

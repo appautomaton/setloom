@@ -21,6 +21,7 @@ __pycache__/
 node_modules/
 dist/
 build/
+/tools/cloudflare/
 
 # Machine-local material: corpus audio (copyrighted, never committed),
 # retained reconstructions, candidates and release packages.
