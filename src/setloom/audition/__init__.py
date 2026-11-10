@@ -14,11 +14,24 @@ from .projections import (
     spectral_lane_summary,
     waveform_summary,
 )
+from .studio import (
+    EditionSpec,
+    PassageSpec,
+    PartSpec,
+    build_studio_from_spec,
+    build_studio_page,
+    write_redirect_page,
+)
 
 __all__ = [
     "AudioOption",
+    "EditionSpec",
+    "PartSpec",
+    "PassageSpec",
     "Session",
     "build_page",
+    "build_studio_from_spec",
+    "build_studio_page",
     "compact_wav_to_flac",
     "encode_aac_preview",
     "matched_preview_gains",
@@ -27,4 +40,5 @@ __all__ = [
     "prune_estimate_audio",
     "spectral_lane_summary",
     "waveform_summary",
+    "write_redirect_page",
 ]

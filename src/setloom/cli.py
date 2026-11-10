@@ -3,8 +3,8 @@
 
 Commands: ``play`` (audition audio), ``inspect``
 (waveform/spectrum/spectrogram plots), ``transcribe`` (audio-to-MIDI notes),
-and ``separate`` (reference estimates). Musical composition lives in per-track
-code, not in this harness.
+``separate`` (reference estimates), and ``audition`` (offline HTML listening
+room assembly). Musical composition lives in per-track code, not in this harness.
 """
 
 import argparse
@@ -45,6 +45,83 @@ def _cmd_play(args: argparse.Namespace) -> int:
         return 1
     print(f"playing: {audio}")
     return subprocess.run([player, str(audio)]).returncode
+
+
+def _cmd_audition_build(args: argparse.Namespace) -> int:
+    import runpy
+
+    from setloom.audition.studio import build_studio_from_spec
+
+    target = Path(args.target).resolve()
+    try:
+        if target.is_file() and target.suffix == ".json":
+            out = build_studio_from_spec(target)
+            print(out)
+            return 0
+        if target.is_file() and target.suffix == ".py":
+            runpy.run_path(str(target), run_name="__main__")
+            return 0
+        if target.is_dir():
+            for spec_rel in ("audition/studio.json", "studio.json"):
+                spec = target / spec_rel
+                if spec.is_file():
+                    out = build_studio_from_spec(spec, root=target)
+                    print(out)
+                    return 0
+            script = target / "audition/build_page.py"
+            if script.is_file():
+                runpy.run_path(str(script), run_name="__main__")
+                return 0
+        print(
+            f"audition build failed: no studio.json or audition/build_page.py in {args.target}",
+            file=sys.stderr,
+        )
+        return 1
+    except Exception as exc:
+        print(f"audition build failed: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_audition_verify(args: argparse.Namespace) -> int:
+    import json
+    import re
+    from urllib.parse import unquote
+
+    from setloom.audition.page import CONTROLLER_VERSION, _local_file, _LocalPage
+
+    target = Path(args.target).resolve()
+    page = target / "index.html" if target.is_dir() else target
+    if not page.is_file():
+        print(f"audition verify failed: missing {page}", file=sys.stderr)
+        return 1
+    root = page.parent
+    try:
+        content = page.read_text(encoding="utf-8")
+        checker = _LocalPage(root)
+        checker.feed(content)
+        checker.close()
+        match = re.search(
+            r'<script id="setloom-audition-data" type="application/json">(.*?)</script>',
+            content,
+            flags=re.S,
+        )
+        if match is None:
+            raise ValueError("missing #setloom-audition-data JSON payload")
+        payload = json.loads(match.group(1))
+        if payload.get("controller_version") != CONTROLLER_VERSION:
+            raise ValueError(f"unexpected controller_version: {payload.get('controller_version')}")
+        opts = payload.get("session", {}).get("options", [])
+        if not opts:
+            raise ValueError("session has no audio options")
+        for opt in opts:
+            _local_file(root, unquote(opt["path"]))
+        for exp_path in payload.get("exports", {}):
+            _local_file(root, exp_path)
+    except Exception as exc:
+        print(f"audition verify failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"verified: {page} ({len(opts)} audio options)")
+    return 0
 
 
 def _cmd_transcribe(args: argparse.Namespace) -> int:
@@ -205,6 +282,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep bends on overlapping notes (writes one MIDI track per pitch)",
     )
     p_transcribe.set_defaults(func=_cmd_transcribe)
+
+    p_audition = sub.add_parser(
+        "audition",
+        help="build or verify self-contained offline HTML listening rooms",
+    )
+    aud_sub = p_audition.add_subparsers(dest="audition_command", required=True)
+    p_aud_build = aud_sub.add_parser(
+        "build",
+        help="compile a studio.json manifest or run a track's audition/build_page.py",
+    )
+    p_aud_build.add_argument(
+        "target",
+        help="track directory or path to studio.json / build_page.py",
+    )
+    p_aud_build.set_defaults(func=_cmd_audition_build)
+
+    p_aud_verify = aud_sub.add_parser(
+        "verify",
+        help="verify an assembled index.html has valid local assets and zero external dependencies",
+    )
+    p_aud_verify.add_argument("target", help="track directory or assembled index.html")
+    p_aud_verify.set_defaults(func=_cmd_audition_verify)
 
     return parser
 

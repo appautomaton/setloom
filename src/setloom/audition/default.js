@@ -519,8 +519,11 @@
     for (const item of downloads) {
       const a = document.createElement('a');
       a.className = 'download-chip';
-      a.href = encodeURI(item.path);
-      a.download = item.filename || item.path.split('/').at(-1);
+      const href = item.href || item.path;
+      a.href = encodeURI(href);
+      if (!item.href && !href.endsWith('.html')) {
+        a.download = item.filename || href.split('/').at(-1);
+      }
       a.textContent = item.label;
       $('downloads').appendChild(a);
     }

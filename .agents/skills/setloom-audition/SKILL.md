@@ -23,16 +23,19 @@ only on user action; building or styling a page never resets a listening verdict
   `midi_lane_summary` for MIDI-only parts) that shows frequency register, entrances,
   and live playback progress. Surface prose part descriptions on hover/solo in one
   contextual line rather than stacking multi-line cards.
-- Start with the progressive-disclosure studio room (`build_page` + `presentation`
-  schema + song tokens). Introduce a custom `audition/index.html.in` template only
-  when the musical brief calls for a bespoke spatial or visual form, still reusing
-  `SetloomAudition` primitives (`Transport`, `EditionMatrix`, `mountStemConsole`,
-  `mountWaveform`, `mountPianoRoll`, `bindDownloads`, `bindKeyboard`).
+- Start with the declarative studio compiler (`build_studio_page` / `setloom audition build`
+  with `EditionSpec`, `PartSpec`, `PassageSpec`, and song tokens), or low-level
+  `build_page` when custom `presentation` keys are needed. Introduce a custom
+  `audition/index.html.in` template only when the musical brief calls for a bespoke
+  spatial or visual form, still reusing `SetloomAudition` primitives (`Transport`,
+  `EditionMatrix`, `mountStemConsole`, `mountWaveform`, `mountPianoRoll`,
+  `bindDownloads`, `bindKeyboard`).
 - Expose true option availability across editions. Disable missing counterparts with
   a clear explanation; never silently substitute a full mix or unrelated file.
 - Project waveforms (`waveform_summary`) and compact MIDI tuples
   (`midi_notes_projection`) at build time. Keep each song's adapter reproducible at
-  `<song>/audition/build_page.py`.
+  `<song>/audition/build_page.py` or `<song>/audition/studio.json`, and verify with
+  `setloom audition verify <song>`.
 
 Read only what the current task needs:
 

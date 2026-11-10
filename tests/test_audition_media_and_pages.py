@@ -14,8 +14,13 @@ import soundfile as sf
 from setloom.audio import measure_loudness
 from setloom.audition import (
     AudioOption,
+    EditionSpec,
+    PartSpec,
+    PassageSpec,
     Session,
     build_page,
+    build_studio_from_spec,
+    build_studio_page,
     compact_wav_to_flac,
     encode_aac_preview,
     matched_preview_gains,
@@ -25,6 +30,7 @@ from setloom.audition import (
     spectral_lane_summary,
     waveform_summary,
 )
+from setloom.cli import main as cli_main
 
 
 def _load_publish_module():
@@ -191,4 +197,73 @@ def test_waveform_summary_and_midi_notes_projection(tmp_path: Path) -> None:
     midi_spec = midi_lane_summary(projected, duration_s=2.0, points=20, kind="tonal")
     assert len(midi_spec["bins"]) == 20
     assert any(row[0] > 0 for row in midi_spec["bins"])
+
+
+def test_declarative_studio_compiler_and_cli_subcommands(tmp_path: Path) -> None:
+    import json
+
+    root = tmp_path / "study"
+    (root / "audio").mkdir(parents=True)
+    (root / "source/midi").mkdir(parents=True)
+
+    sf.write(root / "audio/rev2.wav", _sine_stereo(0.35, freq_hz=220.0, duration_s=1.0), 44_100)
+    sf.write(root / "audio/rev1.wav", _sine_stereo(0.30, freq_hz=110.0, duration_s=1.0), 44_100)
+    sf.write(root / "audio/lead.wav", _sine_stereo(0.25, freq_hz=880.0, duration_s=1.0), 44_100)
+
+    mid = mido.MidiFile(ticks_per_beat=480)
+    tr = mido.MidiTrack()
+    tr.append(mido.MetaMessage("set_tempo", tempo=500_000, time=0))
+    tr.append(mido.Message("note_on", note=69, velocity=100, time=0))
+    tr.append(mido.Message("note_off", note=69, velocity=0, time=480))
+    mid.tracks.append(tr)
+    mid.save(root / "source/midi/lead.mid")
+
+    page = build_studio_page(
+        root,
+        title="Studio Compiler Study",
+        editions=[
+            EditionSpec("rev2", "Revision 02", "audio/rev2.wav"),
+            EditionSpec("rev1", "Revision 01", "audio/rev1.wav"),
+        ],
+        parts=[
+            PartSpec(
+                id="lead",
+                name="Lead",
+                role="Upper call",
+                stems={"rev2": "audio/lead.wav", "rev1": None},
+                midi="source/midi/lead.mid",
+                change="new",
+            )
+        ],
+        passages=[PassageSpec("open", "Opening", 0.0, 1.0, "Lead entry", "lead")],
+        bpm=120.0,
+        tokens={"paper": "#0a0d12", "accent": "#d9a76a"},
+        downloads=[{"label": "Lead MIDI", "path": "source/midi/lead.mid"}],
+        redirects=["audition/index.html"],
+    )
+    assert page == root / "index.html"
+    assert (root / "audition/index.html").is_file()
+    assert cli_main(["audition", "verify", str(root)]) == 0
+
+    # JSON spec compilation via CLI `setloom audition build`
+    spec_path = root / "audition/studio.json"
+    spec_path.write_text(
+        json.dumps(
+            {
+                "title": "JSON Spec Study",
+                "bpm": 124.0,
+                "editions": [
+                    {"id": "rev2", "label": "Revision 02", "mix_path": "audio/rev2.wav"},
+                    {"id": "rev1", "label": "Revision 01", "mix_path": "audio/rev1.wav"},
+                ],
+                "tokens": {"paper": "#101418"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli_main(["audition", "build", str(root)]) == 0
+    assert "JSON Spec Study" in (root / "index.html").read_text(encoding="utf-8")
+    assert cli_main(["audition", "verify", str(root / "index.html")]) == 0
+    assert build_studio_from_spec(spec_path) == root / "index.html"
+
 

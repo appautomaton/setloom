@@ -26,10 +26,13 @@ does not load the player or its data. When replacing an already shared template
 URL, retain a small redirect page with a manual link to the root entry; keep that
 compatibility page separate from the template passed to `build_page`.
 
-Before delivery, run the song's page builder and share its returned entry path.
-Check resource assembly and playback logic separately from actual browser use;
-if browser verification is unavailable, state that limit. Rebuilding HTML alone
-does not require a new audio render or a server.
+Before delivery, run `setloom audition build <track>` (which executes `audition/studio.json`
+or `audition/build_page.py`) and `setloom audition verify <track>`, then share the
+returned root `index.html` path. Standard multi-version and stem rooms can use the
+declarative `build_studio_page` compiler (`EditionSpec`, `PartSpec`, `PassageSpec`)
+instead of hand-wiring projections and redirects. Check resource assembly and playback
+logic separately from actual browser use; if browser verification is unavailable,
+state that limit. Rebuilding HTML alone does not require a new audio render or a server.
 
 ## A minimal page
 
