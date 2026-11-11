@@ -375,3 +375,283 @@ def synthesize_modal_resonators(
     if not np.isfinite(output).all():
         raise ValueError("Non-finite modal resonator synthesis output")
     return output
+
+
+DEFAULT_CONSONANT_BANDS_HZ: tuple[tuple[float, float], ...] = (
+    (1600.0, 2600.0),
+    (2600.0, 3900.0),
+    (3900.0, 5600.0),
+    (5600.0, 8000.0),
+    (8000.0, 11500.0),
+)
+
+
+def extract_unvoiced_articulation(
+    vocal_audio: np.ndarray,
+    phrases: Sequence[Mapping[str, Any]],
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    bands_hz: Sequence[tuple[float, float]] = DEFAULT_CONSONANT_BANDS_HZ,
+    pre_phrase_s: float = 0.095,
+    post_phrase_s: float = 0.120,
+    hop_samples: int = 256,
+    nperseg: int = 1024,
+) -> dict[str, Any]:
+    """Extract phase-free unvoiced consonant & aspiration band envelopes.
+
+    Separates transient sibilants/plosives (``/s/``, ``/t/``, ``/k/``, ``/f/``,
+    ``/ʃ/``) from pitched vowel harmonics using off-peak spectral-floor medians
+    and the high-to-low energy ratio, gated strictly to ``[phrase.start - pre,
+    phrase.end + post]`` so inter-phrase instrumental bleed is suppressed.
+    No source waveform samples or STFT phases are retained.
+    """
+    mono = np.asarray(vocal_audio, dtype=np.float64)
+    if mono.ndim == 2:
+        mono = mono.mean(axis=1)
+    if mono.ndim != 1:
+        raise ValueError("Expected 1D mono or 2D stereo vocal audio")
+
+    freqs, times, stft_z = signal.stft(
+        mono,
+        fs=sample_rate,
+        nperseg=nperseg,
+        noverlap=nperseg - hop_samples,
+        nfft=2048,
+    )
+    power = np.abs(stft_z) ** 2
+
+    voiced_band = (freqs >= 130.0) & (freqs < 1500.0)
+    upper_band = (freqs >= 2600.0) & (freqs < 11000.0)
+    voiced_rms = np.sqrt(np.sum(power[voiced_band], axis=0))
+    upper_rms = np.sqrt(np.sum(power[upper_band], axis=0))
+
+    # Unvoiced dominance rises sharply during sibilants/plosives where F0 drops
+    # or upper fricative turbulence exceeds lower vowel body; stays near zero
+    # during sustained vowels so no constant broadband hiss coats sung tones.
+    hf_ratio = upper_rms / np.maximum(voiced_rms, 1e-4)
+    unvoiced_weight = np.clip((hf_ratio - 0.52) / 1.10, 0.0, 1.0)
+    # Also capture crisp positive HF onset transients (plosives /t/, /k/, /d/).
+    hf_flux = np.maximum(np.diff(upper_rms, prepend=upper_rms[:1]), 0.0)
+    flux_norm = hf_flux / max(float(np.percentile(hf_flux, 99.3)), 1e-6)
+    articulation_drive = np.clip(np.maximum(unvoiced_weight, 0.90 * np.clip(flux_norm - 0.18, 0.0, 1.0)), 0.0, 1.0)
+
+    phrase_gate = np.zeros(len(times), dtype=np.float64)
+    for ph in phrases:
+        a = float(ph["start"]) - pre_phrase_s
+        b = float(ph["end"]) + post_phrase_s
+        mask = (times >= a - 0.03) & (times <= b + 0.03)
+        if not mask.any():
+            continue
+        t_sub = times[mask]
+        fade_in = np.clip((t_sub - (a - 0.03)) / 0.03, 0.0, 1.0)
+        fade_out = np.clip(((b + 0.03) - t_sub) / 0.04, 0.0, 1.0)
+        phrase_gate[mask] = np.maximum(phrase_gate[mask], fade_in * fade_out)
+
+    band_envelopes: list[np.ndarray] = []
+    scale_factor = 2.0 / 1.5 * (nperseg / 2048.0)
+    for lo, hi in bands_hz:
+        bmask = (freqs >= lo) & (freqs < min(hi, 0.48 * sample_rate))
+        if not bmask.any():
+            band_envelopes.append(np.zeros(len(times), dtype=np.float32))
+            continue
+        # 60th-percentile across the band captures broadband fricative energy
+        # while rejecting isolated narrowband harmonic spikes.
+        floor_power = np.percentile(power[bmask], 60.0, axis=0) / np.log(2.0)
+        amp = np.sqrt(np.maximum(floor_power * np.sum(bmask) * scale_factor, 0.0))
+        shaped = ndimage.gaussian_filter1d(amp * articulation_drive * phrase_gate, 0.85)
+        band_envelopes.append(shaped.astype(np.float32))
+
+    return {
+        "sample_rate": int(sample_rate),
+        "times_s": times.astype(np.float32),
+        "bands_hz": np.asarray(bands_hz, dtype=np.float32),
+        "envelopes": np.asarray(band_envelopes, dtype=np.float32),
+        "unvoiced_weight": (articulation_drive * phrase_gate).astype(np.float32),
+    }
+
+
+def synthesize_unvoiced_articulation(
+    articulation: Mapping[str, Any],
+    *,
+    duration_s: float,
+    gain: float = 1.0,
+    stereo_width: float = 0.18,
+    seed: int = 1301,
+) -> np.ndarray:
+    """Synthesize stereo consonant & breath articulation from phase-free band envelopes."""
+    sample_rate = int(articulation.get("sample_rate", DEFAULT_SAMPLE_RATE))
+    frames = round(duration_s * sample_rate)
+    if frames <= 0:
+        return np.zeros((0, 2), dtype=np.float32)
+
+    times_s = np.asarray(articulation["times_s"], dtype=np.float64)
+    bands_hz = np.asarray(articulation["bands_hz"], dtype=np.float64)
+    envelopes = np.asarray(articulation["envelopes"], dtype=np.float64)
+
+    rng = np.random.default_rng(seed)
+    mid = np.zeros(frames, dtype=np.float64)
+    side = np.zeros(frames, dtype=np.float64)
+    pad = round(0.05 * sample_rate)
+    chunk = sample_rate * 16
+
+    sos_bank = []
+    for lo, hi in bands_hz:
+        hi_clamped = min(float(hi), 0.475 * sample_rate)
+        sos_bank.append(
+            signal.butter(3, [float(lo), hi_clamped], btype="bandpass", fs=sample_rate, output="sos")
+        )
+
+    for b_idx, sos in enumerate(sos_bank):
+        env = envelopes[b_idx] * float(gain)
+        if float(env.max()) < 1e-7:
+            continue
+        for a in range(0, frames, chunk):
+            b = min(frames, a + chunk)
+            n = b - a
+            t = np.arange(a, b, dtype=np.float64) / sample_rate
+            amp = np.interp(t, times_s, env, left=0.0, right=0.0)
+            if float(amp.max()) < 1e-7:
+                continue
+            w_mid = signal.sosfilt(sos, rng.standard_normal(n + pad))[pad:]
+            w_mid /= max(float(np.sqrt(np.mean(w_mid * w_mid))), 1e-9)
+            mid[a:b] += w_mid * amp
+            if stereo_width > 0:
+                w_side = signal.sosfilt(sos, rng.standard_normal(n + pad))[pad:]
+                w_side /= max(float(np.sqrt(np.mean(w_side * w_side))), 1e-9)
+                side[a:b] += w_side * amp * float(stereo_width)
+
+    out = np.column_stack([mid + side, mid - side]).astype(np.float32)
+    return out
+
+
+def author_instrumental_pitch_curve(
+    notes: Sequence[Mapping[str, Any]],
+    phrases: Sequence[Mapping[str, Any]],
+    times_s: np.ndarray,
+    *,
+    source_pitch_times_s: np.ndarray | None = None,
+    source_pitch_midi: np.ndarray | None = None,
+    scoop_semitones: float = 0.65,
+    scoop_seconds: float = 0.055,
+    glide_seconds: float = 0.038,
+    vibrato_delay_s: float = 0.24,
+    vibrato_rise_s: float = 0.22,
+    vibrato_depth_semitones: float = 0.16,
+    vibrato_rate_hz: float = 5.35,
+) -> np.ndarray:
+    """Author an idiomatic wind/brass continuous pitch curve from discrete note events.
+
+    Replaces uncanny syllable-level speech dips/jitters with stable equal-tempered
+    note centres (verified against ``source_pitch_midi`` medians when provided so
+    tracker half-step mis-quantizations are corrected to the song's true scale),
+    graceful phrase-opening scoops, smooth legato portamento, and delayed vibrato.
+    """
+    t = np.asarray(times_s, dtype=np.float64)
+    ordered = sorted(notes, key=lambda n: (float(n["start"]), int(n["pitch"])))
+    if not ordered:
+        return np.full(len(t), 60.0, dtype=np.float32)
+
+    def _resolved_pitch(note: Mapping[str, Any]) -> float:
+        raw_p = float(note["pitch"])
+        if source_pitch_times_s is None or source_pitch_midi is None:
+            return raw_p
+        ns, ne = float(note["start"]), float(note["end"])
+        margin = min(0.025, max(0.0, (ne - ns) * 0.2))
+        m = (source_pitch_times_s >= ns + margin) & (source_pitch_times_s <= ne - margin)
+        if not np.any(m):
+            m = (source_pitch_times_s >= ns) & (source_pitch_times_s <= ne)
+        if not np.any(m):
+            return raw_p
+        med = float(np.median(source_pitch_midi[m]))
+        # Snap to the nearest integer MIDI semitone supported by actual sung F0
+        # if the note's stored integer is > 0.44 semitones off!
+        if abs(med - raw_p) > 0.44:
+            return float(np.rint(med))
+        return raw_p
+
+    resolved_notes = [{**dict(n), "resolved_pitch": _resolved_pitch(n)} for n in ordered]
+    curve = np.zeros(len(t), dtype=np.float64)
+    starts = np.asarray([float(n["start"]) for n in resolved_notes])
+    pitches = np.asarray([float(n["resolved_pitch"]) for n in resolved_notes])
+    nearest_idx = np.clip(np.searchsorted(starts, t, side="right") - 1, 0, len(resolved_notes) - 1)
+    curve[:] = pitches[nearest_idx]
+
+    for ph in phrases:
+        p_start, p_end = float(ph["start"]), float(ph["end"])
+        p_notes = [
+            n
+            for n in resolved_notes
+            if float(n["end"]) > p_start + 1e-3 and float(n["start"]) < p_end - 1e-3
+        ]
+        if not p_notes:
+            continue
+
+        # Merge micro-retriggers of the exact same pitch separated by < 95 ms
+        # AND absorb ultra-short (< 175 ms) 1-semitone consonant dip fragments
+        # into the sustained arrival note so brass doesn't stutter on diction!
+        merged: list[dict[str, float]] = []
+        for idx_n, n in enumerate(p_notes):
+            ns, ne, npitch = float(n["start"]), float(n["end"]), float(n["resolved_pitch"])
+            if merged and abs(merged[-1]["pitch"] - npitch) < 0.01 and (ns - merged[-1]["end"]) < 0.095:
+                merged[-1]["end"] = max(merged[-1]["end"], ne)
+                continue
+            # Check if this is a tiny < 0.16s consonant neighbor right before a longer target note
+            if idx_n + 1 < len(p_notes):
+                nxt = p_notes[idx_n + 1]
+                nxt_p = float(nxt["resolved_pitch"])
+                if (ne - ns) < 0.165 and (float(nxt["start"]) - ne) < 0.03 and (float(nxt["end"]) - float(nxt["start"])) >= 0.30 and abs(nxt_p - npitch) == 1.0:
+                    # Treat as an expressive pickup scoop into nxt rather than a stepped half-step!
+                    npitch = nxt_p
+            merged.append({"start": ns, "end": ne, "pitch": npitch})
+        # Second pass merge after absorbing 1-semitone diction pickups
+        compact: list[dict[str, float]] = []
+        for seg in merged:
+            if compact and abs(compact[-1]["pitch"] - seg["pitch"]) < 0.01 and (seg["start"] - compact[-1]["end"]) < 0.05:
+                compact[-1]["end"] = max(compact[-1]["end"], seg["end"])
+            else:
+                compact.append(seg)
+        merged = compact
+
+        for idx, seg in enumerate(merged):
+            ns, ne, target_pitch = seg["start"], seg["end"], seg["pitch"]
+            dur = ne - ns
+            next_start = merged[idx + 1]["start"] if idx + 1 < len(merged) else p_end + 0.05
+            mask = (t >= ns) & (t < next_start)
+            if not mask.any():
+                continue
+            lt = t[mask] - ns
+            seg_pitch = np.full(len(lt), target_pitch, dtype=np.float64)
+
+            if idx == 0 or (ns - merged[idx - 1]["end"]) >= 0.14:
+                # Phrase or post-breath entrance: subtle upward jazz/soul scoop.
+                sc_dur = min(scoop_seconds, max(0.025, dur * 0.35))
+                u = np.clip(lt / sc_dur, 0.0, 1.0)
+                ease = 1.0 - (u * u * (3.0 - 2.0 * u))
+                seg_pitch -= scoop_semitones * ease
+            else:
+                # Connected legato interval: smooth slide from previous pitch.
+                prev_pitch = merged[idx - 1]["pitch"]
+                delta = prev_pitch - target_pitch
+                if abs(delta) > 0.01:
+                    gl_dur = min(glide_seconds, max(0.018, dur * 0.32))
+                    u = np.clip(lt / gl_dur, 0.0, 1.0)
+                    ease = 1.0 - (u * u * (3.0 - 2.0 * u))
+                    seg_pitch += delta * ease
+
+            # Delayed expressive vibrato on sustained notes (> vibrato_delay_s).
+            if dur > vibrato_delay_s + 0.08:
+                vib_env = np.clip((lt - vibrato_delay_s) / vibrato_rise_s, 0.0, 1.0)
+                # Taper vibrato slightly right before next note change.
+                tail_taper = np.clip((dur - lt) / 0.045, 0.0, 1.0)
+                vib = (
+                    vibrato_depth_semitones
+                    * vib_env
+                    * tail_taper
+                    * np.sin(2.0 * np.pi * vibrato_rate_hz * (lt - vibrato_delay_s))
+                )
+                seg_pitch += vib
+
+            curve[mask] = seg_pitch
+
+    return curve.astype(np.float32)
+

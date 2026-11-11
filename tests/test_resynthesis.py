@@ -9,9 +9,12 @@ from scipy import signal
 from setloom.resynthesis import (
     analyze_band_excitation,
     analyze_modal_resonators,
+    author_instrumental_pitch_curve,
+    extract_unvoiced_articulation,
     sos_group_delay_samples,
     synthesize_band_excitation,
     synthesize_modal_resonators,
+    synthesize_unvoiced_articulation,
 )
 
 
@@ -82,3 +85,37 @@ def test_modal_resonators_track_mode_frequency_and_synthesize_cleanly() -> None:
     assert rendered.shape == stereo.shape
     assert np.isfinite(rendered).all()
     assert float(np.sqrt(np.mean(rendered[int(0.05 * sr) : int(0.25 * sr)] ** 2))) > 0.01
+
+
+def test_unvoiced_articulation_extracts_sibilants_and_instrumental_pitch_merges_syllables() -> None:
+    sr = 44_100
+    duration_s = 1.0
+    t = np.arange(int(sr * duration_s)) / sr
+    rng = np.random.default_rng(42)
+
+    # 0.12–0.22s: unvoiced sibilant burst (5–8 kHz); 0.22–0.75s: pure 220 Hz vowel.
+    sos_sib = signal.butter(3, [5000.0, 8000.0], btype="bandpass", fs=sr, output="sos")
+    sib = signal.sosfilt(sos_sib, rng.standard_normal(len(t))) * 0.30 * ((t >= 0.12) & (t < 0.22))
+    vowel = 0.45 * np.sin(2.0 * np.pi * 220.0 * t) * ((t >= 0.22) & (t < 0.75))
+    vocal = (sib + vowel).astype(np.float32)
+
+    phrases = [{"start": 0.20, "end": 0.75}]
+    art = extract_unvoiced_articulation(vocal, phrases, sample_rate=sr)
+    assert "pcm" not in art and "phase" not in art
+    synth_art = synthesize_unvoiced_articulation(art, duration_s=duration_s, seed=9)
+    sib_rms = float(np.sqrt(np.mean(synth_art[int(0.12 * sr) : int(0.22 * sr)] ** 2)))
+    vowel_rms = float(np.sqrt(np.mean(synth_art[int(0.35 * sr) : int(0.65 * sr)] ** 2)))
+    assert sib_rms > 3.0 * vowel_rms
+
+    # Two same-pitch syllables split by 40 ms merge into one stable tone + delayed vibrato.
+    notes = [
+        {"start": 0.10, "end": 0.30, "pitch": 62},
+        {"start": 0.34, "end": 0.85, "pitch": 62},
+    ]
+    clock = np.linspace(0.0, 1.0, 501)
+    curve = author_instrumental_pitch_curve(notes, [{"start": 0.10, "end": 0.85}], clock)
+    # At t = 0.32s (inside the 40 ms syllabic split), pitch stays centered at 62 without speech dip.
+    assert abs(float(np.interp(0.32, clock, curve)) - 62.0) < 0.05
+    # At phrase onset t = 0.10s, upward scoop starts below 62.
+    assert float(np.interp(0.10, clock, curve)) < 61.5
+
