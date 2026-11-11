@@ -38,7 +38,24 @@ mlx-audio-separator
   model.py reference ssmall256's mlx-audio-separator. Setloom's implementation
   is independent and does not depend on that package at runtime.
 
+MuScriptor
+  Copyright (c) 2026 Kyutai x Mirelo
+  Licensed under the MIT License: https://opensource.org/license/mit
+  Source: https://github.com/muscriptor/muscriptor
+
+  src/setloom/transcription/muscriptor_mlx.py is a native MLX reimplementation
+  of MuScriptor's causal Transformer inference, polyphase sinc resampler
+  (originally Julius, Copyright (c) 2020 Alexandre Defossez, MIT), and
+  MT3_FULL_PLUS event decoder (adapted by MuScriptor from YourMT3+, Apache-2.0).
+
 Machine-local runtime asset sources (binaries are not distributed here)
+
+MuScriptor large checkpoint
+  Source: https://huggingface.co/MuScriptor/muscriptor-large
+  License: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
+  https://creativecommons.org/licenses/by-nc/4.0/
+  Local file: models/muscriptor/large/model.safetensors
+  Machine-local research/transcription asset; non-commercial license applies to the weights.
 
 High-resolution piano transcription checkpoint
   Source: https://zenodo.org/record/4034264

@@ -21,6 +21,8 @@ __all__ = [
     "BasicPitchModel",
     "KongModel",
     "MLXBasicPitchModel",
+    "MLXMuScriptorModel",
+    "MuScriptorNote",
     "RECALL_FIRST",
     "TranscribedNote",
     "TranscriptionRequest",
@@ -31,9 +33,20 @@ __all__ = [
     "transcribe_audio",
     "transcribe_audio_to_midi",
     "transcribe_kong",
+    "transcribe_muscriptor",
+    "write_muscriptor_events_json",
+    "write_muscriptor_midi",
     "write_note_events_json",
     "write_transcription_midi",
 ]
+
+_MUSCRIPTOR_EXPORTS = {
+    "MLXMuScriptorModel",
+    "MuScriptorNote",
+    "transcribe_muscriptor",
+    "write_muscriptor_events_json",
+    "write_muscriptor_midi",
+}
 
 
 def __getattr__(name: str):
@@ -41,4 +54,8 @@ def __getattr__(name: str):
         from setloom.transcription.basic_pitch_mlx import MLXBasicPitchModel
 
         return MLXBasicPitchModel
+    if name in _MUSCRIPTOR_EXPORTS:
+        from setloom.transcription import muscriptor_mlx
+
+        return getattr(muscriptor_mlx, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

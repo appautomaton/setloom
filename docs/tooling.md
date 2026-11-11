@@ -200,6 +200,7 @@ offer these separate paths in the shared `uv` environment:
 | Path | Dependency groups | Output and limits |
 | --- | --- | --- |
 | `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon; no sustain pedal. |
+| `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
 | `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only. T7 calls Kong directly to retain pedal. |
 | `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
 | `separate audio --out directory` | `anatomy` | Native MLX separation into every model estimate, as float WAVs. No energy pruning, note decoding or diagnostic-report workflow. |

@@ -162,6 +162,35 @@ def _transcribe_with_engine(args: argparse.Namespace):
         result = _run_basic_pitch(args)
         return result.notes, result.midi_path, result.events_path
 
+    if args.engine == "muscriptor":
+        from setloom.transcription.muscriptor_mlx import (
+            DEFAULT_MUSCRIPTOR_ROOT,
+            MLXMuScriptorModel,
+            write_muscriptor_events_json,
+            write_muscriptor_midi,
+        )
+
+        model_loc = args.model_path or DEFAULT_MUSCRIPTOR_ROOT
+        instruments = (
+            [tok.strip() for tok in args.instruments.split(",") if tok.strip()]
+            if args.instruments
+            else None
+        )
+        runner = MLXMuScriptorModel(model_path=model_loc)
+        ms_notes = runner.transcribe(
+            audio=args.audio,
+            instruments=instruments,
+            cfg_coef=args.cfg,
+            start_s=args.start,
+            end_s=args.end,
+            bpm=args.bpm,
+            grid_origin_s=args.grid_origin,
+            allow_unconditioned_mix=args.allow_full_mix,
+        )
+        midi_path = write_muscriptor_midi(ms_notes, args.out, bpm=args.bpm)
+        events_path = write_muscriptor_events_json(ms_notes, args.events) if args.events else None
+        return ms_notes, midi_path, events_path
+
     from setloom.transcription import write_note_events_json, write_transcription_midi
     from setloom.transcription.kong import transcribe_kong
 
@@ -251,12 +280,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_transcribe.add_argument("--events", help="optional output note-events JSON path")
     p_transcribe.add_argument(
         "--engine",
-        choices=("basic-pitch", "basic-pitch-mlx", "kong", "fusion"),
+        choices=("basic-pitch", "basic-pitch-mlx", "kong", "fusion", "muscriptor"),
         default="basic-pitch",
         help="basic-pitch (default, MLX GPU FP32, needs --group transcription) | "
         "basic-pitch-mlx (alias for basic-pitch) | "
+        "muscriptor (multi-instrument MLX GPU FP16, needs --group transcription) | "
         "kong (piano, needs --group kong) | "
         "fusion (Kong timing + Basic Pitch pitch, needs --group kong --group transcription)",
+    )
+    p_transcribe.add_argument(
+        "--instruments",
+        help="comma-separated MT3_FULL_PLUS group names for muscriptor "
+        "(auto-inferred from BS-RoFormer stem filenames like drums.wav, bass.wav, guitar.wav)",
+    )
+    p_transcribe.add_argument(
+        "--cfg",
+        type=float,
+        default=None,
+        help="classifier-free guidance scale for muscriptor (default 1.0)",
+    )
+    p_transcribe.add_argument(
+        "--start",
+        type=float,
+        default=0.0,
+        help="bounded start time in file seconds for muscriptor (default 0.0)",
+    )
+    p_transcribe.add_argument(
+        "--end",
+        type=float,
+        default=None,
+        help="bounded end time in file seconds for muscriptor",
+    )
+    p_transcribe.add_argument(
+        "--grid-origin",
+        type=float,
+        default=None,
+        help="known beat-zero in file seconds for muscriptor steady-grid onset-lag alignment",
+    )
+    p_transcribe.add_argument(
+        "--allow-full-mix",
+        action="store_true",
+        help="bypass stem-only guardrail and run unconditioned muscriptor decoding",
     )
     p_transcribe.add_argument(
         "--kong-checkpoint",
