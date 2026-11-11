@@ -4,13 +4,20 @@
 
 ## Choose the right surface
 
-1. **Token-themed studio room (default `build_page` without custom HTML)**:
+1. **Declarative studio compiler (`build_studio_page` / `setloom audition build`)**:
+   Supply `EditionSpec`, `PartSpec`, `PassageSpec`, and `tokens` (either in Python or
+   `<song>/audition/studio.json`). Computes cached 3-band chromatograms, MIDI velocity
+   capsules, size-guarded Base64 inline exports (`<= 64 KB`), and compatibility redirects.
+   Keep `grid_origin_s` (bar-1 beat-0 grid alignment) distinct from `midi_offset_s`
+   (`0.0` when `.mid` files already start at session `0.0s`; set only when `.mid` starts
+   on musical beat zero).
+2. **Low-level token-themed studio room (`build_page` without custom HTML)**:
    Supply `Session` + `styles` (CSS `:root` design tokens) + optional `presentation`
    keys. Unused panels stay hidden automatically:
    - Minimal `presentation={}`: clean header, transport bar, and flat view buttons.
    - Full study: edition × solo matrix, HiDPI waveform scrubber, passage loop pills,
      collapsible MIDI piano-roll inspector, and Blob-backed `.mid`/`.json` downloads.
-2. **Bespoke layout (`audition/index.html.in` + custom CSS/JS)**:
+3. **Bespoke layout (`audition/index.html.in` + custom CSS/JS)**:
    Use when a release or study warrants a custom spatial visualization (such as a
    multi-lane arrangement polygon map). Mount `SetloomAudition` primitives instead
    of rewriting media state, DPI scaling, or note hit-testing.
@@ -122,9 +129,9 @@ crisp colors:
 
 Custom scripts receive `globalThis.SetloomAudition`:
 
-- `read()` / `new Transport(session, audioEl)` / `bindDownloads(exports)` / `bindKeyboard(transport)`
-- `formatTime(seconds)` / `formatClock(seconds)` / `formatBarBeat(seconds, bpm, originSeconds)` / `pitchName(midi)`
+- `read()` / `new Transport(session, audioEl)` / `bindDownloads(exports)` / `bindKeyboard(transport, root, hooks)`
+- `formatTime(seconds, {tenths})` / `formatBarBeat(seconds, bpm, originSeconds)` / `pitchName(midi)`
 - `new EditionMatrix(transport, {editions, parts})` — tracks `{edition, solo}`, checks `available(ed, part)`, and refuses silent fallback when a counterpart is absent.
-- `mountWaveform(canvas, transport, getValues, {getSpectral, getDuration, getSections, getHighlight})` — renders a 3-layer harmonic chromatogram with inline section locator flags when `getSpectral()` returns `[amp, low, high]` bins.
-- `mountStemConsole(container, transport, matrix, {getDuration, getHighlight, onFocusPart, onOpenMidi})` — renders synchronized spectral lanes with hover/solo contextual status.
+- `mountWaveform(canvas, transport, getValues, {getDuration, getSections, getHighlight, onHoverTime})` — renders a 3-layer harmonic chromatogram with inline section locator flags when `getValues(state)` returns `[amp, low, high]` bins (or `{bins}`), or a scalar envelope when given numbers.
+- `mountStemConsole(lanes, transport, {getDuration, getSections, getHighlight, onHoverTime})` — renders synchronized offscreen-cached spectral lanes from `{canvas, getBins, isAvailable, isAudible}` descriptors.
 - `mountPianoRoll(canvas, transport, getTrack, {isOpen, getWindowSeconds, onSelectNote})` — renders rounded note capsules with attack caps plus a dedicated bottom `VEL` velocity stem lane.

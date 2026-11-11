@@ -108,6 +108,7 @@ def build_studio_page(
     default_edition: str | None = None,
     bpm: float | None = None,
     grid_origin_s: float = 0.0,
+    midi_offset_s: float = 0.0,
     duration_s: float | None = None,
     eyebrow: str = "",
     subtitle: str = "",
@@ -203,7 +204,7 @@ def build_studio_page(
         if part.midi:
             midi_file = _local_file(root_path, part.midi)
             _maybe_export(part.midi)
-            notes = midi_notes_projection(midi_file, grid_origin_s=grid_origin_s)
+            notes = midi_notes_projection(midi_file, grid_origin_s=midi_offset_s)
             score_entry: dict = {
                 "id": part.id,
                 "name": part.name,
@@ -364,6 +365,7 @@ def build_studio_from_spec(spec_path: Path | str, *, root: Path | str | None = N
         default_edition=raw.get("default_edition"),
         bpm=raw.get("bpm"),
         grid_origin_s=float(raw.get("grid_origin_seconds", 0.0)),
+        midi_offset_s=float(raw.get("midi_offset_seconds", 0.0)),
         duration_s=raw.get("duration_seconds"),
         eyebrow=raw.get("eyebrow", ""),
         subtitle=raw.get("subtitle", ""),

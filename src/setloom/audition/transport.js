@@ -3,7 +3,8 @@
 'use strict';
 globalThis.SetloomAudition = (() => {
   const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
-  const INTERACTIVE_TAGS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY', 'A', 'AUDIO']);
+  const FORM_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'AUDIO']);
+  const SPACE_INTERACTIVE_TAGS = new Set(['BUTTON', 'SUMMARY', 'A']);
 
   function formatTime(seconds, {tenths = false} = {}) {
     const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
@@ -578,11 +579,10 @@ globalThis.SetloomAudition = (() => {
 
       const sections = getSections();
       const topPad = sections.length ? 14 : 3;
-      const firstVal = Array.isArray(bins[0]) ? bins[0][0] : bins[0];
-      const midVal = Array.isArray(bins[bins.length >> 1]) ? bins[bins.length >> 1][0] : bins[bins.length >> 1];
-      const key = `${ Math.round(width * dpr) }x${ Math.round(height * dpr) }:${bins.length}:${firstVal}:${midVal}:${topPad}:${lowRgb.join(',')}:${midRgb.join(',')}:${highRgb.join(',')}`;
-      if (!cache || cache.key !== key) {
+      const key = `${Math.round(width * dpr)}x${Math.round(height * dpr)}:${topPad}:${lowRgb.join(',')}:${midRgb.join(',')}:${highRgb.join(',')}`;
+      if (!cache || cache.bins !== bins || cache.key !== key) {
         cache = {
+          bins,
           key,
           buffer: renderChromatogramOffscreen(bins, width, height, dpr, lowRgb, midRgb, highRgb, topPad),
         };
@@ -711,13 +711,11 @@ globalThis.SetloomAudition = (() => {
     const getOffscreen = (canvas, bins, width, height, dpr, lowRgb, midRgb, highRgb) => {
       const pw = Math.max(1, Math.round(width * dpr));
       const ph = Math.max(1, Math.round(height * dpr));
-      let entry = caches.get(canvas);
-      const firstVal = bins[0]?.[0] ?? bins[0] ?? -1;
-      const midVal = bins[bins.length >> 1]?.[0] ?? bins[bins.length >> 1] ?? -1;
-      const key = `${pw}x${ph}:${bins.length}:${firstVal}:${midVal}:${lowRgb.join(',')}:${midRgb.join(',')}:${highRgb.join(',')}`;
-      if (entry && entry.key === key) return entry.buffer;
+      const entry = caches.get(canvas);
+      const key = `${pw}x${ph}:${lowRgb.join(',')}:${midRgb.join(',')}:${highRgb.join(',')}`;
+      if (entry && entry.bins === bins && entry.key === key) return entry.buffer;
       const off = renderChromatogramOffscreen(bins, width, height, dpr, lowRgb, midRgb, highRgb, 2);
-      caches.set(canvas, {key, buffer: off});
+      caches.set(canvas, {bins, key, buffer: off});
       return off;
     };
 
@@ -1087,9 +1085,12 @@ globalThis.SetloomAudition = (() => {
   function bindKeyboard(transport, root = globalThis, hooks = {}) {
     const onKeyDown = event => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const tag = globalThis.document?.activeElement?.tagName;
-      if (tag && INTERACTIVE_TAGS.has(tag)) return;
+      const active = globalThis.document?.activeElement;
+      if (active?.isContentEditable) return;
+      const tag = active?.tagName;
+      if (tag && FORM_TAGS.has(tag)) return;
       if (event.code === 'Space') {
+        if (tag && SPACE_INTERACTIVE_TAGS.has(tag)) return;
         event.preventDefault();
         void Promise.resolve(transport.toggle()).catch(() => {});
       } else if (event.code === 'ArrowRight') {

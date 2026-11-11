@@ -56,8 +56,9 @@
     $('hover-clock').hidden = false;
   };
 
+  const encodeRelPath = rel => String(rel).split('/').map(encodeURIComponent).join('/');
   const passages = view.passages || view.sections || [];
-  let activePassage = passages[0] || null;
+  let activePassage = null;
   const totalDuration = () => view.duration_seconds || transport.state().bounds[1] || 1;
   const passageItems = [];
 
@@ -79,7 +80,7 @@
       $('score-guide').hidden = true;
     }
     if (found.midi) {
-      $('score-midi-link').href = encodeURI(found.midi);
+      $('score-midi-link').href = encodeRelPath(found.midi);
       $('score-midi-link').download = found.midi.split('/').at(-1);
       $('score-midi-link').hidden = false;
     } else {
@@ -140,8 +141,9 @@
     if (!matrix || edId === matrix.edition) return;
     const prior = matrix.edition;
     guarded(async () => {
-      await matrix.selectEdition(edId);
-      previousEdition = prior;
+      if (await matrix.selectEdition(edId)) {
+        previousEdition = prior;
+      }
     });
   };
 
@@ -437,10 +439,11 @@
       return;
     }
     const now = transport.now();
-    const chosen = activePassage
-      || passages.find(s => now >= s.start && now < s.end)
+    const chosen = passages.find(s => now >= s.start && now < s.end)
+      || activePassage
       || (passages[0] ?? {start: transport.state().bounds[0], end: transport.state().bounds[1]});
     activePassage = chosen;
+    for (const item of passageItems) item.btn.classList.toggle('active', item.sec === chosen);
     transport.setLoop({start: chosen.start, end: chosen.end});
   };
 
@@ -494,11 +497,16 @@
     SetloomAudition.mountWaveform(
       $('waveform'),
       transport,
-      state => view.spectralWaveforms?.[state.option]
-        || view.spectralWaveform
-        || view.waveforms?.[state.option]
-        || view.waveform
-        || [],
+      state => {
+        const mixOpt = matrix ? matrix.optionFor(matrix.edition, null) : null;
+        return view.spectralWaveforms?.[state.option]
+          || (mixOpt ? view.spectralWaveforms?.[mixOpt] : null)
+          || view.spectralWaveform
+          || view.waveforms?.[state.option]
+          || (mixOpt ? view.waveforms?.[mixOpt] : null)
+          || view.waveform
+          || [];
+      },
       {
         getDuration: totalDuration,
         getSections: () => passages,
@@ -520,7 +528,7 @@
       const a = document.createElement('a');
       a.className = 'download-chip';
       const href = item.href || item.path;
-      a.href = encodeURI(href);
+      a.href = encodeRelPath(href);
       if (!item.href && !href.endsWith('.html')) {
         a.download = item.filename || href.split('/').at(-1);
       }

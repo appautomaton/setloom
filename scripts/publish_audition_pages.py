@@ -12,6 +12,7 @@ bundle. Deployment is opt-in via ``--deploy`` and redacts credentials from logs.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -26,6 +27,26 @@ from urllib.parse import unquote, urlsplit
 PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024
 PAGES_MAX_FILES = 20_000
 LOSSLESS_SUFFIXES = {".wav", ".wv", ".flac", ".aif", ".aiff"}
+PUBLIC_ASSET_SUFFIXES = {
+    ".html",
+    ".m4a",
+    ".mp3",
+    ".ogg",
+    ".opus",
+    ".mid",
+    ".midi",
+    ".musicxml",
+    ".xml",
+    ".json",
+    ".zip",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".svg",
+    ".ico",
+    ".txt",
+}
 
 
 def _repo_root() -> Path:
@@ -117,8 +138,36 @@ class _AuditionReferenceParser(HTMLParser):
         if not self._payload_chunks:
             return set()
         payload = json.loads("".join(self._payload_chunks))
-        options = payload.get("session", {}).get("options", [])
-        return {unquote(opt["path"]) for opt in options if opt.get("path")}
+        paths: set[str] = set()
+        for opt in payload.get("session", {}).get("options", []):
+            if opt.get("path"):
+                paths.add(unquote(opt["path"]))
+        exports = payload.get("exports", {})
+        pres = payload.get("presentation", {})
+        if isinstance(pres, dict):
+            downloads = pres.get("downloads", ())
+            if isinstance(downloads, list):
+                for dl in downloads:
+                    if not isinstance(dl, dict):
+                        continue
+                    if dl.get("path"):
+                        rel = unquote(dl["path"])
+                    elif dl.get("href"):
+                        parsed = urlsplit(dl["href"])
+                        if parsed.scheme or parsed.netloc or not parsed.path:
+                            continue
+                        rel = unquote(parsed.path)
+                    else:
+                        continue
+                    if rel not in exports and not rel.endswith(".html"):
+                        paths.add(rel)
+            score = pres.get("score")
+            if isinstance(score, dict):
+                for part in score.get("parts", ()):
+                    midi_rel = part.get("midi") if isinstance(part, dict) else None
+                    if midi_rel and midi_rel not in exports:
+                        paths.add(unquote(midi_rel))
+        return paths
 
 
 def _contained_asset(root: Path, relative: str, *, allow_lossless: bool) -> Path:
@@ -128,10 +177,14 @@ def _contained_asset(root: Path, relative: str, *, allow_lossless: bool) -> Path
     resolved = (root / rel).resolve()
     if not resolved.is_relative_to(root) or not resolved.is_file():
         raise ValueError(f"Missing or out-of-root public asset: {relative}")
-    if not allow_lossless and resolved.suffix.lower() in LOSSLESS_SUFFIXES:
-        raise ValueError(
-            f"Refusing lossless audio in public bundle without --allow-lossless: {relative}"
-        )
+    suffix = resolved.suffix.lower()
+    if suffix in LOSSLESS_SUFFIXES:
+        if not allow_lossless:
+            raise ValueError(
+                f"Refusing lossless audio in public bundle without --allow-lossless: {relative}"
+            )
+    elif suffix not in PUBLIC_ASSET_SUFFIXES:
+        raise ValueError(f"Unsupported public asset suffix ({suffix}): {relative}")
     if resolved.stat().st_size >= PAGES_MAX_FILE_BYTES:
         raise ValueError(f"Asset exceeds Cloudflare Pages 25 MiB file limit: {relative}")
     return resolved
@@ -145,10 +198,32 @@ def _scan_for_secrets(public_dir: Path, secrets: list[str]) -> None:
         if not path.is_file():
             continue
         content = path.read_bytes()
+        rel = path.relative_to(public_dir)
         for needle in secret_bytes:
             if needle in content:
-                rel = path.relative_to(public_dir)
                 raise ValueError(f"Credential value detected inside staged asset: {rel}")
+        if path.suffix.lower() == ".html":
+            text = content.decode("utf-8", errors="ignore")
+            m = re.search(
+                r'<script id="setloom-audition-data" type="application/json">(.*?)</script>',
+                text,
+                flags=re.S,
+            )
+            if m:
+                try:
+                    payload = json.loads(m.group(1))
+                    for exp_val in payload.get("exports", {}).values():
+                        if isinstance(exp_val, dict) and exp_val.get("base64"):
+                            decoded = base64.b64decode(exp_val["base64"])
+                            for needle in secret_bytes:
+                                if needle in decoded:
+                                    raise ValueError(
+                                        f"Credential value detected inside embedded export: {rel}"
+                                    )
+                except ValueError:
+                    raise
+                except Exception:
+                    pass
 
 
 def stage_bundle(
@@ -183,7 +258,7 @@ def stage_bundle(
         secrets = _secret_tokens(_parse_env_file(env_file))
 
     out_dir = out_dir.resolve()
-    if out_dir == root or root.is_relative_to(out_dir):
+    if out_dir == root or root.is_relative_to(out_dir) or out_dir.is_relative_to(root):
         raise ValueError("Staging output directory must be separate from the audition root")
     if out_dir.exists():
         if not overwrite:
@@ -271,29 +346,33 @@ def deploy_bundle(
     )
     project = publication["project"]
     branch = publication["branch"]
-    result = subprocess.run(
-        [
-            str(wrangler_bin),
-            "pages",
-            "deploy",
-            str(out_dir),
-            "--project-name",
-            project,
-            "--branch",
-            branch,
-            "--commit-dirty=true",
-            "--commit-message",
-            commit_message,
-        ],
-        cwd=out_dir.parent,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
     log_path = out_dir.parent / "wrangler.log"
-    if log_path.is_file():
-        log_path.write_text(_redact(log_path.read_text(errors="ignore"), secrets), encoding="utf-8")
+    try:
+        result = subprocess.run(
+            [
+                str(wrangler_bin),
+                "pages",
+                "deploy",
+                str(out_dir),
+                "--project-name",
+                project,
+                "--branch",
+                branch,
+                "--commit-dirty=true",
+                "--commit-message",
+                commit_message,
+            ],
+            cwd=out_dir.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    finally:
+        if log_path.is_file():
+            log_path.write_text(
+                _redact(log_path.read_text(errors="ignore"), secrets), encoding="utf-8"
+            )
 
     output = _redact(result.stdout + result.stderr, secrets)
     (out_dir.parent / "deploy-output.txt").write_text(output, encoding="utf-8")

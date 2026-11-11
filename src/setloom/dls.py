@@ -144,7 +144,7 @@ def _parse_region(data: bytes, first: int, last: int) -> DlsRegion | None:
     loop_start: int | None = None
     loop_length: int | None = None
 
-    for rtag, x, _ in _riff_chunks(data, first, last):
+    for rtag, x, y in _riff_chunks(data, first, last):
         if rtag == b"rgnh":
             key_low, key_high, vel_low, vel_high = struct.unpack_from("<HHHH", data, x)
         elif rtag == b"wlnk":
@@ -153,7 +153,7 @@ def _parse_region(data: bytes, first: int, last: int) -> DlsRegion | None:
             cb_size, root_note, fine_cents, attenuation_raw, _, loops = struct.unpack_from(
                 "<IHhiII", data, x
             )
-            if loops >= 1:
+            if loops >= 1 and x + cb_size + 16 <= y:
                 _, _, loop_start, loop_length = struct.unpack_from("<IIII", data, x + cb_size)
 
     if wave_index is None:

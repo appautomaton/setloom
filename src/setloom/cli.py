@@ -85,7 +85,7 @@ def _cmd_audition_build(args: argparse.Namespace) -> int:
 def _cmd_audition_verify(args: argparse.Namespace) -> int:
     import json
     import re
-    from urllib.parse import unquote
+    from urllib.parse import unquote, urlsplit
 
     from setloom.audition.page import CONTROLLER_VERSION, _local_file, _LocalPage
 
@@ -117,6 +117,25 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
             _local_file(root, unquote(opt["path"]))
         for exp_path in payload.get("exports", {}):
             _local_file(root, exp_path)
+        pres = payload.get("presentation", {})
+        if isinstance(pres, dict):
+            downloads = pres.get("downloads", ())
+            if isinstance(downloads, list):
+                for dl in downloads:
+                    if not isinstance(dl, dict):
+                        continue
+                    if dl.get("path"):
+                        _local_file(root, unquote(dl["path"]))
+                    elif dl.get("href"):
+                        parsed = urlsplit(dl["href"])
+                        if not parsed.scheme and not parsed.netloc and parsed.path:
+                            _local_file(root, unquote(parsed.path))
+            score = pres.get("score")
+            if isinstance(score, dict):
+                for part in score.get("parts", ()):
+                    midi_rel = part.get("midi") if isinstance(part, dict) else None
+                    if midi_rel:
+                        _local_file(root, unquote(midi_rel))
     except Exception as exc:
         print(f"audition verify failed: {exc}", file=sys.stderr)
         return 1

@@ -217,6 +217,7 @@ def build_page(
         ) as file:
             pending = Path(file.name)
             file.write(template)
+        pending.chmod(0o644)
         pending.replace(target)
     finally:
         if pending is not None:

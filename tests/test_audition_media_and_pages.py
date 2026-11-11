@@ -265,5 +265,69 @@ def test_declarative_studio_compiler_and_cli_subcommands(tmp_path: Path) -> None
     assert "JSON Spec Study" in (root / "index.html").read_text(encoding="utf-8")
     assert cli_main(["audition", "verify", str(root / "index.html")]) == 0
     assert build_studio_from_spec(spec_path) == root / "index.html"
+    assert ((root / "index.html").stat().st_mode & 0o777) == 0o644
+
+
+def test_grid_origin_vs_midi_offset_and_pages_staging_non_inlined_midi(tmp_path: Path) -> None:
+    pub = _load_publish_module()
+    root = tmp_path / "song-large-midi"
+    (root / "audio").mkdir(parents=True)
+    (root / "source/midi").mkdir(parents=True)
+    wav = root / "audio/mix.wav"
+    sf.write(wav, _sine_stereo(0.25, duration_s=1.0), 44_100)
+    encode_aac_preview(wav, root / "audio/mix.m4a")
+
+    # Create a > 64 KB MIDI file whose first note is already at session time 0.50 s.
+    mid = mido.MidiFile(ticks_per_beat=480)
+    tr = mido.MidiTrack()
+    tr.append(mido.MetaMessage("set_tempo", tempo=500_000, time=0))
+    tr.append(mido.Message("note_on", note=60, velocity=90, time=480))
+    tr.append(mido.Message("note_off", note=60, velocity=0, time=240))
+    for _ in range(9000):
+        tr.append(mido.Message("control_change", control=1, value=64, time=1))
+    tr.append(mido.MetaMessage("text", text="x" * 45_000, time=0))
+    mid.tracks.append(tr)
+    large_midi = root / "source/midi/F# lead.mid"
+    mid.save(large_midi)
+    assert large_midi.stat().st_size > 65_536
+
+    #Also embed a small JSON with a misaligned secret to verify Base64 secret scanning.
+    fake_secret = "cf_secret_base64_check_9999"
+    (root / "source/meta.json").write_text(f'{{"x": "a{fake_secret}"}}', encoding="utf-8")
+
+    build_studio_page(
+        root,
+        title="Large MIDI Song",
+        editions=[EditionSpec("rev1", "Rev 1", "audio/mix.m4a")],
+        parts=[PartSpec("lead", "Lead", midi="source/midi/F# lead.mid")],
+        bpm=120.0,
+        grid_origin_s=0.374,  # Must NOT shift the 0.50s note!
+        downloads=[{"label": "Full F# MIDI", "path": "source/midi/F# lead.mid"}],
+    )
+    assert cli_main(["audition", "verify", str(root)]) == 0
+    html_txt = (root / "index.html").read_text(encoding="utf-8")
+    assert '"notes":[[0.5,0.75,60,90]]' in html_txt
+
+    staged = tmp_path / "staged/public"
+    receipt = pub.stage_bundle(root, staged, project="setloom", branch="large-midi")
+    staged_paths = {r["path"] for r in receipt["assets"]}
+    assert "source/midi/F# lead.mid" in staged_paths
+
+    # Base64-encoded secret inside exports must be caught even at misaligned byte offset.
+    leaked = tmp_path / "leaked-b64"
+    (leaked / "audio").mkdir(parents=True)
+    (leaked / "source").mkdir(parents=True)
+    (leaked / "audio/mix.m4a").write_bytes((root / "audio/mix.m4a").read_bytes())
+    (leaked / "source/meta.json").write_bytes((root / "source/meta.json").read_bytes())
+    build_page(
+        leaked,
+        Session("B64", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"),
+        exports=("source/meta.json",),
+    )
+    env_file = tmp_path / ".env.b64"
+    env_file.write_text(f"CLOUDFLARE_API_TOKEN={fake_secret}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Credential value detected"):
+        pub.stage_bundle(leaked, tmp_path / "out-b64/public", project="setloom", branch="x", env_file=env_file)
+
 
 

@@ -313,3 +313,41 @@ test('EditionMatrix tracks asymmetric counterparts without silent substitution',
   assert.equal(transport.state().option, 'two');
   transport.destroy();
 });
+
+test('bindKeyboard keeps single-key shortcuts active when a button has focus', () => {
+  const {transport} = setup();
+  let focusedTag = 'BUTTON';
+  const listeners = new Map();
+  const root = {
+    addEventListener: (k, fn) => listeners.set(k, fn),
+    removeEventListener: k => listeners.delete(k),
+  };
+  const sandbox = {
+    globalThis: {
+      document: {get activeElement() { return {tagName: focusedTag, isContentEditable: false}; }},
+    },
+  };
+  vm.runInNewContext(source, sandbox);
+  let flipped = 0;
+  let pickedDigit = -1;
+  sandbox.globalThis.SetloomAudition.bindKeyboard(transport, root, {
+    onFlipAB: () => { flipped += 1; },
+    onDigit: idx => { pickedDigit = idx; },
+  });
+  const fire = (code, key) => {
+    let prevented = false;
+    listeners.get('keydown')({code, key, preventDefault: () => { prevented = true; }});
+    return prevented;
+  };
+  assert.equal(fire('KeyA', 'a'), true);
+  assert.equal(flipped, 1);
+  assert.equal(fire('Digit2', '2'), true);
+  assert.equal(pickedDigit, 1);
+  // Space yields to focused BUTTON so native button activation is not double-fired
+  assert.equal(fire('Space', ' '), false);
+  // Form controls block single-key shortcuts
+  focusedTag = 'SELECT';
+  assert.equal(fire('KeyA', 'a'), false);
+  assert.equal(flipped, 1);
+  transport.destroy();
+});
