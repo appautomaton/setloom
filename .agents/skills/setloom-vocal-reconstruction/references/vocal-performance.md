@@ -44,9 +44,29 @@ shared voiced excitation rather than independently restarting every fragment.
 Changing harmonic magnitudes can approximate formant motion; broad noise alone
 cannot reproduce the identity and timing of consonants.
 
-Source-filter synthesis, an independent voice sampler or a singing model may
-supply useful articulation when its actual controls support the brief. Choose
-among available renderers by their response to pitch, phoneme duration,
+Source-filter synthesis, a precision channel vocoder / LPC talkbox driven by dry
+speech modulators, or an independent voice sampler may supply clear articulation
+and unmistakable electronic character when its actual controls support the brief.
+When a local TTS voice and word-level forced aligner are available (for example,
+configured under machine-local `local/voices/README.md`), generating dry studio
+speech from an independent source voice supplies clean consonant/formant
+modulators to shape a rich synthesizer carrier (such as a polyphonic or unison
+sawtooth/pulse carrier in a Daft Punk / Kavinsky aesthetic) without landing in a
+fake-human glottal uncanny valley:
+
+- **Segment phonetic states before smoothing (`setloom.formants`):** use
+  autocorrelation harmonicity with Schmitt-trigger hysteresis to separate voiced
+  syllable nuclei from unvoiced consonants, rather than per-frame signal
+  thresholds that chatter across Voice Onset Time (`VOT`) transitions.
+- **Coarticulate vocal-tract shapes across consonants:** interpolate formant
+  trajectories across unvoiced intervals before low-pass smoothing (`~24 Hz`),
+  lock consonant onsets and codas near `1:1` duration while stretching vowel
+  nuclei, and pre-position discrete pitch steps inside silent consonant dips.
+- **Keep time-domain resonator paths linear (`setloom.sc_nrt`):** avoid fast
+  upstream sawtooth ducking before high-$Q$ bandpass filters and avoid broadband
+  clipping that creates intermodulation burrs across formants.
+
+Choose among available renderers by their response to pitch, phoneme duration,
 transitions and expression; an attractive isolated vowel does not prove
 that the renderer can perform the phrase. No particular model or partial count
 is a default requirement.

@@ -22,14 +22,28 @@ Core Python tools:
 SoX and FFmpeg handle conversion and export. SuperCollider renders programmed
 instruments: enable `--group supercollider` (`supriya`) when a track synthesizes
 voices offline via `scsynth`, keeping `SynthDef` design and CC mappings in the
-track's own source and rendering a `supriya.Score` deterministically to disk.
+track's own source. For sample-rate trajectory synthesis (such as multi-band
+channel vocoders or continuous formant modulation), `setloom.sc_nrt.render_scsynth_nrt`
+streams a float32 CAF control matrix and timed OSC events through headless
+`scsynth -N`.
+
+For multi-sampled acoustic and electric instruments, `setloom.sampler` parses
+open gzipped XML Ableton presets (`.adg` / `.adv`) into melodic chains
+(`MultiSampler`) and velocity-matched, round-robin Drum Racks (`VelocityDrumKit`)
+with 4-point Hermite constant and time-varying pitch resampling (`repitch`,
+`repitch_curve`). Installed library container readers stay under gitignored
+`local/samplers/`; proprietary samples never enter Git. For spatial convolution,
+`setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
+RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
 
 For phase-free percussion and evolving texture resynthesis from source evidence,
 `setloom.resynthesis` provides group-delay-compensated sub-band excitation,
 Mid/Side coherence reconstruction, and modal frequency tracking without copying
-source phase. `setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks
-such as macOS CoreAudio's `gs_instruments.dls` in pure Python; treat system
-General MIDI waves as a lightweight utility rather than a default orchestral sound.
+source phase. `setloom.formants` segments speech modulators with Schmitt-trigger
+periodicity hysteresis and coarticulated formant warping. `setloom.dls` reads
+RIFF Downloadable Sounds (`.dls`) sample banks such as macOS CoreAudio's
+`gs_instruments.dls` in pure Python; treat system General MIDI waves as a
+lightweight utility rather than a default orchestral sound.
 
 ## Artwork storage
 
@@ -68,6 +82,10 @@ measurements for references and encoded exports: `integrated_lufs`,
 `true_peak_dbtp`, and `loudness_range_lu`. Below-gate loudness or silent peaks
 are `None`. Processing-side `integrated_lufs(array)` still uses pyloudnorm;
 small meter differences are expected, so use the file meter on both sides of an A/B.
+When balancing stems whose active density varies across a song (such as solos or
+sparse intros), `scale_window_lufs(audio, start_s, end_s, target_lufs)` calibrates
+each stem's in-mix pocket over a dense ensemble section in BS.1770 K-weighted LUFS
+rather than whole-song RMS.
 
 For explicit mastering chains, `gain_db(audio, drive)` followed by
 `limit_peak_lookahead(...)` provides stereo-linked, delay-compensated FFmpeg
@@ -259,15 +277,10 @@ For runtime or conversion changes, use
 ## Vocal words and phrasing
 
 Use [mlx-speech](https://github.com/appautomaton/mlx-speech), maintained separately,
-when a study needs speech-to-text.
+when a study needs speech-to-text, forced word alignment, or dry source speech.
 Choose a model after identifying the language and checking its singing behavior;
 Setloom does not require a speech-recognition dependency or its model weights.
 Keep reviewed transcripts and available timing data with the study. Analyze vocal
 pitch, note duration and articulation against the recording separately: speech
 recognition does not produce a musical score. For passage work, retain the
 original-file offset. Existing historical word-timing files remain usable.
-
-The optional `vocoder` dependency group supplies `pyworld`, a binding for the
-WORLD vocoder. A study can measure a voice's spectral envelope and aperiodicity
-with it, then resynthesize from score-driven pitch. No macOS wheel is published,
-so installation compiles it and needs a C++ toolchain.

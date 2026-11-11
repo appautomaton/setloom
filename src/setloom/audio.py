@@ -487,3 +487,98 @@ def beat_pump_envelope(
 
 def apply_envelope(audio: np.ndarray, envelope: np.ndarray) -> np.ndarray:
     return np.asarray(audio, dtype=np.float32) * envelope[:, None]
+
+
+def scale_window_lufs(
+    audio: np.ndarray,
+    start_s: float,
+    end_s: float,
+    target_lufs: float,
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+) -> np.ndarray:
+    """Scale ``audio`` linearly so its BS.1770 loudness over ``[start_s, end_s]`` hits target."""
+    y = np.asarray(audio, dtype=np.float32)
+    r0 = max(0, round(start_s * sample_rate))
+    r1 = min(len(y), round(end_s * sample_rate))
+    if r1 <= r0:
+        raise ValueError(f"Empty loudness calibration window: [{start_s}, {end_s}]")
+    current = integrated_lufs(y[r0:r1], sample_rate=sample_rate)
+    if not math.isfinite(current):
+        raise ValueError("Window loudness is silent or below the BS.1770 gate")
+    return gain_db(y, target_lufs - current)
+
+
+def load_impulse_response(
+    path: str | Path,
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    trim_direct_ms: float = 2.5,
+    highpass_hz: float | None = 200.0,
+    predelay_ms: float = 0.0,
+) -> np.ndarray:
+    """Decode and RMS-normalize a stereo impulse response (WAV, AIFF, FLAC, or ``.SDIR``)."""
+    ir_path = Path(path).resolve(strict=True)
+    try:
+        ir, sr = sf.read(ir_path, dtype="float64", always_2d=True)
+        if ir.shape[1] == 1:
+            ir = np.repeat(ir, 2, axis=1)
+        elif ir.shape[1] > 2:
+            ir = ir[:, :2]
+        if sr != sample_rate:
+            gcd = math.gcd(sr, sample_rate)
+            ir = signal.resample_poly(ir, sample_rate // gcd, sr // gcd, axis=0)
+    except sf.LibsndfileError:
+        raw = subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-i",
+                str(ir_path),
+                "-ac",
+                "2",
+                "-ar",
+                str(sample_rate),
+                "-f",
+                "f32le",
+                "-",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+        ir = np.frombuffer(raw, dtype="<f4").reshape(-1, 2).astype(np.float64)
+
+    if trim_direct_ms > 0 and len(ir) > 8:
+        skip = min(len(ir) // 4, round((trim_direct_ms / 1000.0) * sample_rate))
+        ir = ir[skip:]
+    if highpass_hz is not None and highpass_hz > 0:
+        sos_hp = signal.butter(2, highpass_hz, btype="highpass", fs=sample_rate, output="sos")
+        ir = signal.sosfilt(sos_hp, ir, axis=0)
+    if predelay_ms > 0:
+        pre = np.zeros((round((predelay_ms / 1000.0) * sample_rate), 2), dtype=np.float64)
+        ir = np.vstack([pre, ir])
+    rms_energy = float(np.sqrt(np.sum(np.mean(ir**2, axis=1))) + 1e-12)
+    return (ir / rms_energy).astype(np.float32)
+
+
+def convolve_stereo_ir(
+    audio: np.ndarray,
+    ir: np.ndarray,
+    *,
+    stereo_width: float = 1.0,
+) -> np.ndarray:
+    """Convolve stereo ``audio`` with ``ir`` via FFT, keeping input length and optional width."""
+    src = np.asarray(audio, dtype=np.float32)
+    if src.ndim == 1:
+        src = np.column_stack([src, src])
+    n = len(src)
+    if n == 0 or len(ir) == 0:
+        return np.zeros((n, 2), dtype=np.float32)
+    wet_l = signal.fftconvolve(src[:, 0], ir[:, 0], mode="full")[:n]
+    wet_r = signal.fftconvolve(src[:, 1], ir[:, 1], mode="full")[:n]
+    wet = np.column_stack([wet_l, wet_r]).astype(np.float32)
+    if abs(stereo_width - 1.0) > 1e-6:
+        wet = ms_width(wet, stereo_width)
+    return wet

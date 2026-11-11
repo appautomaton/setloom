@@ -39,13 +39,23 @@ dry gesture and returns separately and together, including how the next phrase
 meets their tails.
 
 Shape sends and returns where development calls for it. Filtering, ducking and
-stereo motion can clarify a response or erase its identity. Check the rendered
+stereo motion can clarify a response or erase its identity. Ducking delay or
+convolution reverb returns against the dry playing envelope keeps active phrasing
+articulate up front while letting tails bloom into phrase endings; real room or
+hall impulse responses (`setloom.audio.load_impulse_response`) often establish
+spatial depth that short algorithmic allpass chains miss. Check the rendered
 relationship in context; processing amounts do not establish depth or presence.
 
 ## Translate and verify behavior
 
 Measured band envelopes describe activity, not original synthesis parameters.
-Map them to the new instrument's actual response. Check the combined path through
+Source separators routinely attenuate high-frequency harmonics (`>2 kHz`) and
+diffuse tails; never match a rebuilt instrument's high-frequency tilt to a
+separated stem residual without checking exposed passages in the original mix
+(including Mid/Side width and air). When balancing stems of unequal sparsity,
+calibrate relative in-mix pockets over a dense ensemble window in K-weighted
+LUFS (`setloom.audio.scale_window_lufs`) rather than whole-track RMS.
+Map envelopes to the new instrument's actual response. Check the combined path through
 velocity, expression, envelopes, gain and effects: multiplying plausible controls
 can suppress notes twice, amplify leakage or flatten accents. Smoothing and
 nonlinear mappings also change articulation. Constant velocity can coexist with
