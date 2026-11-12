@@ -223,9 +223,9 @@ Fusion's duration, velocity, timing and octave heuristics can also remove valid
 events. Use local source evidence to resolve candidates; changing a threshold
 does not validate the resulting score.
 
-`pitch-probes`, `pianist`, `supercollider`, and `ableton-mcp` support specific
-local experiments or integrations. Enable them only when the corresponding
-source needs them. Basic Pitch's `transcription` group contains MLX and safetensors.
+`supercollider` and `ableton-mcp` support specific local experiments or
+integrations. Enable them only when the corresponding source needs them. Basic
+Pitch's `transcription` group contains MLX and safetensors.
 Model locations and hardware limits live in [AGENTS.md](../AGENTS.md).
 
 ## Native Basic Pitch on MLX
