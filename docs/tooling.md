@@ -203,7 +203,7 @@ offer these separate paths in the shared `uv` environment:
 | `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
 | `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only. T7 calls Kong directly to retain pedal. |
 | `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
-| `separate audio --out directory` | `anatomy` | Native MLX separation into every model estimate, as float WAVs. No energy pruning, note decoding or diagnostic-report workflow. |
+| `separate audio --out directory` | `anatomy` | Native MLX separation (`--model {53stem,6stem}`) into float WAVs; pass `--triage` (or `--report triage.json`) to prune silent heads, phantom cross-mask bleed, and hierarchical multi-label aliases (`strings`/`guitar`/`electric-guitar`, `vocal` vs `lead-vocal`+`back-vocal`) while flagging syllabic formant-modulated Talkbox/Vocoder routing on `synth`/`keys`. |
 
 For example, `uv run --no-sync setloom separate reference.mp3 --out
 tmp/track/reference-stems` writes the model estimates directly. Interpret and

@@ -25,6 +25,11 @@ from setloom.audio import write_audio
 
 MODEL_NAME = "mvsep_mega_bs_roformer_53_stems_v1"
 MODEL_STEM = "bs-roformer-53stem-mlx-bf16"  # flat file stem under models/roformer
+MODEL_STEM_6 = "bs-roformer-6stem-mlx-bf16"
+MODEL_PRESETS = {
+    "53stem": MODEL_STEM,
+    "6stem": MODEL_STEM_6,
+}
 _RELEASE = (
     "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21"
 )
@@ -65,21 +70,28 @@ def fetch_model(models_dir: Path = DEFAULT_MODELS) -> tuple[Path, Path]:
     return config_path, weights_path
 
 
-_BUNDLE: tuple | None = None
+_BUNDLES: dict[tuple[Path, str], tuple] = {}
 
 
-def _model_bundle(models_dir: Path) -> tuple:
-    """(model, config) — loaded once per process.
+def _model_bundle(models_dir: Path, model_preset: str = "53stem") -> tuple:
+    """(model, config) — loaded once per (models_dir, preset) in a process.
 
     MLX runs on the Metal device implicitly, so there is no device to thread
     through; weights load from the converted bf16 ``.safetensors`` and never touch
     torch (the model then runs bf16-mixed automatically).
     """
-    global _BUNDLE
-    if _BUNDLE is None:
-        config_path, weights_path = fetch_model(models_dir)
-        _BUNDLE = separation.load_model(weights_path, config_path)
-    return _BUNDLE
+    stem = MODEL_PRESETS.get(model_preset, model_preset)
+    key = (models_dir.resolve(), stem)
+    if key not in _BUNDLES:
+        if stem == MODEL_STEM:
+            config_path, weights_path = fetch_model(models_dir)
+        else:
+            config_path = models_dir / f"{stem}.yaml"
+            weights_path = models_dir / f"{stem}.safetensors"
+            if not weights_path.is_file() or not config_path.is_file():
+                raise FileNotFoundError(f"RoFormer model not found: {weights_path}")
+        _BUNDLES[key] = separation.load_model(weights_path, config_path)
+    return _BUNDLES[key]
 
 
 def _stem_stats(x: np.ndarray, sr: int) -> tuple[float, float]:
@@ -115,29 +127,64 @@ def _load_stereo_44k(path: Path) -> tuple[np.ndarray, int]:
     return y.astype(np.float32), sr_model
 
 
-def _extract_stems(audio_path: Path, models_dir: Path) -> dict[str, np.ndarray]:
-    """Run the 53-stem model over a full track. One model in flight at a time."""
-    model, config = _model_bundle(models_dir)
+def _extract_stems(
+    audio_path: Path,
+    models_dir: Path,
+    model_preset: str = "53stem",
+    target_stems: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, np.ndarray]:
+    """Run the selected RoFormer model over a full track. One model in flight at a time."""
+    model, config = _model_bundle(models_dir, model_preset=model_preset)
     mix, _ = _load_stereo_44k(audio_path)
-    return separation.separate_track(model, config, mix)
+    return separation.separate_track(model, config, mix, target_stems=target_stems)
 
 
 def write_separated_estimates(
-    audio_path: Path, output_dir: Path, models_dir: Path = DEFAULT_MODELS,
+    audio_path: Path,
+    output_dir: Path,
+    models_dir: Path = DEFAULT_MODELS,
+    *,
+    model_preset: str = "53stem",
+    target_stems: list[str] | tuple[str, ...] | None = None,
+    triage: bool = False,
+    report_path: Path | None = None,
+    subtype: str = "FLOAT",
 ) -> list[Path]:
-    """Write every model estimate as floating-point audio, without musical filtering."""
+    """Write separated model estimates, optionally selecting target heads or triaging bleed."""
+    import json
+
     audio_path, output_dir = Path(audio_path), Path(output_dir)
     if not audio_path.is_file():
         raise FileNotFoundError(audio_path)
-    stems = _extract_stems(audio_path, Path(models_dir))
-    paths = [output_dir / f"{name}.wav" for name in stems]
-    if audio_path.resolve() in {path.resolve() for path in paths}:
-        raise ValueError("output would overwrite the source audio")
+    stems = (
+        _extract_stems(audio_path, Path(models_dir))
+        if (model_preset == "53stem" and target_stems is None)
+        else _extract_stems(
+            audio_path, Path(models_dir), model_preset=model_preset, target_stems=target_stems
+        )
+    )
     if any(not np.all(np.isfinite(stem)) for stem in stems.values()):
         raise ValueError("separator produced non-finite audio")
+
+    selected_names = list(stems.keys())
+    if triage or report_path is not None:
+        from setloom.anatomy.triage import triage_stems, triage_summary_dict
+
+        entries = triage_stems(stems, sample_rate=44100)
+        if triage:
+            selected_names = [name for name in selected_names if entries[name].keep]
+        target_report = Path(report_path) if report_path is not None else (output_dir / "triage.json")
+        if triage or report_path is not None:
+            target_report.parent.mkdir(parents=True, exist_ok=True)
+            summary = {"model": MODEL_PRESETS.get(model_preset, model_preset), **triage_summary_dict(entries)}
+            target_report.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    paths = [output_dir / f"{name}.wav" for name in selected_names]
+    if audio_path.resolve() in {path.resolve() for path in paths}:
+        raise ValueError("output would overwrite the source audio")
     output_dir.mkdir(parents=True, exist_ok=True)
-    for path, stem in zip(paths, stems.values()):
-        write_audio(path, stem.T, sample_rate=44100, subtype="FLOAT")
+    for name, path in zip(selected_names, paths):
+        write_audio(path, stems[name].T, sample_rate=44100, subtype=subtype)
     return paths
 
 

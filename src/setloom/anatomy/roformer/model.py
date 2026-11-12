@@ -285,24 +285,32 @@ class BSRoformer(nn.Module):
         """
         return self.band_split.to_features_0.linear.weight.dtype
 
-    def _masks(self, stft_repr: mx.array) -> mx.array:
-        """STFT representation (b, f*c, t, 2) -> complex masks (b, n, f*c, t, 2)."""
+    def _masks(self, stft_repr: mx.array, stem_indices: tuple[int, ...] | None = None) -> mx.array:
+        """STFT representation (b, f*c, t, 2) -> complex masks (b, n_sel, f*c, t, 2)."""
         b, fc, t, _ = stft_repr.shape
         x = stft_repr.transpose(0, 2, 1, 3).reshape(b, t, fc * 2)  # (b, t, f*c*2)
         x = x.astype(self.neural_dtype)  # run the dense stack in the weight precision
         x = self.band_split(x)
         x = self._transformers(x)
-        masks = mx.stack([getattr(self, f"mask_estimators_{i}")(x) for i in range(self.num_stems)], axis=1)
-        # (b, n, t, f*c*2) -> (b, n, f*c, t, 2); back to fp32 for the iSTFT
-        return masks.reshape(b, self.num_stems, t, fc, 2).transpose(0, 1, 3, 2, 4).astype(mx.float32)
+        indices = tuple(range(self.num_stems)) if stem_indices is None else tuple(stem_indices)
+        masks = mx.stack([getattr(self, f"mask_estimators_{i}")(x) for i in indices], axis=1)
+        # (b, n_sel, t, f*c*2) -> (b, n_sel, f*c, t, 2); back to fp32 for the iSTFT
+        return masks.reshape(b, len(indices), t, fc, 2).transpose(0, 1, 3, 2, 4).astype(mx.float32)
 
-    def __call__(self, raw_audio: mx.array) -> mx.array:
-        """(b, c, t) -> (b, num_stems, c, t) separated audio (or (b, c, t) when num_stems == 1)."""
+    def __call__(
+        self, raw_audio: mx.array, *, stem_indices: tuple[int, ...] | list[int] | None = None
+    ) -> mx.array:
+        """(b, c, t) -> (b, n_sel, c, t) separated audio (or (b, c, t) when num_stems == 1)."""
         if raw_audio.ndim == 2:
             raw_audio = raw_audio[:, None, :]
         b, c, t = raw_audio.shape
         if c != self.audio_channels:
             raise ValueError(f"expected {self.audio_channels} channel(s), got {c}")
+
+        idx_tuple = None if stem_indices is None else tuple(int(i) for i in stem_indices)
+        n_sel = self.num_stems if idx_tuple is None else len(idx_tuple)
+        if n_sel == 0:
+            raise ValueError("stem_indices must not be empty")
 
         spec = self._stft.stft(raw_audio.astype(mx.float32).reshape(b * c, t))  # fp32 STFT
         spec = mx.stack([spec.real, spec.imag], axis=-1)  # (b*c, F, N, 2)
@@ -310,14 +318,14 @@ class BSRoformer(nn.Module):
         # (b*c, F, N, 2) -> (b, F*c, N, 2)
         spec = spec.reshape(b, c, f, n, 2).transpose(0, 2, 1, 3, 4).reshape(b, f * c, n, 2)
 
-        masks = self._masks(spec)
+        masks = self._masks(spec, stem_indices=idx_tuple)
         stft_c = spec[:, None, ..., 0] + 1j * spec[:, None, ..., 1]  # (b, 1, f*c, n)
-        mask_c = masks[..., 0] + 1j * masks[..., 1]  # (b, n_stems, f*c, n)
-        masked = stft_c * mask_c  # (b, n_stems, f*c, n)
+        mask_c = masks[..., 0] + 1j * masks[..., 1]  # (b, n_sel, f*c, n)
+        masked = stft_c * mask_c  # (b, n_sel, f*c, n)
 
-        # (b, n, f*c, N) -> (b*n*c, F, N) for iSTFT
-        masked = masked.reshape(b, self.num_stems, f, c, n).transpose(0, 1, 3, 2, 4)
-        masked = masked.reshape(b * self.num_stems * c, f, n)
-        audio = self._stft.istft(masked, length=t)  # (b*n*c, t)
-        audio = audio.reshape(b, self.num_stems, c, t)
-        return audio[:, 0] if self.num_stems == 1 else audio
+        # (b, n_sel, f*c, N) -> (b*n_sel*c, F, N) for iSTFT
+        masked = masked.reshape(b, n_sel, f, c, n).transpose(0, 1, 3, 2, 4)
+        masked = masked.reshape(b * n_sel * c, f, n)
+        audio = self._stft.istft(masked, length=t)  # (b*n_sel*c, t)
+        audio = audio.reshape(b, n_sel, c, t)
+        return audio[:, 0] if (self.num_stems == 1 and idx_tuple is None) else audio

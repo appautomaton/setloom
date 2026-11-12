@@ -74,6 +74,9 @@ def load_model(
     ``config_path`` defaults to the weights' sibling ``.yaml``. The model runs in the
     weights' precision (bf16 weights -> bf16-mixed, fp32 weights -> exact fp32).
     """
+    if mx.metal.is_available():
+        mx.set_cache_limit(512 * 1024 * 1024)
+        mx.set_memory_limit(24 * 1024 * 1024 * 1024)
     weights_path = Path(weights_path)
     if config_path is None:
         config_path = weights_path.with_suffix(".yaml")
@@ -97,13 +100,28 @@ def separate(
     *,
     chunk_size: int,
     num_overlap: int = 2,
+    target_stems: list[str] | tuple[str, ...] | None = None,
 ) -> dict[str, np.ndarray]:
     """Split ``mix`` (channels, time) into ``{name: (channels, time)}`` stems.
 
-    The low-level primitive: callers pass the stem names and chunk settings explicitly.
-    Use :func:`separate_track` to take those from a config.
+    Pass ``target_stems`` to evaluate only the requested mask heads and iSTFTs,
+    skipping unused heads in dense 53-stem checkpoints.
     """
-    n_stems = len(names)
+    mx.set_cache_limit(512 * 1024 * 1024)
+    mx.set_memory_limit(24 * 1024 * 1024 * 1024)
+
+    if target_stems is not None:
+        name_to_idx = {n: idx for idx, n in enumerate(names)}
+        unknown = [t for t in target_stems if t not in name_to_idx]
+        if unknown:
+            raise ValueError(f"Unknown target_stems {unknown}; available={names}")
+        sel_names = list(dict.fromkeys(target_stems))
+        sel_indices: tuple[int, ...] | None = tuple(name_to_idx[n] for n in sel_names)
+    else:
+        sel_names = list(names)
+        sel_indices = None
+
+    n_stems = len(sel_names)
     channels, length = mix.shape
     fade = chunk_size // 10
     step = chunk_size // num_overlap
@@ -125,27 +143,39 @@ def separate(
         chunk = np.zeros((channels, chunk_size), dtype=np.float32)
         chunk[:, :seg_len] = seg
 
-        stems = model(mx.array(chunk)[None])  # (1, c, T) -> (1, [n,] c, T)
-        if model.num_stems == 1:
+        stems = (
+            model(mx.array(chunk)[None])
+            if sel_indices is None
+            else model(mx.array(chunk)[None], stem_indices=sel_indices)
+        )
+        if model.num_stems == 1 and sel_indices is None:
             stems = stems[:, None]
-        stems = np.array(stems[0])  # (n, c, T), forces evaluation
+        stems_np = np.array(stems[0])  # (n_sel, c, T), forces evaluation
+        del stems
+        mx.clear_cache()
 
         win = window.copy()
         if i == 0:
             win[:fade] = 1.0
         if i + step >= total:
             win[-fade:] = 1.0
-        out[:, :, i : i + seg_len] += stems[:, :, :seg_len] * win[:seg_len]
+        out[:, :, i : i + seg_len] += stems_np[:, :, :seg_len] * win[:seg_len]
         counter[i : i + seg_len] += win[:seg_len]
         i += step
 
     out /= np.maximum(counter, 1e-8)
     if length > 2 * border and border > 0:
         out = out[:, :, border:-border]
-    return {name: out[k] for k, name in enumerate(names)}
+    return {name: out[k] for k, name in enumerate(sel_names)}
 
 
-def separate_track(model: BSRoformer, config: dict, mix: np.ndarray) -> dict[str, np.ndarray]:
+def separate_track(
+    model: BSRoformer,
+    config: dict,
+    mix: np.ndarray,
+    *,
+    target_stems: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, np.ndarray]:
     """Split a full mix using the instrument list and chunk settings from ``config``."""
     return separate(
         model,
@@ -153,4 +183,5 @@ def separate_track(model: BSRoformer, config: dict, mix: np.ndarray) -> dict[str
         instruments(config),
         chunk_size=chunk_size(config),
         num_overlap=int(config.get("inference", {}).get("num_overlap", 2)),
+        target_stems=target_stems,
     )

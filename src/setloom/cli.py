@@ -16,7 +16,18 @@ def _cmd_separate(args: argparse.Namespace) -> int:
     try:
         from setloom.anatomy.layers import write_separated_estimates
 
-        paths = write_separated_estimates(Path(args.audio), Path(args.out), Path(args.model_root))
+        kwargs: dict[str, object] = {}
+        if getattr(args, "model", "53stem") != "53stem":
+            kwargs["model_preset"] = args.model
+        if getattr(args, "stems", None):
+            kwargs["target_stems"] = [s.strip() for s in args.stems.split(",") if s.strip()]
+        if getattr(args, "triage", False):
+            kwargs["triage"] = True
+        if getattr(args, "report", None):
+            kwargs["report_path"] = Path(args.report)
+        paths = write_separated_estimates(
+            Path(args.audio), Path(args.out), Path(args.model_root), **kwargs  # type: ignore[arg-type]
+        )
     except Exception as exc:
         print(f"separate failed: {exc}", file=sys.stderr)
         return 1
@@ -252,10 +263,29 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="setloom", description="Setloom audio and MIDI tools")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_separate = sub.add_parser("separate", help="write all separated estimates as float WAVs")
+    p_separate = sub.add_parser("separate", help="write separated estimates as WAVs")
     p_separate.add_argument("audio", help="input audio file")
     p_separate.add_argument("--out", required=True, help="output directory for separated estimates")
     p_separate.add_argument("--model-root", default="models/roformer", help="local model directory")
+    p_separate.add_argument(
+        "--model",
+        choices=("53stem", "6stem"),
+        default="53stem",
+        help="BS-RoFormer model preset (default 53stem)",
+    )
+    p_separate.add_argument(
+        "--stems",
+        help="comma-separated subset of target stem heads to decode (skips unused mask MLPs & iSTFTs)",
+    )
+    p_separate.add_argument(
+        "--triage",
+        action="store_true",
+        help="prune silent heads, phantom cross-bleed, and hierarchical multi-label duplicates; writes triage.json",
+    )
+    p_separate.add_argument(
+        "--report",
+        help="optional output path for acoustic triage JSON report (even without --triage)",
+    )
     p_separate.set_defaults(func=_cmd_separate)
 
     p_inspect = sub.add_parser(
