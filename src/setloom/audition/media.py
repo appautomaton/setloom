@@ -3,15 +3,50 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import math
+import os
 import subprocess
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
-from setloom.audio import measure_loudness
+from setloom.audio import file_digest, measure_loudness
+
+
+@functools.cache
+def _aac_encoder() -> str:
+    """Prefer Apple's AudioToolbox AAC (about 2x faster than FFmpeg's) when available."""
+    listing = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, check=False
+    ).stdout
+    return "aac_at" if " aac_at " in listing else "aac"
+
+
+def _preview_tag(path: Path) -> str | None:
+    """Return the fingerprint comment stored in an encoded preview, if any."""
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format_tags=comment",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return None
+    return probe.stdout.strip() or None
 
 
 def encode_aac_preview(
@@ -20,11 +55,14 @@ def encode_aac_preview(
     *,
     gain_db: float = 0.0,
     bitrate: str = "256k",
+    reuse: bool = True,
 ) -> Path:
     """Encode an audio file to AAC (``.m4a``) with an optional static gain in dB.
 
     Writes via a temporary sibling file so an interrupted encode never leaves a
-    truncated preview in place.
+    truncated preview in place. Each preview records a fingerprint of its source
+    bytes, gain, bitrate and encoder; with ``reuse`` an existing preview carrying the
+    same fingerprint is kept instead of re-encoded.
     """
     src = Path(source).resolve(strict=True)
     dst = Path(target)
@@ -34,7 +72,14 @@ def encode_aac_preview(
     if dst.exists() and dst.resolve() == src:
         raise ValueError("Preview target must not overwrite its source file")
 
-    pending = dst.with_name(f".{dst.stem}.pending{dst.suffix or '.m4a'}")
+    encoder = _aac_encoder()
+    fingerprint = "setloom-preview:" + hashlib.blake2b(
+        f"{file_digest(src)}|{gain_db:.6f}|{bitrate}|{encoder}".encode(), digest_size=16
+    ).hexdigest()
+    if reuse and dst.is_file() and _preview_tag(dst) == fingerprint:
+        return dst
+
+    pending = dst.with_name(f".{dst.stem}.{os.getpid()}.pending{dst.suffix or '.m4a'}")
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -50,7 +95,7 @@ def encode_aac_preview(
     ]
     if abs(gain_db) > 1e-9:
         cmd.extend(["-af", f"volume={gain_db:.6f}dB"])
-    cmd.extend(["-c:a", "aac", "-b:a", bitrate, str(pending)])
+    cmd.extend(["-c:a", encoder, "-b:a", bitrate, "-metadata", f"comment={fingerprint}", str(pending)])
     try:
         subprocess.run(cmd, check=True)
         pending.replace(dst)
@@ -65,9 +110,7 @@ def encode_aac_previews_parallel(
     bitrate: str = "256k",
     max_workers: int = 4,
 ) -> list[Path]:
-    """Encode multiple `(source, target, gain_db)` AAC previews concurrently on 4-6 CPU cores."""
-    from concurrent.futures import ThreadPoolExecutor
-
+    """Encode multiple ``(source, target, gain_db)`` AAC previews on up to 6 CPU cores."""
     if not jobs:
         return []
     workers = max(1, min(int(max_workers), 6, len(jobs)))
@@ -99,8 +142,9 @@ def matched_preview_gains(
         raise ValueError("Ceiling LUFS and peak headroom must be finite")
 
     meters: dict[str, dict[str, float]] = {}
-    for key, path in sources.items():
-        m = measure_loudness(path)
+    with ThreadPoolExecutor(max_workers=min(4, len(sources))) as pool:
+        measured = dict(zip(sources, pool.map(measure_loudness, sources.values())))
+    for key, m in measured.items():
         lufs = m["integrated_lufs"]
         dbtp = m["true_peak_dbtp"]
         if lufs is None or dbtp is None:

@@ -331,3 +331,33 @@ def test_grid_origin_vs_midi_offset_and_pages_staging_non_inlined_midi(tmp_path:
 
 
 
+
+
+def test_previews_and_loudness_are_reused_only_for_identical_inputs(tmp_path: Path, monkeypatch) -> None:
+    from setloom import audio
+
+    sr = 44_100
+    t = np.arange(sr * 2, dtype=np.float32) / sr
+    wav = tmp_path / "tone.wav"
+    sf.write(wav, np.column_stack([0.3 * np.sin(2 * np.pi * 440 * t)] * 2), sr, subtype="FLOAT")
+
+    calls = {"meter": 0}
+    real_meter = audio._measure_loudness_ffmpeg
+
+    def counting_meter(path):
+        calls["meter"] += 1
+        return real_meter(path)
+
+    monkeypatch.setattr(audio, "_measure_loudness_ffmpeg", counting_meter)
+    first = measure_loudness(wav)
+    audio._LOUDNESS_MEMO.clear()  # force the on-disk cache path
+    assert measure_loudness(wav) == first
+    assert calls["meter"] == 1
+
+    target = tmp_path / "audio/tone.m4a"
+    encode_aac_preview(wav, target, gain_db=-3.0)
+    stamp = target.stat().st_mtime_ns
+    encode_aac_preview(wav, target, gain_db=-3.0)
+    assert target.stat().st_mtime_ns == stamp  # identical source, gain and settings: kept
+    encode_aac_preview(wav, target, gain_db=-4.0)
+    assert target.stat().st_mtime_ns != stamp  # gain changed: re-encoded

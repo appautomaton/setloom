@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import math
 import os
@@ -157,6 +159,27 @@ def integrated_lufs(audio: np.ndarray, *, sample_rate: int = DEFAULT_SAMPLE_RATE
     return float(meter.integrated_loudness(np.asarray(audio, dtype=np.float32)))
 
 
+def file_digest(path: str | Path) -> str:
+    """Return a BLAKE2b content digest of a file, for caching results derived from its bytes."""
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
+
+
+def cache_dir() -> Path:
+    """Machine-local cache root: ``SETLOOM_CACHE_DIR`` or the gitignored ``.cache/setloom``."""
+    override = os.environ.get("SETLOOM_CACHE_DIR")
+    return Path(override) if override else Path(__file__).resolve().parents[2] / ".cache/setloom"
+
+
+@functools.cache
+def _ffmpeg_version() -> str:
+    out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout
+    return out.splitlines()[0] if out else "ffmpeg"
+
+
+_LOUDNESS_MEMO: dict[str, dict[str, float | None]] = {}
+
+
 def measure_loudness(path: str | Path) -> dict[str, float | None]:
     """Measure a complete decoded file with FFmpeg's EBU R128 meter.
 
@@ -164,8 +187,36 @@ def measure_loudness(path: str | Path) -> dict[str, float | None]:
     ``loudnorm`` input measurements are used; no normalized file is written.
     Below-gate loudness and silent peaks are ``None``, not non-finite JSON values.
     Use this same meter for reference files and encoded delivery comparisons.
+
+    ``loudnorm`` measures true peak at 192 kHz, roughly 10 s per song, so results are
+    cached by file content and FFmpeg version; identical bytes are never re-measured.
     """
     path = Path(path).resolve(strict=True)
+    key = hashlib.blake2b(
+        f"loudnorm-v1|{_ffmpeg_version()}|{file_digest(path)}".encode(), digest_size=20
+    ).hexdigest()
+    if key in _LOUDNESS_MEMO:
+        return dict(_LOUDNESS_MEMO[key])
+    stored = cache_dir() / "loudness" / f"{key}.json"
+    if stored.is_file():
+        try:
+            _LOUDNESS_MEMO[key] = json.loads(stored.read_text(encoding="utf-8"))
+            return dict(_LOUDNESS_MEMO[key])
+        except (OSError, ValueError):
+            pass
+    measured = _measure_loudness_ffmpeg(path)
+    _LOUDNESS_MEMO[key] = measured
+    try:
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        pending = stored.with_suffix(f".{os.getpid()}.tmp")
+        pending.write_text(json.dumps(measured), encoding="utf-8")
+        pending.replace(stored)
+    except OSError:
+        pass  # The cache is an optimization; measurement already succeeded.
+    return dict(measured)
+
+
+def _measure_loudness_ffmpeg(path: Path) -> dict[str, float | None]:
     result = subprocess.run(
         [
             "ffmpeg",
@@ -507,6 +558,36 @@ def scale_window_lufs(
     if not math.isfinite(current):
         raise ValueError("Window loudness is silent or below the BS.1770 gate")
     return gain_db(y, target_lufs - current)
+
+
+def gaussian_smooth(x: np.ndarray, sigma: float, *, axis: int = 0) -> np.ndarray:
+    """Gaussian smoothing equal to ``scipy.ndimage.gaussian_filter1d`` (reflect, 4 sigma).
+
+    ``gaussian_filter1d`` convolves directly, so its cost grows with the kernel: a 60 ms
+    envelope smoother at 44.1 kHz is a 21k-tap kernel and takes minutes over a song.
+    Large kernels here use overlap-add FFT convolution, which agrees to float precision.
+    """
+    from scipy import ndimage
+
+    y = np.asarray(x)
+    radius = int(4.0 * float(sigma) + 0.5)
+    if sigma <= 0 or radius < 64 or y.shape[axis] <= 2 * radius:
+        return ndimage.gaussian_filter1d(y, sigma, axis=axis)
+    taps = np.arange(-radius, radius + 1, dtype=np.float64)
+    kernel = np.exp(-0.5 * (taps / float(sigma)) ** 2)
+    kernel /= kernel.sum()
+    shape = [1] * y.ndim
+    shape[axis] = kernel.size
+    pad = [(0, 0)] * y.ndim
+    pad[axis] = (radius, radius)
+    work = y.astype(np.float64, copy=False)
+    out = signal.oaconvolve(np.pad(work, pad, mode="symmetric"), kernel.reshape(shape), mode="valid", axes=axis)
+    # A normalized Gaussian along `axis` is a convex average per slice; clamping per slice
+    # removes FFT round-off that could push a non-negative channel slightly below zero.
+    lo = work.min(axis=axis, keepdims=True)
+    hi = work.max(axis=axis, keepdims=True)
+    out = np.clip(out, lo, hi)
+    return out.astype(y.dtype if np.issubdtype(y.dtype, np.floating) else np.float64, copy=False)
 
 
 def load_impulse_response(

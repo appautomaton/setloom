@@ -91,3 +91,28 @@ def test_master_preserves_silence_without_nan() -> None:
 
     assert np.isfinite(out).all()
     np.testing.assert_array_equal(out, audio)
+
+
+def test_gaussian_smooth_matches_ndimage_for_large_kernels() -> None:
+    from scipy import ndimage
+
+    from setloom.audio import gaussian_smooth
+
+    rng = np.random.default_rng(3)
+    mono = rng.random(20_000)
+    stereo = rng.standard_normal((20_000, 2)).astype(np.float32)
+    for sigma in (3.0, 120.0, 1_100.0):
+        assert np.allclose(gaussian_smooth(mono, sigma), ndimage.gaussian_filter1d(mono, sigma), atol=1e-12)
+        smoothed = gaussian_smooth(stereo, sigma, axis=0)
+        assert smoothed.dtype == np.float32
+        assert np.allclose(smoothed, ndimage.gaussian_filter1d(stereo, sigma, axis=0), atol=1e-5)
+
+
+def test_gaussian_smooth_keeps_non_negative_envelopes_non_negative() -> None:
+    from setloom.audio import gaussian_smooth
+
+    env = np.zeros(200_000)
+    env[50_000:50_100] = 1.0  # isolated burst inside long silence
+    smoothed = gaussian_smooth(env, 2_646.0)
+    assert smoothed.min() >= 0.0
+    assert np.isfinite(smoothed**0.28).all()
