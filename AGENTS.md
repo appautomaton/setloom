@@ -26,9 +26,11 @@ Current user instructions take precedence over historical task contracts.
   comparison, musical inference or fidelity review to subagents.
 - Keep composition, voice grouping, articulation and sound design in per-track
   source. Shared code supplies MIDI, DSP, analysis and rendering primitives.
-- Inspect actual waveform, spectral, rhythm and stereo evidence where useful.
-  Use auditory perception when available; plots or playback do not establish
-  hearing. Honor playback preferences; no autoplay without authorization.
+- Render and visually read waveform, spectrogram, spectrum, rhythm and stereo
+  plots (`setloom inspect`), and use auditory perception when available.
+  Viewing plots or playback does not establish hearing, and coarse auditory
+  perception cannot substitute for visual inspection of time-frequency plots.
+  Honor playback preferences; no autoplay without authorization.
 - The human directs and listens. Correct demonstrated flaws before auditions;
   do not require the user to operate the studio or inspect MIDI and charts.
 

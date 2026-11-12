@@ -22,9 +22,11 @@ directly.
   ownership when evidence changes.
 - Choose notes, expressive controls and instruments together to realize each
   gesture, including bass and percussion. Correct notes can still sound wrong.
-- Open and inspect original, relevant estimates and rebuilt phrases in time and
-  frequency. Check omissions, duplicates and altered gestures in ensemble,
-  including transitions and meaningful changes in repeats.
+- Render and visually read original, relevant estimates and rebuilt phrases in
+  time, frequency, rhythm and stereo (`setloom inspect`), alongside auditory
+  review; neither modality substitutes for the other. Check omissions, duplicates
+  and altered gestures in ensemble, including transitions and meaningful changes
+  in repeats.
 - Locate mismatches in source evidence, interpretation, instrument response or
   mix before choosing a correction. Revise failed explanations rather than
   accumulating compensating layers. Metrics do not establish fidelity.
@@ -45,7 +47,8 @@ Read only the detail needed:
   recover singing or spoken vocal phrasing, articulation and tone.
 - [Expressive arrangement](../setloom-expressive-arrangement/SKILL.md):
   when the brief includes new composition.
-- [Tooling](../../../docs/tooling.md): analysis units, runtimes and decoder limits.
+- [Tooling](../../../docs/tooling.md#visual-audio-inspection): `setloom inspect`
+  views, analysis units, runtimes and decoder limits.
 
 Keep musical decisions, editable performance and current listening state with
 the track; use [Workflow](../../../docs/workflow.md) for retention or promotion.

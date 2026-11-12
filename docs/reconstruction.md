@@ -57,10 +57,13 @@ does not constitute a new performance.
 | Why is the mix thin, muddy or crowded? | Original and rebuilt phrases in ensemble, then contributing parts, levels and returns. | Added layers or a matched average spectrum can conceal omitted, duplicated or misrepresented gestures. |
 
 Automation locates passages, exposes evidence and executes understood operations.
-The primary agent must inspect the relevant time- and frequency-domain views,
-comparing the original, separated estimates and rebuilt passage. A plot saved to disk, a
-summary metric or decoded MIDI does not perform that comparison. Use auditory
-perception when available; viewing plots or playing audio does not establish hearing.
+The primary agent must render and visually read the relevant time- and
+frequency-domain views ([visual inspection](tooling.md#visual-audio-inspection)),
+comparing the original, separated estimates and rebuilt passage. A plot saved to
+disk without visual inspection, a summary metric or decoded MIDI does not perform
+that comparison. Use auditory perception when available; viewing plots or playing
+audio does not establish hearing, and coarse auditory perception cannot
+substitute for visual inspection of spectrogram, spectrum, rhythm and stereo plots.
 
 Inspect complete phrases, their development and transitions. Focus close analysis
 on distinct gestures and ambiguities; check returns before reusing a recovered

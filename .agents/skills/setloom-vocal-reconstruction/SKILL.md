@@ -12,9 +12,11 @@ realize it. Melody, intelligible words and vocal character are distinct goals;
 let the brief determine which must be preserved.
 
 The primary agent owns source interpretation, vocal design and fidelity review.
-Do not delegate these judgments. Inspect original and rebuilt passages directly
-using available auditory and time-frequency evidence; playback does not establish
-hearing.
+Do not delegate these judgments. Render and visually read `setloom inspect`
+views (pitch-labeled spectrograms, rhythm, spectrum and stereo) alongside
+available auditory perception; viewing plots or playback does not establish
+hearing, and coarse auditory perception cannot substitute for visual
+time-frequency inspection.
 
 - Interpret phrase continuity, pitch motion, syllable articulation and breath
   together. A detector fragment, harmonic or released tail need not be a new
