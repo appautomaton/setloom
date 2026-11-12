@@ -25,6 +25,7 @@ import mido
 import numpy as np
 from scipy import signal
 
+from setloom.gpu import uses_gpu
 from setloom.midi import PPQ
 from setloom.transcription.basic_pitch_mlx import MLXBasicPitchModel as BasicPitchModel
 
@@ -272,6 +273,7 @@ def _frame_times(n_frames: int) -> np.ndarray:
     return original_times - ((window_offset + MAGIC_ALIGNMENT_OFFSET) * window_numbers)
 
 
+@uses_gpu("basic-pitch activations")
 def predict_activations(
     audio: str | Path,
     *,
@@ -613,6 +615,7 @@ def write_note_events_json(
     return events_path
 
 
+@uses_gpu("basic-pitch transcription")
 def transcribe_audio(
     audio: str | Path | TranscriptionRequest,
     *,

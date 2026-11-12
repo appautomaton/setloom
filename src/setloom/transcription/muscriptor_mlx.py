@@ -22,6 +22,8 @@ from mido import Message, MetaMessage, MidiFile, MidiTrack, bpm2tempo, second2ti
 import numpy as np
 import soundfile as sf
 
+from setloom.gpu import uses_gpu
+
 SAMPLE_RATE = 16000
 SEGMENT_DURATION_S = 5.0
 FRAME_RATE = 100
@@ -652,6 +654,7 @@ def _resolve_model_files(model_path: str | Path) -> tuple[Path, MuScriptorConfig
 class MLXMuScriptorModel:
     """Native MLX causal Transformer runner for MuScriptor checkpoints."""
 
+    @uses_gpu("muscriptor load")
     def __init__(
         self,
         model_path: str | Path = DEFAULT_MUSCRIPTOR_ROOT,
@@ -1132,6 +1135,7 @@ class MLXMuScriptorModel:
             combined = combined + reserve
         return mx.argmax(combined, axis=-1)
 
+    @uses_gpu("muscriptor transcription")
     def transcribe(
         self,
         audio: str | Path | np.ndarray,
@@ -1381,6 +1385,7 @@ def write_muscriptor_events_json(notes: Iterable[MuScriptorNote], out_path: str 
     return dest
 
 
+@uses_gpu("muscriptor transcription")
 def transcribe_muscriptor(
     audio: str | Path,
     model_path: str | Path = DEFAULT_MUSCRIPTOR_ROOT,

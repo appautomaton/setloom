@@ -31,6 +31,7 @@ import mido
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from setloom.anatomy.pipeline import HOP, SR, Grid, _write_yaml_if_changed, write_bass_midi
+from setloom.gpu import uses_gpu
 from setloom.midi import DRUM_CHANNEL, PPQ, SIXTEENTH_TICKS, NoteEvent
 
 DEFAULT_BP_MODEL_ROOT = Path("models/basic-pitch-mlx/icassp_2022")
@@ -275,6 +276,7 @@ def _prep_melodic(y, sr: int, stem: str):
 _FCPE = None
 
 
+@uses_gpu("torchfcpe f0")
 def _f0_track(y, sr: int):
     """Frame-rate f0 in Hz (0 where unvoiced) via torchfcpe."""
     import warnings

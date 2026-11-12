@@ -31,6 +31,7 @@ import yaml
 
 from setloom.anatomy.roformer.model import BSRoformer
 from setloom.anatomy.roformer.weights import convert, load_weights  # noqa: F401  (re-exported)
+from setloom.gpu import uses_gpu
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -66,6 +67,7 @@ def chunk_size(config: dict) -> int:
     return int(config["audio"]["chunk_size"])
 
 
+@uses_gpu("roformer load")
 def load_model(
     weights_path: Path | str, config_path: Path | str | None = None
 ) -> tuple[BSRoformer, dict]:
@@ -93,6 +95,7 @@ def _fade_window(size: int, fade: int) -> np.ndarray:
     return window
 
 
+@uses_gpu("roformer separation")
 def separate(
     model: BSRoformer,
     mix: np.ndarray,

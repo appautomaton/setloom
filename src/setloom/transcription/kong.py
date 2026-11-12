@@ -20,6 +20,7 @@ from pathlib import Path
 import librosa
 import numpy as np
 
+from setloom.gpu import uses_gpu
 from setloom.transcription.basic_pitch import TranscribedNote
 
 DEFAULT_KONG_CHECKPOINT = Path("models/piano-transcription/note_F1=0.9677_pedal_F1=0.8658.pth")
@@ -48,6 +49,7 @@ class KongModel:
         self._PianoTranscription = PianoTranscription
         self._sample_rate = sample_rate
 
+    @uses_gpu("kong transcription")
     def transcribe_to_notes(self, audio_path: str | Path) -> tuple[TranscribedNote, ...]:
         """Audio file -> Kong note list, run on MPS with a CPU fallback.
 

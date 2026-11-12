@@ -19,6 +19,8 @@ from typing import Any
 
 import numpy as np
 
+from setloom.gpu import uses_gpu
+
 
 def _configure_fp32_precision() -> None:
     """Disable MLX's reduced-precision TF32 kernels before MLX initializes."""
@@ -56,6 +58,7 @@ def _load_assets(path: Path) -> tuple[dict, dict[str, np.ndarray]]:
 class MLXBasicPitchModel:
     """A reusable FP32 runner with the prediction contract of BasicPitchModel."""
 
+    @uses_gpu("basic-pitch load")
     def __init__(
         self,
         model_path: str | Path = "models/basic-pitch-mlx/icassp_2022",
@@ -110,6 +113,7 @@ class MLXBasicPitchModel:
         )
         return normalized[..., None] * w["cqt.bn_scale"] + w["cqt.bn_bias"]
 
+    @uses_gpu("basic-pitch forward")
     def forward(self, audio_window: Any, *, intermediates: bool = False) -> dict[str, Any]:
         """Build a native MLX forward; caller may request stage tensors for parity."""
         mx = self.mx

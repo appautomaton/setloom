@@ -22,6 +22,7 @@ import numpy as np
 from setloom.anatomy.pipeline import _write_yaml_if_changed
 from setloom.anatomy.roformer import separate as separation
 from setloom.audio import write_audio
+from setloom.gpu import uses_gpu
 
 MODEL_NAME = "mvsep_mega_bs_roformer_53_stems_v1"
 MODEL_STEM = "bs-roformer-53stem-mlx-bf16"  # flat file stem under models/roformer
@@ -127,6 +128,7 @@ def _load_stereo_44k(path: Path) -> tuple[np.ndarray, int]:
     return y.astype(np.float32), sr_model
 
 
+@uses_gpu("roformer separation")
 def _extract_stems(
     audio_path: Path,
     models_dir: Path,

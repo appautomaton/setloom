@@ -216,6 +216,13 @@ cached MLX weights. Transcription cache validity depends on input, routing,
 timing, runtime/model identity and requested output formats; a cached result
 does not establish that its notes are musically correct.
 
+Model loading and inference run one at a time per machine. Separation, Basic
+Pitch, MuScriptor, Kong and torchfcpe entry points hold `setloom.gpu.exclusive_gpu`,
+the same file lock (`~/.cache/skiaphon/model.lock`, overridable with
+`SETLOOM_GPU_LOCK`) that the `mlx-speech` bridge holds, so a second model process
+waits instead of competing for unified memory. Parallelize CPU work only, such as
+sampler parts, DSP and encoders.
+
 Basic Pitch exposes raw activations through Python. Its default 127.7 ms minimum
 note duration exceeds a 100 ms sixteenth at 150 BPM; inspect raw evidence when
 decoded MIDI appears incomplete and choose settings for the actual material.
