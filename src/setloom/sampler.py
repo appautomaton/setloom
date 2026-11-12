@@ -14,7 +14,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -35,6 +37,8 @@ _RELEASE_RE = re.compile(r"\bRT\b|note ?off|\boff\b|release", re.IGNORECASE)
 SampleReader = Callable[[Path, int, int | None], tuple[np.ndarray, int]]
 _custom_readers: list[SampleReader] = []
 _local_hook_probed = False
+_probe_lock = threading.Lock()
+_region_lock = threading.Lock()
 _region_cache: dict[tuple[str, int, int | None, int], np.ndarray] = {}
 
 
@@ -50,24 +54,32 @@ def clear_region_cache() -> None:
 
 
 def _probe_local_aifc_reader() -> None:
-    """Auto-register gitignored ``local/samplers/ableton_aifc.py`` when present locally."""
+    """Auto-register gitignored ``local/samplers/ableton_aifc.py`` when present locally.
+
+    Render threads may hit an undecodable sample at the same moment; the lock makes
+    every caller wait until the reader is registered rather than skip past a probe
+    still in progress.
+    """
     global _local_hook_probed
-    if _local_hook_probed:
-        return
-    _local_hook_probed = True
-    repo_root = Path(__file__).resolve().parents[2]
-    local_mod = repo_root / "local/samplers/ableton_aifc.py"
-    if not local_mod.is_file():
-        return
-    spec = importlib.util.spec_from_file_location("_setloom_local_ableton_aifc", local_mod)
-    if spec is None or spec.loader is None:
-        return
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    reader = getattr(module, "read_aifc", None)
-    if callable(reader):
-        register_sample_reader(reader)
+    with _probe_lock:
+        if _local_hook_probed:
+            return
+        try:
+            repo_root = Path(__file__).resolve().parents[2]
+            local_mod = repo_root / "local/samplers/ableton_aifc.py"
+            if not local_mod.is_file():
+                return
+            spec = importlib.util.spec_from_file_location("_setloom_local_ableton_aifc", local_mod)
+            if spec is None or spec.loader is None:
+                return
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            reader = getattr(module, "read_aifc", None)
+            if callable(reader):
+                register_sample_reader(reader)
+        finally:
+            _local_hook_probed = True
 
 
 def _decode_via_ffmpeg(path: Path, start: int, end: int | None) -> tuple[np.ndarray, int]:
@@ -132,9 +144,10 @@ def read_sample_region(
     """Read frames ``start..end`` as stereo float32 resampled to ``sample_rate``."""
     p = Path(path)
     key = (str(p), start, end, sample_rate)
-    cached = _region_cache.get(key)
-    if cached is not None:
-        return cached
+    with _region_lock:
+        cached = _region_cache.get(key)
+        if cached is not None:
+            return cached
 
     data: np.ndarray | None = None
     sr = sample_rate
@@ -158,7 +171,8 @@ def read_sample_region(
             np.float32
         )
     out = np.ascontiguousarray(stereo, dtype=np.float32)
-    _region_cache[key] = out
+    with _region_lock:
+        _region_cache[key] = out
     return out
 
 
@@ -188,6 +202,53 @@ def repitch_curve(
         return np.zeros((rc.size, 2), dtype=np.float32)
     pos = float(offset_frames) + np.cumsum(rc) - rc[0]
     return _hermite_lookup(src, pos, loop)
+
+
+class _RepitchCache:
+    """Byte-bounded LRU of rendered zone prefixes keyed by ``(zone, ratio, loop)``.
+
+    A constant-speed Hermite render at frame ``i`` depends only on ``i * ratio``, so the
+    first ``m`` frames of a longer render equal a render of length ``m``. Each entry keeps
+    the longest prefix requested so far; shorter requests are exact slices of it.
+    """
+
+    def __init__(self, max_bytes: int = 256 * 1024 * 1024, max_frames: int = 30 * 44_100):
+        self.max_bytes = max_bytes
+        self.max_frames = max_frames
+        self._entries: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        self._bytes = 0
+
+    def get(
+        self,
+        key: tuple,
+        n_frames: int,
+        render: Callable[[int], np.ndarray],
+    ) -> np.ndarray:
+        """Return a read-only view of the first ``n_frames`` rendered frames for ``key``."""
+        if n_frames > self.max_frames:
+            return render(n_frames)
+        cached = self._entries.get(key)
+        if cached is not None and len(cached) >= n_frames:
+            self._entries.move_to_end(key)
+            return cached[:n_frames]
+        grown = render(n_frames if cached is None else min(max(n_frames, 2 * len(cached)), self.max_frames))
+        grown.flags.writeable = False
+        if cached is not None:
+            self._bytes -= cached.nbytes
+        self._entries[key] = grown
+        self._entries.move_to_end(key)
+        self._bytes += grown.nbytes
+        while self._bytes > self.max_bytes and len(self._entries) > 1:
+            _, old = self._entries.popitem(last=False)
+            self._bytes -= old.nbytes
+        return grown[:n_frames]
+
+
+def _audible_frames(src_len: int, ratio: float, n_frames: int, looped: bool) -> int:
+    """Frames that can be non-zero; a one-shot render is silent past its sample end."""
+    if looped or ratio <= 0.0:
+        return n_frames
+    return max(0, min(n_frames, int(np.ceil((src_len - 2) / ratio)) + 1))
 
 
 def _hermite_lookup(
@@ -253,7 +314,7 @@ class Zone:
     root: int
     detune: float
     start: int
-    end: int
+    end: int | None
     volume: float
     pan: float
     loop: tuple[int, int] | None = None
@@ -343,6 +404,10 @@ def _parse_zone(part: ET.Element, packs_root: Path, preset_dir: Path) -> Zone | 
         sample_path = Path(raw_p)
     if sample_path.is_dir():
         return None
+    start = int(_xml_val(part, "SampleStart", int, 0))  # type: ignore[arg-type]
+    end = _xml_val(part, "SampleEnd", int, None)
+    if end is not None and int(end) <= start:  # type: ignore[arg-type]
+        end = None  # Absent or empty region markers mean "play to the end of the file".
     return Zone(
         path=sample_path,
         keys=_xml_range(part, "KeyRange"),
@@ -350,8 +415,8 @@ def _parse_zone(part: ET.Element, packs_root: Path, preset_dir: Path) -> Zone | 
         sel=_xml_range(part, "SelectorRange"),
         root=int(_xml_val(part, "RootKey", int, 60)),  # type: ignore[arg-type]
         detune=float(_xml_val(part, "Detune", float, 0.0)),  # type: ignore[arg-type]
-        start=int(_xml_val(part, "SampleStart", int, 0)),  # type: ignore[arg-type]
-        end=int(_xml_val(part, "SampleEnd", int, 0)),  # type: ignore[arg-type]
+        start=start,
+        end=end,  # type: ignore[arg-type]
         volume=float(_xml_val(part, "Volume", float, 1.0)),  # type: ignore[arg-type]
         pan=float(_xml_val(part, "Panorama", float, 0.0)),  # type: ignore[arg-type]
         loop=loop,
@@ -453,23 +518,33 @@ class MultiSampler:
         self.vel_curve = vel_curve
         self.transpose = transpose
         self._rr: dict[tuple[str, int, int], int] = {}
+        self._candidates: dict[tuple[int, int, int], tuple[Zone, ...]] = {}
+        self._chains: dict[tuple[int, int, bool], tuple[tuple[Chain, float], ...]] = {}
+        self._cache = _RepitchCache()
 
     def pick_zone(self, chain: Chain, key: int, vel: int) -> Zone | None:
         """Select the matching zone for ``(key, vel)``, rotating round-robins deterministically."""
         if not chain.zones:
             return None
-        zones = [z for z in chain.zones if z.covers(key, vel)]
-        if not zones:
-            pool = [z for z in chain.zones if z.vels[0] <= vel <= z.vels[1]] or list(chain.zones)
-            nearest = min(abs(z.root - key) for z in pool)
-            zones = [z for z in pool if abs(z.root - key) == nearest]
-        zones.sort(key=lambda z: (z.sel, z.start))
+        ck = (id(chain), key, vel)
+        zones = self._candidates.get(ck)
+        if zones is None:
+            hits = [z for z in chain.zones if z.covers(key, vel)]
+            if not hits:
+                pool = [z for z in chain.zones if z.vels[0] <= vel <= z.vels[1]] or list(chain.zones)
+                nearest = min(abs(z.root - key) for z in pool)
+                hits = [z for z in pool if abs(z.root - key) == nearest]
+            zones = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
+            self._candidates[ck] = zones
         slot = (chain.name, id(chain), key)
         idx = self._rr.get(slot, 0)
         self._rr[slot] = idx + 1
         return zones[idx % len(zones)]
 
-    def _active_chains(self, key: int, vel: int, *, release: bool) -> list[tuple[Chain, float]]:
+    def _active_chains(self, key: int, vel: int, *, release: bool) -> tuple[tuple[Chain, float], ...]:
+        cached = self._chains.get((key, vel, release))
+        if cached is not None:
+            return cached
         out: list[tuple[Chain, float]] = []
         for chain in self.preset.chains:
             if chain.release != release or not chain.covers(key, vel):
@@ -485,47 +560,69 @@ class MultiSampler:
                     gain = float(np.sin(w * np.pi * 0.5))
             if gain > 0.01:
                 out.append((chain, gain))
-        return out
+        self._chains[(key, vel, release)] = tuple(out)
+        return self._chains[(key, vel, release)]
 
     def _render_zone(self, z: Zone, key: float, n_frames: int, *, sustain: bool) -> np.ndarray:
+        """Return the audible head (at most ``n_frames``) of a panned zone render, read-only."""
         src = read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate)
         ratio = 2.0 ** ((key - z.root + z.detune / 100.0) / 12.0)
         loop: tuple[int, int] | None = None
-        if sustain and z.loop is not None and z.start <= z.loop[0] < z.loop[1] <= z.end:
+        if (
+            sustain
+            and z.loop is not None
+            and z.start <= z.loop[0] < z.loop[1]
+            and (z.end is None or z.loop[1] <= z.end)
+        ):
             loop = (z.loop[0] - z.start, z.loop[1] - z.start)
-        return constant_power_pan(repitch(src, ratio, n_frames, loop) * z.volume, z.pan)
+        m = _audible_frames(len(src), ratio, n_frames, loop is not None)
+        return self._cache.get(
+            (id(z), ratio, loop),
+            m,
+            lambda k: constant_power_pan(repitch(src, ratio, k, loop) * z.volume, z.pan),
+        )
 
     def voice(self, key: float, vel: int, dur_s: float) -> np.ndarray:
-        """Render a single melodic note event as stereo float32."""
+        """Render one melodic note as stereo float32.
+
+        The result spans the held note, ``release`` seconds and ``release_len`` seconds
+        for release-trigger chains; the last span stays silent when none covers the note.
+        """
         pitched = float(key) + self.transpose
         k_int = int(round(pitched))
         v_int = int(np.clip(vel, 1, 127))
         held = max(1, int(dur_s * self.sample_rate))
         n = held + max(1, int(self.release * self.sample_rate))
         rel_n = max(1, int(self.release_len * self.sample_rate))
+        rel_chains = self._active_chains(k_int, v_int, release=True)
+        # The length is fixed regardless of release chains: callers size layers from it.
         out = np.zeros((n + rel_n, 2), dtype=np.float32)
         level = float((v_int / 127.0) ** self.vel_curve)
 
         for chain, gain in self._active_chains(k_int, v_int, release=False):
             z = self.pick_zone(chain, k_int, v_int)
             if z is not None:
-                out[:n] += self._render_zone(z, pitched, n, sustain=True) * (gain * level)
+                head = self._render_zone(z, pitched, n, sustain=True)
+                out[: len(head)] += head * (gain * level)
         out[:n] *= note_envelope(
             n, held, self.attack, self.release, sample_rate=self.sample_rate
         )[:, None]
 
-        for chain, gain in self._active_chains(k_int, v_int, release=True):
+        rel_env: np.ndarray | None = None
+        for chain, gain in rel_chains:
             z = self.pick_zone(chain, k_int, v_int)
             if z is not None:
-                tail = self._render_zone(z, pitched, rel_n, sustain=False)
-                tail *= note_envelope(
-                    rel_n,
-                    int(rel_n * 0.6),
-                    0.004,
-                    rel_n * 0.4 / self.sample_rate,
-                    sample_rate=self.sample_rate,
-                )[:, None]
-                out[held : held + rel_n] += tail * (gain * level * self.release_gain)
+                if rel_env is None:
+                    rel_env = note_envelope(
+                        rel_n,
+                        int(rel_n * 0.6),
+                        0.004,
+                        rel_n * 0.4 / self.sample_rate,
+                        sample_rate=self.sample_rate,
+                    )[:, None]
+                head = self._render_zone(z, pitched, rel_n, sustain=False)
+                tail = head * rel_env[: len(head)]
+                out[held : held + len(tail)] += tail * (gain * level * self.release_gain)
         return out
 
 
@@ -548,6 +645,9 @@ class VelocityDrumKit:
         self.sample_rate = sample_rate
         self.vel_curve = vel_curve
         self._rr: dict[tuple[int, tuple[int, int]], int] = {}
+        self._matched: dict[tuple[int, int], tuple[Zone, ...]] = {}
+        self._scaled: dict[int, np.ndarray] = {}
+        self._cache = _RepitchCache()
 
     def hit(
         self,
@@ -562,26 +662,32 @@ class VelocityDrumKit:
         if not zones:
             return np.zeros((64, 2), dtype=np.float32)
         v = int(np.clip(vel, 1, 127))
-        matched = [z for z in zones if z.vels[0] <= v <= z.vels[1]]
-        if not matched:
-            nearest = min(min(abs(v - z.vels[0]), abs(v - z.vels[1])) for z in zones)
-            matched = [
-                z for z in zones if min(abs(v - z.vels[0]), abs(v - z.vels[1])) == nearest
-            ]
-        matched.sort(key=lambda z: (z.sel, z.start))
+        matched = self._matched.get((pad_note, v))
+        if matched is None:
+            hits = [z for z in zones if z.vels[0] <= v <= z.vels[1]]
+            if not hits:
+                nearest = min(min(abs(v - z.vels[0]), abs(v - z.vels[1])) for z in zones)
+                hits = [
+                    z for z in zones if min(abs(v - z.vels[0]), abs(v - z.vels[1])) == nearest
+                ]
+            matched = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
+            self._matched[(pad_note, v)] = matched
         slot = (pad_note, matched[0].vels)
         idx = self._rr.get(slot, 0)
         self._rr[slot] = idx + 1
         z = matched[idx % len(matched)]
 
-        src = (
-            read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate) * z.volume
-        )
+        src = self._scaled.get(id(z))
+        if src is None:
+            src = read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate) * z.volume
+            self._scaled[id(z)] = src
         ratio = 2.0 ** ((tune_st + z.detune / 100.0) / 12.0)
         n = max(1, int(len(src) / ratio))
         if max_dur_s is not None:
             n = min(n, max(64, int(max_dur_s * self.sample_rate)))
-        out = constant_power_pan(repitch(src, ratio, n), z.pan)
+        out = self._cache.get(
+            (id(z), ratio, None), n, lambda k: constant_power_pan(repitch(src, ratio, k), z.pan)
+        ).copy()
         fade = min(n, int(0.008 * self.sample_rate))
         if fade > 1:
             out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
@@ -600,7 +706,12 @@ def render_parts_parallel(
     *,
     max_workers: int = DEFAULT_CPU_WORKERS,
 ) -> dict[str, np.ndarray]:
-    """Execute independent CPU stem/part render callables across 4-6 bounded threads/subprocesses."""
+    """Run independent CPU-only part renders on up to ``MAX_CPU_WORKERS`` threads.
+
+    Threads overlap only where NumPy, SciPy and subprocesses release the GIL; per-note
+    Python loops still run one at a time. Never submit model inference here: model
+    entry points hold :func:`setloom.gpu.exclusive_gpu` and would serialize anyway.
+    """
     from concurrent.futures import ThreadPoolExecutor
 
     if not tasks:
