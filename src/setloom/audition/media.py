@@ -59,6 +59,28 @@ def encode_aac_preview(
     return dst
 
 
+def encode_aac_previews_parallel(
+    jobs: list[tuple[str | Path, str | Path, float]],
+    *,
+    bitrate: str = "256k",
+    max_workers: int = 4,
+) -> list[Path]:
+    """Encode multiple `(source, target, gain_db)` AAC previews concurrently on 4-6 CPU cores."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not jobs:
+        return []
+    workers = max(1, min(int(max_workers), 6, len(jobs)))
+    if workers == 1:
+        return [encode_aac_preview(src, dst, gain_db=g, bitrate=bitrate) for src, dst, g in jobs]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [
+            pool.submit(encode_aac_preview, src, dst, gain_db=g, bitrate=bitrate)
+            for src, dst, g in jobs
+        ]
+        return [f.result() for f in futs]
+
+
 def matched_preview_gains(
     sources: Mapping[str, str | Path],
     *,

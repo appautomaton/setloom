@@ -71,37 +71,52 @@ def _normalized_autocorr_periodicity(
     f0_min_hz: float = 95.0,
     f0_max_hz: float = 420.0,
 ) -> np.ndarray:
-    """Compute amplitude-invariant pitch periodicity R_max in [0, 1] per frame."""
+    """Compute amplitude-invariant pitch periodicity R_max in [0, 1] per frame (vectorized batch FFT)."""
+    if n_frames <= 0:
+        return np.zeros(0, dtype=np.float64)
     sos_bp = signal.butter(2, [95.0, 3200.0], btype="bandpass", fs=sr, output="sos")
-    x_v = signal.sosfiltfilt(sos_bp, x)
+    x_v = np.ascontiguousarray(signal.sosfiltfilt(sos_bp, x), dtype=np.float64)
 
     win_len = round(0.024 * sr)  # 24 ms (>2.2 periods at 95 Hz)
     n_fft = 1 << int(np.ceil(np.log2(2 * win_len)))
     lag_min = max(1, int(np.floor(sr / f0_max_hz)))
     lag_max = min(win_len - 8, int(np.ceil(sr / f0_min_hz)))
+    lags = np.arange(lag_min, lag_max + 1)
 
     pad = win_len // 2
-    x_pad = np.pad(x_v, (pad, pad + win_len), mode="constant")
-    r_max = np.zeros(n_frames, dtype=np.float64)
+    req_len = (n_frames - 1) * hop + win_len
+    right_pad = max(win_len, req_len - (len(x_v) + pad))
+    x_pad = np.pad(x_v, (pad, right_pad), mode="constant")
 
-    for i in range(n_frames):
-        s0 = i * hop
-        frame = x_pad[s0 : s0 + win_len]
-        frame = frame - np.mean(frame)
-        energy = float(np.dot(frame, frame))
-        if energy < 1e-11:
+    # Strided zero-copy view of all `(n_frames, win_len)` windows, evaluated in <=2048-frame chunks (<30 MB)
+    all_windows = np.lib.stride_tricks.as_strided(
+        x_pad,
+        shape=(n_frames, win_len),
+        strides=(x_pad.strides[0] * hop, x_pad.strides[0]),
+    )
+    r_max = np.zeros(n_frames, dtype=np.float64)
+    batch = 2048
+
+    for f0 in range(0, n_frames, batch):
+        f1 = min(n_frames, f0 + batch)
+        frames = all_windows[f0:f1] - np.mean(all_windows[f0:f1], axis=1, keepdims=True)
+        sq = frames * frames
+        energy = np.sum(sq, axis=1)
+        valid = energy >= 1e-11
+        if not np.any(valid):
             continue
-        spec = np.fft.rfft(frame, n=n_fft)
-        acf = np.fft.irfft(spec * np.conj(spec), n=n_fft)[: lag_max + 1]
-        # Exact running energy normalization across lags
-        sq = frame * frame
-        csum = np.concatenate([[0.0], np.cumsum(sq)])
-        lags = np.arange(lag_min, lag_max + 1)
-        e_left = csum[win_len - lags]
-        e_right = energy - csum[lags]
+        fv = frames[valid]
+        sq_v = sq[valid]
+        en_v = energy[valid]
+
+        spec = np.fft.rfft(fv, n=n_fft, axis=1)
+        acf = np.fft.irfft(spec * np.conj(spec), n=n_fft, axis=1)[:, lag_min : lag_max + 1]
+
+        csum = np.concatenate([np.zeros((len(fv), 1), dtype=np.float64), np.cumsum(sq_v, axis=1)], axis=1)
+        e_left = csum[:, win_len - lags]
+        e_right = en_v[:, None] - csum[:, lags]
         denom = np.sqrt(np.maximum(e_left * e_right, 1e-16))
-        norm_acf = acf[lag_min : lag_max + 1] / denom
-        r_max[i] = float(np.clip(np.max(norm_acf), 0.0, 1.0))
+        r_max[f0:f1][valid] = np.clip(np.max(acf / denom, axis=1), 0.0, 1.0)
 
     return r_max
 

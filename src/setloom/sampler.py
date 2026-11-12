@@ -25,6 +25,8 @@ import soundfile as sf
 from scipy.signal import resample_poly
 
 DEFAULT_SAMPLE_RATE = 44_100
+MAX_CPU_WORKERS = 6
+DEFAULT_CPU_WORKERS = 4
 DEFAULT_ABLETON_PACKS = Path(
     os.environ.get("ABLETON_PACKS", Path.home() / "Music/Ableton/Factory Packs")
 )
@@ -315,13 +317,32 @@ def _parse_zone(part: ET.Element, packs_root: Path, preset_dir: Path) -> Zone | 
         )
     pack_name = str(_xml_val(ref, "LivePackName", str, ""))
     rel_path = str(_xml_val(ref, "RelativePath", str, ""))
-    if pack_name:
+    if not rel_path:
+        rel_el = ref.find("RelativePath")
+        file_name = str(_xml_val(ref, "Name", str, ""))
+        if rel_el is not None:
+            parts = [
+                (".." if e.get("Dir", "") == "" else e.get("Dir", ""))
+                for e in rel_el.findall("RelativePathElement")
+            ]
+            if file_name:
+                parts.append(file_name)
+            if parts:
+                rel_path = "/".join(parts)
+        elif file_name:
+            rel_path = file_name
+    if pack_name and rel_path:
         sample_path = packs_root / pack_name / rel_path
     elif rel_path:
         cand = (preset_dir / rel_path).resolve()
         sample_path = cand if cand.exists() else packs_root / rel_path
     else:
-        sample_path = Path(str(_xml_val(ref, "Path", str, "")))
+        raw_p = str(_xml_val(ref, "Path", str, ""))
+        if not raw_p:
+            return None
+        sample_path = Path(raw_p)
+    if sample_path.is_dir():
+        return None
     return Zone(
         path=sample_path,
         keys=_xml_range(part, "KeyRange"),
@@ -566,3 +587,27 @@ class VelocityDrumKit:
             out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
         level = float(0.65 + 0.35 * ((v / 127.0) ** self.vel_curve))
         return (out * level).astype(np.float32)
+
+
+def bounded_cpu_workers(requested: int = DEFAULT_CPU_WORKERS) -> int:
+    """Clamp CPU worker concurrency to ``[1, MAX_CPU_WORKERS]`` (4-6 cores max)."""
+    avail = os.cpu_count() or DEFAULT_CPU_WORKERS
+    return max(1, min(int(requested), MAX_CPU_WORKERS, avail))
+
+
+def render_parts_parallel(
+    tasks: dict[str, Callable[[], np.ndarray]],
+    *,
+    max_workers: int = DEFAULT_CPU_WORKERS,
+) -> dict[str, np.ndarray]:
+    """Execute independent CPU stem/part render callables across 4-6 bounded threads/subprocesses."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not tasks:
+        return {}
+    workers = bounded_cpu_workers(max_workers)
+    if workers == 1 or len(tasks) == 1:
+        return {k: fn() for k, fn in tasks.items()}
+    with ThreadPoolExecutor(max_workers=min(workers, len(tasks))) as pool:
+        futures = {k: pool.submit(fn) for k, fn in tasks.items()}
+        return {k: fut.result() for k, fut in futures.items()}

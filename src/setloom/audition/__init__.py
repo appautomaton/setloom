@@ -4,6 +4,7 @@
 from .media import (
     compact_wav_to_flac,
     encode_aac_preview,
+    encode_aac_previews_parallel,
     matched_preview_gains,
     prune_estimate_audio,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "build_studio_page",
     "compact_wav_to_flac",
     "encode_aac_preview",
+    "encode_aac_previews_parallel",
     "matched_preview_gains",
     "midi_lane_summary",
     "midi_notes_projection",
