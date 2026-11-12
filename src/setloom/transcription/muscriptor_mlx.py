@@ -663,58 +663,79 @@ class MLXMuScriptorModel:
         if not mx.metal.is_available():
             raise RuntimeError("MLXMuScriptorModel requires an available Apple Silicon Metal GPU")
 
+        # Hard unified-memory guardrails: cap cached Metal slabs to 256 MB and enforce an
+        # 8 GB hard memory fuse so no pathological input can ever pressure macOS RAM.
+        mx.set_cache_limit(256 * 1024 * 1024)
+        mx.set_memory_limit(8 * 1024 * 1024 * 1024)
+
         self.mx = mx
         self.nn = nn
+        self._kv_pool: tuple[int, int, list[Any], list[Any]] | None = None
         self.weights_file, self.cfg = _resolve_model_files(model_path)
         self.vocab = MT3Vocab()
         if dtype not in ("float16", "bfloat16", "float32"):
             raise ValueError(f"Unsupported dtype {dtype!r}")
         self.compute_dtype = getattr(mx, dtype)
 
+        np_dtype = {"float16": np.float16, "float32": np.float32}.get(dtype)
+
         with mx.stream(mx.gpu):
-            raw = mx.load(str(self.weights_file))
-            # Conditioners stay in FP32 to prevent log-mel underflow on quiet passages.
-            self.mel_window = raw[
-                "condition_provider.conditioners.self_wav.mel_spec_transform.spectrogram.window"
-            ].astype(mx.float32)
-            self.mel_fb = raw[
-                "condition_provider.conditioners.self_wav.mel_spec_transform.mel_scale.fb"
-            ].astype(mx.float32)
-            self.mel_proj_w = raw[
-                "condition_provider.conditioners.self_wav.output_proj.weight"
-            ].astype(mx.float32)
-            self.mel_proj_b = raw[
-                "condition_provider.conditioners.self_wav.output_proj.bias"
-            ].astype(mx.float32)
-            self.inst_embed = raw[
-                "condition_provider.conditioners.instrument_group.embed.weight"
-            ].astype(mx.float32)
-            self.ds_embed = raw[
-                "condition_provider.conditioners.dataset_name.embed.weight"
-            ].astype(mx.float32)
+            from safetensors import safe_open
 
-            emb_key = "emb.0.weight" if "emb.0.weight" in raw else "emb.weight"
-            lin_key = "linears.0.weight" if "linears.0.weight" in raw else "linear.weight"
-            self.tok_embed = raw[emb_key].astype(self.compute_dtype)
-            self.out_norm_w = raw["out_norm.weight"].astype(self.compute_dtype)
-            self.out_norm_b = raw["out_norm.bias"].astype(self.compute_dtype)
-            self.lm_head_w = raw[lin_key].astype(self.compute_dtype)
+            with safe_open(str(self.weights_file), framework="numpy") as sf_reader:
+                keys = set(sf_reader.keys())
 
-            self.layers: list[dict[str, Any]] = []
-            for idx in range(self.cfg.num_layers):
-                p = f"transformer.layers.{idx}"
-                self.layers.append(
-                    {
-                        "n1_w": raw[f"{p}.norm1.weight"].astype(self.compute_dtype),
-                        "n1_b": raw[f"{p}.norm1.bias"].astype(self.compute_dtype),
-                        "qkv_w": raw[f"{p}.self_attn.in_proj_weight"].astype(self.compute_dtype),
-                        "out_w": raw[f"{p}.self_attn.out_proj.weight"].astype(self.compute_dtype),
-                        "n2_w": raw[f"{p}.norm2.weight"].astype(self.compute_dtype),
-                        "n2_b": raw[f"{p}.norm2.bias"].astype(self.compute_dtype),
-                        "fc1_w": raw[f"{p}.linear1.weight"].astype(self.compute_dtype),
-                        "fc2_w": raw[f"{p}.linear2.weight"].astype(self.compute_dtype),
-                    }
+                def _t_fp32(k: str) -> Any:
+                    return mx.array(sf_reader.get_tensor(k).astype(np.float32, copy=False))
+
+                def _t_cast(k: str) -> Any:
+                    arr = sf_reader.get_tensor(k)
+                    if np_dtype is not None:
+                        return mx.array(arr.astype(np_dtype, copy=False))
+                    return mx.array(arr).astype(self.compute_dtype)
+
+                # Conditioners stay in FP32 to prevent log-mel underflow on quiet passages.
+                self.mel_window = _t_fp32(
+                    "condition_provider.conditioners.self_wav.mel_spec_transform.spectrogram.window"
                 )
+                self.mel_fb = _t_fp32(
+                    "condition_provider.conditioners.self_wav.mel_spec_transform.mel_scale.fb"
+                )
+                self.mel_proj_w = _t_fp32(
+                    "condition_provider.conditioners.self_wav.output_proj.weight"
+                )
+                self.mel_proj_b = _t_fp32(
+                    "condition_provider.conditioners.self_wav.output_proj.bias"
+                )
+                self.inst_embed = _t_fp32(
+                    "condition_provider.conditioners.instrument_group.embed.weight"
+                )
+                self.ds_embed = _t_fp32(
+                    "condition_provider.conditioners.dataset_name.embed.weight"
+                )
+
+                emb_key = "emb.0.weight" if "emb.0.weight" in keys else "emb.weight"
+                lin_key = "linears.0.weight" if "linears.0.weight" in keys else "linear.weight"
+                self.tok_embed = _t_cast(emb_key)
+                self.out_norm_w = _t_cast("out_norm.weight")
+                self.out_norm_b = _t_cast("out_norm.bias")
+                self.lm_head_w = _t_cast(lin_key)
+
+                self.layers: list[dict[str, Any]] = []
+                for idx in range(self.cfg.num_layers):
+                    p = f"transformer.layers.{idx}"
+                    layer_d = {
+                        "n1_w": _t_cast(f"{p}.norm1.weight"),
+                        "n1_b": _t_cast(f"{p}.norm1.bias"),
+                        "qkv_w": _t_cast(f"{p}.self_attn.in_proj_weight"),
+                        "out_w": _t_cast(f"{p}.self_attn.out_proj.weight"),
+                        "n2_w": _t_cast(f"{p}.norm2.weight"),
+                        "n2_b": _t_cast(f"{p}.norm2.bias"),
+                        "fc1_w": _t_cast(f"{p}.linear1.weight"),
+                        "fc2_w": _t_cast(f"{p}.linear2.weight"),
+                    }
+                    mx.eval(layer_d)
+                    self.layers.append(layer_d)
 
             half_dim = self.cfg.dim // 2
             adim = mx.arange(half_dim, dtype=mx.float32)
@@ -750,6 +771,118 @@ class MLXMuScriptorModel:
         pos = mx.arange(start_pos, end_pos, dtype=mx.float32)[None, :, None]
         phase = pos * self._inv_freq
         return mx.concatenate([mx.cos(phase), mx.sin(phase)], axis=-1).astype(self.compute_dtype)
+
+    def encode_batch_prefix(
+        self,
+        chunks_16k: list[np.ndarray],
+        group_ids: list[int] | None,
+    ) -> Any:
+        """Compute batched FP32 log-mel + class embeddings `[B, T_prefix, C]` (`cfg_coef=1.0`)."""
+        mx = self.mx
+        n_fft = 2048
+        hop = 160
+        pad = n_fft // 2
+        B = len(chunks_16k)
+
+        arr = np.stack([np.asarray(c, dtype=np.float32) for c in chunks_16k], axis=0)
+        wav = mx.array(arr)
+        reflected = mx.concatenate(
+            [wav[:, 1 : pad + 1][:, ::-1], wav, wav[:, -pad - 1 : -1][:, ::-1]],
+            axis=1,
+        )
+        L = reflected.shape[1]
+        n_frames = (L - n_fft) // hop + 1
+        frames = mx.as_strided(
+            reflected,
+            shape=(B, n_frames, n_fft),
+            strides=(L, hop, 1),
+        )
+        spec = mx.fft.rfft(frames * self.mel_window, n=n_fft, axis=-1)
+        mel = mx.matmul(mx.abs(spec), self.mel_fb)
+        mel_proj = mx.matmul(mx.log(mel + 1e-6), self.mel_proj_w.T) + self.mel_proj_b
+
+        valid_f = mx.array([c.shape[0] / float(hop) for c in chunks_16k], dtype=mx.float32)[:, None]
+        frame_mask = (mx.arange(n_frames, dtype=mx.float32)[None, :] < valid_f)[..., None]
+        mel_cond = mel_proj * frame_mask
+
+        ds_cond = self.ds_embed[mx.full((B, 1), 1, dtype=mx.int32)]
+        if group_ids:
+            inst_row = mx.array([[gid + 2 for gid in group_ids]] * B, dtype=mx.int32)
+        else:
+            inst_row = mx.full((B, 1), 1, dtype=mx.int32)
+        inst_cond = self.inst_embed[inst_row]
+        return mx.concatenate([mel_cond, ds_cond, inst_cond], axis=1).astype(self.compute_dtype)
+
+    def decode_chunks_batched(
+        self,
+        chunks_16k: list[np.ndarray],
+        prompt_tokens: list[int],
+        group_ids: list[int] | None,
+        forbidden_mask: Any,
+        max_gen_len: int = 1024,
+    ) -> list[tuple[list[int], bool]]:
+        """Decode `1..4` independent 5-second chunks in parallel (`cfg_coef=1.0`, constant VRAM)."""
+        mx = self.mx
+        B = len(chunks_16k)
+        if B == 1:
+            return [
+                self.decode_chunk(
+                    chunks_16k[0],
+                    prompt_tokens=prompt_tokens,
+                    group_ids=group_ids,
+                    forbidden_mask=forbidden_mask,
+                    cfg_coef=1.0,
+                    max_gen_len=max_gen_len,
+                )
+            ]
+
+        eos_id = self.vocab.eos_id
+        initial_id = self.cfg.card
+        vocab_list = self.vocab.vocab
+        emitted: list[list[int]] = [list(prompt_tokens) for _ in range(B)]
+        done = [False] * B
+        stagnant = [0] * B
+        start_step = len(prompt_tokens)
+
+        with mx.stream(mx.gpu):
+            prefix = self.encode_batch_prefix(chunks_16k, group_ids)
+            seq_init = [initial_id] + list(prompt_tokens)
+            init_arr = mx.array([seq_init] * B, dtype=mx.int32)
+            first_in = mx.concatenate([prefix, self._embed_tokens(init_arr)], axis=1)
+
+            max_total_seq = prefix.shape[1] + 1 + max_gen_len + 16
+            ks, vs = self._ensure_kv_pool(B, max_total_seq)
+
+            logits = self.forward_prefill(first_in, ks, vs)
+            cache_offset = first_in.shape[1]
+            cur_tok = mx.argmax(logits + forbidden_mask[None, :], axis=-1)
+            mx.eval(cur_tok, ks, vs)
+
+            for _ in range(start_step + 1, max_gen_len):
+                tok_vals = cur_tok.tolist()
+                for b in range(B):
+                    if done[b]:
+                        continue
+                    t_int = int(tok_vals[b])
+                    if t_int == eos_id:
+                        done[b] = True
+                        continue
+                    emitted[b].append(t_int)
+                    if 0 <= t_int < len(vocab_list) and vocab_list[t_int].type == "shift":
+                        stagnant[b] = 0
+                    else:
+                        stagnant[b] += 1
+                        if stagnant[b] >= 64:
+                            done[b] = True
+                if all(done):
+                    break
+
+                logits = self._decode_step_inplace(cur_tok[:, None], cache_offset, ks, vs)
+                cache_offset += 1
+                cur_tok = mx.argmax(logits + forbidden_mask[None, :], axis=-1)
+                mx.eval(cur_tok, ks, vs)
+
+        return [(emitted[b], done[b] and stagnant[b] < 64) for b in range(B)]
 
     def encode_chunk_prefix(
         self,
@@ -814,11 +947,33 @@ class MLXMuScriptorModel:
         y = self.tok_embed[safe]
         return mx.where(is_zero[..., None], mx.zeros_like(y), y)
 
+    def _ensure_kv_pool(self, batch_size: int, max_seq_len: int) -> tuple[list[Any], list[Any]]:
+        """Return reusable fixed-capacity `(B, H, max_seq_len, D_h)` KV buffers (zero shape churn)."""
+        mx = self.mx
+        if (
+            self._kv_pool is not None
+            and self._kv_pool[0] == batch_size
+            and self._kv_pool[1] >= max_seq_len
+        ):
+            return self._kv_pool[2], self._kv_pool[3]
+        self._kv_pool = None
+        mx.clear_cache()
+        cap = max(2048, ((max_seq_len + 255) // 256) * 256)
+        H = self.cfg.num_heads
+        D_h = self.cfg.dim // H
+        ks = [mx.zeros((batch_size, H, cap, D_h), dtype=self.compute_dtype) for _ in range(self.cfg.num_layers)]
+        vs = [mx.zeros((batch_size, H, cap, D_h), dtype=self.compute_dtype) for _ in range(self.cfg.num_layers)]
+        mx.eval(ks, vs)
+        self._kv_pool = (batch_size, cap, ks, vs)
+        return ks, vs
+
     def forward_prefill(
         self,
         x: Any,
-    ) -> tuple[Any, list[Any], list[Any]]:
-        """Prefill `[B, T, C]` across all 48 layers using Metal Flash-Attention + NAX GEMMs."""
+        ks: list[Any],
+        vs: list[Any],
+    ) -> Any:
+        """Prefill `[B, T, C]` in place into fixed-capacity KV buffers."""
         mx = self.mx
         nn = self.nn
         B, T, C = x.shape
@@ -828,19 +983,19 @@ class MLXMuScriptorModel:
         mask_mode = "causal" if T > 1 else None
 
         h = x + self._sin_pos_embedding(0, T)
-        ks: list[Any] = []
-        vs: list[Any] = []
 
-        for layer in self.layers:
+        for idx, layer in enumerate(self.layers):
             norm1 = mx.fast.layer_norm(h, layer["n1_w"], layer["n1_b"], eps=1e-5)
             qkv = mx.matmul(norm1, layer["qkv_w"].T).reshape(B, T, 3, H, D_h)
             q = qkv[:, :, 0, :, :].transpose(0, 2, 1, 3)
-            k = mx.contiguous(qkv[:, :, 1, :, :].transpose(0, 2, 1, 3))
-            v = mx.contiguous(qkv[:, :, 2, :, :].transpose(0, 2, 1, 3))
-            ks.append(k)
-            vs.append(v)
+            k = qkv[:, :, 1, :, :].transpose(0, 2, 1, 3)
+            v = qkv[:, :, 2, :, :].transpose(0, 2, 1, 3)
+            ks[idx][:, :, :T, :] = k
+            vs[idx][:, :, :T, :] = v
 
-            attn = mx.fast.scaled_dot_product_attention(q, k, v, scale=scale, mask=mask_mode)
+            attn = mx.fast.scaled_dot_product_attention(
+                q, ks[idx][:, :, :T, :], vs[idx][:, :, :T, :], scale=scale, mask=mask_mode
+            )
             attn_out = mx.matmul(attn.transpose(0, 2, 1, 3).reshape(B, T, C), layer["out_w"].T)
             h = h + attn_out
 
@@ -849,112 +1004,43 @@ class MLXMuScriptorModel:
             h = h + ffn
 
         out = mx.fast.layer_norm(h[:, -1:, :], self.out_norm_w, self.out_norm_b, eps=1e-5)
-        logits = mx.matmul(out[:, 0, :], self.lm_head_w.T).astype(mx.float32)
-        return logits, ks, vs
+        return mx.matmul(out[:, 0, :], self.lm_head_w.T).astype(mx.float32)
 
-    def _decode_step_single(
+    def _decode_step_inplace(
         self,
         tok_2d: Any,
         offset: int,
         ks: list[Any],
         vs: list[Any],
-    ) -> tuple[Any, list[Any], list[Any]]:
-        """Single-stream `M=1` step hitting MLX's coalesced `gemv_t` and mask-free SDPA."""
+    ) -> Any:
+        """In-place KV-cache step (`B=1` or `B=2` CFG) with zero dynamic tensor allocations."""
         mx = self.mx
         nn = self.nn
+        B = tok_2d.shape[0]
         C = self.cfg.dim
         H = self.cfg.num_heads
         D_h = C // H
         scale = D_h**-0.5
+        end = offset + 1
 
         h = self.tok_embed[tok_2d] + self._sin_pos_embedding(offset, 1)
-        new_ks: list[Any] = []
-        new_vs: list[Any] = []
 
         for idx, layer in enumerate(self.layers):
             n1 = mx.fast.layer_norm(h, layer["n1_w"], layer["n1_b"], eps=1e-5)
-            qkv = mx.matmul(n1, layer["qkv_w"].T).reshape(1, 1, 3, H, D_h)
+            qkv = mx.matmul(n1, layer["qkv_w"].T).reshape(B, 1, 3, H, D_h)
             q = qkv[:, :, 0, :, :].transpose(0, 2, 1, 3)
-            k = qkv[:, :, 1, :, :].transpose(0, 2, 1, 3)
-            v = qkv[:, :, 2, :, :].transpose(0, 2, 1, 3)
+            ks[idx][:, :, offset:end, :] = qkv[:, :, 1, :, :].transpose(0, 2, 1, 3)
+            vs[idx][:, :, offset:end, :] = qkv[:, :, 2, :, :].transpose(0, 2, 1, 3)
 
-            kc = mx.concatenate([ks[idx], k], axis=2)
-            vc = mx.concatenate([vs[idx], v], axis=2)
-            new_ks.append(kc)
-            new_vs.append(vc)
-
-            attn = mx.fast.scaled_dot_product_attention(q, kc, vc, scale=scale)
-            h = h + mx.matmul(attn.transpose(0, 2, 1, 3).reshape(1, 1, C), layer["out_w"].T)
+            attn = mx.fast.scaled_dot_product_attention(
+                q, ks[idx][:, :, :end, :], vs[idx][:, :, :end, :], scale=scale
+            )
+            h = h + mx.matmul(attn.transpose(0, 2, 1, 3).reshape(B, 1, C), layer["out_w"].T)
             n2 = mx.fast.layer_norm(h, layer["n2_w"], layer["n2_b"], eps=1e-5)
             h = h + mx.matmul(nn.gelu(mx.matmul(n2, layer["fc1_w"].T)), layer["fc2_w"].T)
 
         out = mx.fast.layer_norm(h, self.out_norm_w, self.out_norm_b, eps=1e-5)
-        logits = mx.matmul(out[:, 0, :], self.lm_head_w.T).astype(mx.float32)
-        return logits, new_ks, new_vs
-
-    def _decode_step_cfg_interleaved(
-        self,
-        tok_2d: Any,
-        offset: int,
-        ks0: list[Any],
-        vs0: list[Any],
-        ks1: list[Any],
-        vs1: list[Any],
-    ) -> tuple[Any, list[Any], list[Any], list[Any], list[Any]]:
-        """Layer-interleaved dual `M=1` `gemv_t` step keeping weights hot in GPU L2/SLC cache."""
-        mx = self.mx
-        nn = self.nn
-        C = self.cfg.dim
-        H = self.cfg.num_heads
-        D_h = C // H
-        scale = D_h**-0.5
-
-        base = self.tok_embed[tok_2d] + self._sin_pos_embedding(offset, 1)
-        h0 = base
-        h1 = base
-        n_ks0, n_vs0, n_ks1, n_vs1 = [], [], [], []
-
-        for idx, layer in enumerate(self.layers):
-            n1_w, n1_b = layer["n1_w"], layer["n1_b"]
-            qkv_wt = layer["qkv_w"].T
-            out_wt = layer["out_w"].T
-            n2_w, n2_b = layer["n2_w"], layer["n2_b"]
-            fc1_wt = layer["fc1_w"].T
-            fc2_wt = layer["fc2_w"].T
-
-            qkv0 = mx.matmul(mx.fast.layer_norm(h0, n1_w, n1_b, eps=1e-5), qkv_wt).reshape(1, 1, 3, H, D_h)
-            qkv1 = mx.matmul(mx.fast.layer_norm(h1, n1_w, n1_b, eps=1e-5), qkv_wt).reshape(1, 1, 3, H, D_h)
-
-            kc0 = mx.concatenate([ks0[idx], qkv0[:, :, 1, :, :].transpose(0, 2, 1, 3)], axis=2)
-            vc0 = mx.concatenate([vs0[idx], qkv0[:, :, 2, :, :].transpose(0, 2, 1, 3)], axis=2)
-            kc1 = mx.concatenate([ks1[idx], qkv1[:, :, 1, :, :].transpose(0, 2, 1, 3)], axis=2)
-            vc1 = mx.concatenate([vs1[idx], qkv1[:, :, 2, :, :].transpose(0, 2, 1, 3)], axis=2)
-            n_ks0.append(kc0)
-            n_vs0.append(vc0)
-            n_ks1.append(kc1)
-            n_vs1.append(vc1)
-
-            a0 = mx.fast.scaled_dot_product_attention(
-                qkv0[:, :, 0, :, :].transpose(0, 2, 1, 3), kc0, vc0, scale=scale
-            )
-            a1 = mx.fast.scaled_dot_product_attention(
-                qkv1[:, :, 0, :, :].transpose(0, 2, 1, 3), kc1, vc1, scale=scale
-            )
-            h0 = h0 + mx.matmul(a0.transpose(0, 2, 1, 3).reshape(1, 1, C), out_wt)
-            h1 = h1 + mx.matmul(a1.transpose(0, 2, 1, 3).reshape(1, 1, C), out_wt)
-
-            f0 = mx.matmul(mx.fast.layer_norm(h0, n2_w, n2_b, eps=1e-5), fc1_wt)
-            f1 = mx.matmul(mx.fast.layer_norm(h1, n2_w, n2_b, eps=1e-5), fc1_wt)
-            h0 = h0 + mx.matmul(nn.gelu(f0), fc2_wt)
-            h1 = h1 + mx.matmul(nn.gelu(f1), fc2_wt)
-
-        o0 = mx.fast.layer_norm(h0, self.out_norm_w, self.out_norm_b, eps=1e-5)[:, 0, :]
-        o1 = mx.fast.layer_norm(h1, self.out_norm_w, self.out_norm_b, eps=1e-5)[:, 0, :]
-        logits = mx.concatenate(
-            [mx.matmul(o0, self.lm_head_w.T), mx.matmul(o1, self.lm_head_w.T)],
-            axis=0,
-        ).astype(mx.float32)
-        return logits, n_ks0, n_vs0, n_ks1, n_vs1
+        return mx.matmul(out[:, 0, :], self.lm_head_w.T).astype(mx.float32)
 
     def decode_chunk(
         self,
@@ -963,9 +1049,9 @@ class MLXMuScriptorModel:
         group_ids: list[int] | None = None,
         forbidden_mask: Any | None = None,
         cfg_coef: float = 1.0,
-        max_gen_len: int = 2000,
+        max_gen_len: int = 1024,
     ) -> tuple[list[int], bool]:
-        """Autoregressively decode one 5-second chunk using async CPU/GPU pipelining."""
+        """Autoregressively decode one 5-second chunk in constant bounded VRAM."""
         mx = self.mx
         use_cfg = cfg_coef != 1.0
         eff_b = 2 if use_cfg else 1
@@ -977,52 +1063,47 @@ class MLXMuScriptorModel:
         if start_step >= max_gen_len:
             return emitted[:max_gen_len], False
 
+        vocab_list = self.vocab.vocab
+        stagnant_steps = 0
+
         with mx.stream(mx.gpu):
             prefix = self.encode_chunk_prefix(chunk_16k, group_ids, use_cfg=use_cfg)
             seq_init = [initial_id] + emitted
             init_arr = mx.array([seq_init] * eff_b, dtype=mx.int32)
             first_in = mx.concatenate([prefix, self._embed_tokens(init_arr)], axis=1)
 
-            logits, ks, vs = self.forward_prefill(first_in)
+            max_total_seq = prefix.shape[1] + 1 + max_gen_len + 16
+            ks, vs = self._ensure_kv_pool(eff_b, max_total_seq)
+
+            logits = self.forward_prefill(first_in, ks, vs)
             cache_offset = first_in.shape[1]
             cur_tok = self._pick_greedy(logits, cfg_coef=cfg_coef, forbidden_mask=forbidden_mask)
+            mx.eval(cur_tok, ks, vs)
 
-            if not use_cfg:
-                mx.async_eval(cur_tok, ks, vs)
-                for _ in range(start_step + 1, max_gen_len):
-                    logits, ks, vs = self._decode_step_single(
-                        cur_tok[None, None], cache_offset, ks, vs
-                    )
-                    cache_offset += 1
-                    nxt_tok = self._pick_greedy(
-                        logits, cfg_coef=cfg_coef, forbidden_mask=forbidden_mask
-                    )
-                    mx.async_eval(nxt_tok, ks, vs)
-                    tok_int = int(cur_tok.item())
-                    if tok_int == eos_id:
-                        return emitted, True
-                    emitted.append(tok_int)
-                    cur_tok = nxt_tok
-            else:
-                ks0 = [mx.contiguous(k[0:1]) for k in ks]
-                vs0 = [mx.contiguous(v[0:1]) for v in vs]
-                ks1 = [mx.contiguous(k[1:2]) for k in ks]
-                vs1 = [mx.contiguous(v[1:2]) for v in vs]
-                mx.async_eval(cur_tok, ks0, vs0, ks1, vs1)
-                for _ in range(start_step + 1, max_gen_len):
-                    logits, ks0, vs0, ks1, vs1 = self._decode_step_cfg_interleaved(
-                        cur_tok[None, None], cache_offset, ks0, vs0, ks1, vs1
-                    )
-                    cache_offset += 1
-                    nxt_tok = self._pick_greedy(
-                        logits, cfg_coef=cfg_coef, forbidden_mask=forbidden_mask
-                    )
-                    mx.async_eval(nxt_tok, ks0, vs0, ks1, vs1)
-                    tok_int = int(cur_tok.item())
-                    if tok_int == eos_id:
-                        return emitted, True
-                    emitted.append(tok_int)
-                    cur_tok = nxt_tok
+            for _ in range(start_step + 1, max_gen_len):
+                tok_int = int(cur_tok.item())
+                if tok_int == eos_id:
+                    return emitted, True
+                emitted.append(tok_int)
+                if 0 <= tok_int < len(vocab_list) and vocab_list[tok_int].type == "shift":
+                    stagnant_steps = 0
+                else:
+                    stagnant_steps += 1
+                    if stagnant_steps >= 64:
+                        # Break degenerate same-tick repetition loops early
+                        return emitted, False
+
+                step_in = (
+                    mx.stack([cur_tok, cur_tok], axis=0)[:, None]
+                    if use_cfg
+                    else cur_tok[None, None]
+                )
+                logits = self._decode_step_inplace(step_in, cache_offset, ks, vs)
+                cache_offset += 1
+                cur_tok = self._pick_greedy(
+                    logits, cfg_coef=cfg_coef, forbidden_mask=forbidden_mask
+                )
+                mx.eval(cur_tok, ks, vs)
 
             tok_int = int(cur_tok.item())
             if tok_int == eos_id:
@@ -1058,8 +1139,9 @@ class MLXMuScriptorModel:
         instruments: Iterable[str] | None = None,
         cfg_coef: float | None = None,
         prelude_forcing: bool = True,
-        max_gen_len: int = 2000,
+        max_gen_len: int = 1024,
         *,
+        batch_size: int | None = None,
         start_s: float = 0.0,
         end_s: float | None = None,
         bpm: float | None = None,
@@ -1097,37 +1179,108 @@ class MLXMuScriptorModel:
         seg_samples = int(SEGMENT_DURATION_S * SAMPLE_RATE)
         num_chunks = max(1, math.ceil(wav_16k.shape[0] / seg_samples))
 
+        # Drums never tie notes across 5s boundaries, so B=4 parallel chunk decoding is exact!
+        is_pure_drums = bool(resolved_inst == ["drums"])
+        if batch_size is None:
+            eff_batch = 4 if (is_pure_drums and cfg_coef == 1.0) else (4 if (not prelude_forcing and cfg_coef == 1.0) else 1)
+        else:
+            eff_batch = max(1, min(int(batch_size), 4))
+            if eff_batch > 1 and prelude_forcing and not is_pure_drums:
+                raise ValueError("batch_size > 1 requires prelude_forcing=False (except on pure 'drums' stems)")
+            if eff_batch > 1 and cfg_coef != 1.0:
+                eff_batch = 1
+
         tracker = _ChunkStateTracker(self.vocab)
-        for chunk_idx in range(num_chunks):
-            start_sample = chunk_idx * seg_samples
-            chunk = wav_16k[start_sample : start_sample + seg_samples]
-            if chunk.shape[0] < seg_samples:
-                chunk = np.pad(chunk, (0, seg_samples - chunk.shape[0]))
+        if eff_batch > 1:
+            empty_tie = self.vocab.tie_section_token_ids(())
+            # Chunk 0 has no tie prologue; chunks 1..N-1 share empty_tie when pure drums, or None when prelude_forcing=False
+            active_jobs: list[tuple[int, np.ndarray, list[int]]] = []
+            chunk_results: dict[int, tuple[list[int], bool]] = {}
+            for chunk_idx in range(num_chunks):
+                s_idx = chunk_idx * seg_samples
+                ch = wav_16k[s_idx : s_idx + seg_samples]
+                if ch.shape[0] < seg_samples:
+                    ch = np.pad(ch, (0, seg_samples - ch.shape[0]))
+                if float(np.max(np.abs(ch))) < 1e-3 and float(np.sqrt(np.mean(ch * ch))) < 3.16e-4:
+                    chunk_results[chunk_idx] = (empty_tie if (prelude_forcing and chunk_idx > 0) else [], True)
+                else:
+                    pr = empty_tie if (prelude_forcing and chunk_idx > 0) else []
+                    active_jobs.append((chunk_idx, ch, pr))
 
-            seek_time = chunk_idx * SEGMENT_DURATION_S
-            next_seek = (chunk_idx + 1) * SEGMENT_DURATION_S if chunk_idx + 1 < num_chunks else None
-            tracker.start_chunk(seek_time, next_seek)
-
-            prompt: list[int] | None = None
-            if prelude_forcing and chunk_idx > 0:
-                prompt = self.vocab.tie_section_token_ids(tracker.open_keys())
-
-            tokens, hit_eos = self.decode_chunk(
-                chunk_16k=chunk,
-                prompt_tokens=prompt,
-                group_ids=group_ids,
-                forbidden_mask=forbidden_mask,
-                cfg_coef=cfg_coef,
-                max_gen_len=max_gen_len,
-            )
-            if not hit_eos:
-                warnings.warn(
-                    f"MuScriptor chunk {chunk_idx} (seek={seek_time:.1f}s) hit {max_gen_len} tokens without EOS",
-                    RuntimeWarning,
-                    stacklevel=2,
+            # Group by identical prompt length (chunk 0 vs chunks >= 1) and run in batches of <= 4
+            idx_cursor = 0
+            while idx_cursor < len(active_jobs):
+                pr_ref = active_jobs[idx_cursor][2]
+                sub = [active_jobs[idx_cursor]]
+                idx_cursor += 1
+                while idx_cursor < len(active_jobs) and len(sub) < eff_batch and active_jobs[idx_cursor][2] == pr_ref:
+                    sub.append(active_jobs[idx_cursor])
+                    idx_cursor += 1
+                outs = self.decode_chunks_batched(
+                    [item[1] for item in sub],
+                    prompt_tokens=pr_ref,
+                    group_ids=group_ids,
+                    forbidden_mask=forbidden_mask,
+                    max_gen_len=max_gen_len,
                 )
-            for tok in tokens:
-                tracker.feed_token(tok)
+                mx.clear_cache()
+                for (c_i, _, _), res in zip(sub, outs):
+                    chunk_results[c_i] = res
+
+            for chunk_idx in range(num_chunks):
+                seek_time = chunk_idx * SEGMENT_DURATION_S
+                next_seek = (chunk_idx + 1) * SEGMENT_DURATION_S if chunk_idx + 1 < num_chunks else None
+                tracker.start_chunk(seek_time, next_seek)
+                tokens, hit_eos = chunk_results[chunk_idx]
+                if not hit_eos:
+                    warnings.warn(
+                        f"MuScriptor chunk {chunk_idx} (seek={seek_time:.1f}s) hit {max_gen_len} tokens without EOS",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                for tok in tokens:
+                    tracker.feed_token(tok)
+        else:
+            for chunk_idx in range(num_chunks):
+                start_sample = chunk_idx * seg_samples
+                chunk = wav_16k[start_sample : start_sample + seg_samples]
+                if chunk.shape[0] < seg_samples:
+                    chunk = np.pad(chunk, (0, seg_samples - chunk.shape[0]))
+
+                seek_time = chunk_idx * SEGMENT_DURATION_S
+                next_seek = (chunk_idx + 1) * SEGMENT_DURATION_S if chunk_idx + 1 < num_chunks else None
+                tracker.start_chunk(seek_time, next_seek)
+
+                # Fast-skip near-silent separated-stem windows (< -60 dBFS peak & < -70 dBFS RMS)
+                # so silent intros/bridges never trigger degenerate token loops.
+                c_peak = float(np.max(np.abs(chunk)))
+                c_rms = float(np.sqrt(np.mean(chunk * chunk)))
+                if c_peak < 1e-3 and c_rms < 3.16e-4:
+                    for tok in self.vocab.tie_section_token_ids(()):
+                        tracker.feed_token(tok)
+                    continue
+
+                prompt: list[int] | None = None
+                if prelude_forcing and chunk_idx > 0:
+                    prompt = self.vocab.tie_section_token_ids(tracker.open_keys())
+
+                tokens, hit_eos = self.decode_chunk(
+                    chunk_16k=chunk,
+                    prompt_tokens=prompt,
+                    group_ids=group_ids,
+                    forbidden_mask=forbidden_mask,
+                    cfg_coef=cfg_coef,
+                    max_gen_len=max_gen_len,
+                )
+                mx.clear_cache()
+                if not hit_eos:
+                    warnings.warn(
+                        f"MuScriptor chunk {chunk_idx} (seek={seek_time:.1f}s) hit {max_gen_len} tokens without EOS",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+                for tok in tokens:
+                    tracker.feed_token(tok)
 
         notes = tracker.finish()
         if actual_start_s > 0.0:

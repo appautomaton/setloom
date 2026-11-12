@@ -65,6 +65,7 @@ class MLXBasicPitchModel:
 
         if not mx.metal.is_available():
             raise RuntimeError("Basic Pitch MLX requires an available Metal GPU")
+        mx.set_cache_limit(256 * 1024 * 1024)
         self.mx = mx
         self.path = Path(model_path)
         self.config, arrays = _load_assets(self.path)
