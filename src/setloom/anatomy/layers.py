@@ -19,6 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
+from setloom import paths as _paths
 from setloom.anatomy.pipeline import _write_yaml_if_changed
 from setloom.anatomy.roformer import separate as separation
 from setloom.audio import write_audio
@@ -37,7 +38,7 @@ _RELEASE = (
 CONFIG_URL = f"{_RELEASE}/mvsep_mega_model_bs_roformer_53_stems.yaml"
 CKPT_URL = f"{_RELEASE}/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt"
 
-DEFAULT_MODELS = Path("models/roformer")
+DEFAULT_MODELS = _paths.models_dir("roformer")
 DEFAULT_LAYER_STEMS = Path("tmp/anatomy/reference-stems")
 
 KEEP_RMS_DBFS = -40.0  # Legacy diagnostic cutoff, not proof of an instrument's presence or absence.

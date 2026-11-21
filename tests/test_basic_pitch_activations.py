@@ -122,8 +122,11 @@ def test_predict_activations_reuses_model_and_exact_frame_time_mapping(
 
 
 def test_public_model_is_native_mlx_and_defaults_to_converted_directory():
+    from setloom.paths import REPO_ROOT
+
     assert basic_pitch.BasicPitchModel is MLXBasicPitchModel
-    expected = Path("models/basic-pitch-mlx/icassp_2022")
+    expected = REPO_ROOT / "models/basic-pitch-mlx/icassp_2022"
+    assert expected.is_absolute()
     assert basic_pitch.default_model_path() == expected
     assert basic_pitch.TranscriptionRequest(audio="a.wav", out_midi="a.mid").model_root == expected
     assert basic_pitch.default_model_path("custom-assets") == Path("custom-assets")

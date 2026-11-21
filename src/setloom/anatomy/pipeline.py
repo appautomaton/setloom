@@ -17,6 +17,7 @@ import numpy as np
 import soundfile as sf
 import yaml
 
+from setloom import paths as _paths
 from setloom.anatomy import analysis as an
 from setloom.anatomy import corpus as co
 
@@ -187,11 +188,11 @@ def run(
     out_dir: Path = DEFAULT_OUT,
     layers: bool = False,
     layer_stems_dir: Path = Path("tmp/anatomy/reference-stems"),
-    models_dir: Path = Path("models/roformer"),
+    models_dir: Path = _paths.models_dir("roformer"),
     transcribe: bool = False,
     transcribe_overrides: dict[str, str] | None = None,
     emit_events: bool = False,
-    bp_model_root: Path = Path("models/basic-pitch-mlx/icassp_2022"),
+    bp_model_root: Path = _paths.models_dir("basic-pitch-mlx", "icassp_2022"),
     summary: bool = True,
 ) -> dict:
     """Run the pipeline over a file or directory. Returns a per-track status map.

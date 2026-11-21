@@ -482,9 +482,11 @@ def test_cli_default_and_alias_preserve_decoder_options(monkeypatch, engine, mod
     args = build_parser().parse_args(argv)
     assert args.engine == (engine or "basic-pitch")
     assert _transcribe_with_engine(args) == ((), Path("output.mid"), Path("events.json"))
+    from setloom.transcription.basic_pitch import DEFAULT_MODEL_ROOT
+
     request = seen[0]
     assert request.model_path == model_path
-    assert request.model_root == "models/basic-pitch-mlx/icassp_2022"
+    assert Path(request.model_root) == DEFAULT_MODEL_ROOT
     assert (request.onset_threshold, request.frame_threshold) == (0.4, 0.2)
     assert request.minimum_note_length_ms == 80
     assert (request.minimum_frequency, request.maximum_frequency) == (50, 2000)
@@ -532,7 +534,7 @@ def test_cli_native_decoder_never_imports_coreml(tmp_path, monkeypatch, engine):
         "--events", str(events),
     ])
     assert _transcribe_with_engine(args) == ((), midi, events)
-    assert model_paths == [Path("models/basic-pitch-mlx/icassp_2022")]
+    assert model_paths == [bp.DEFAULT_MODEL_ROOT]
     assert len(predictions) == 1 and predictions[0] is window
     assert len(mido.MidiFile(midi).tracks) == 1
     assert events.read_text() == "[]\n"

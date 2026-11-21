@@ -22,6 +22,7 @@ from mido import Message, MetaMessage, MidiFile, MidiTrack, bpm2tempo, second2ti
 import numpy as np
 import soundfile as sf
 
+from setloom import paths as _paths
 from setloom.gpu import uses_gpu
 
 SAMPLE_RATE = 16000
@@ -31,7 +32,7 @@ DRUM_PROGRAM = 128
 MINIMUM_NOTE_DURATION_S = 0.01
 SPECIAL_TOKENS = ("PAD", "EOS", "UNK")
 
-DEFAULT_MUSCRIPTOR_ROOT = Path("models/muscriptor/large")
+DEFAULT_MUSCRIPTOR_ROOT = _paths.models_dir("muscriptor", "large")
 
 
 @dataclass(frozen=True)

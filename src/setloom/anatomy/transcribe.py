@@ -30,11 +30,12 @@ from pathlib import Path
 import mido
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from setloom import paths as _paths
 from setloom.anatomy.pipeline import HOP, SR, Grid, _write_yaml_if_changed, write_bass_midi
 from setloom.gpu import uses_gpu
 from setloom.midi import DRUM_CHANNEL, PPQ, SIXTEENTH_TICKS, NoteEvent
 
-DEFAULT_BP_MODEL_ROOT = Path("models/basic-pitch-mlx/icassp_2022")
+DEFAULT_BP_MODEL_ROOT = _paths.models_dir("basic-pitch-mlx", "icassp_2022")
 BP_CACHE_BACKEND = "basic-pitch-mlx-fp32-v1"
 
 HP_CUTOFF_HZ = 120.0   # the synth stem duplicates the bassline; strip it before f0

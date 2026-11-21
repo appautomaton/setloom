@@ -11,6 +11,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from setloom import paths as _paths
+
 
 def _cmd_separate(args: argparse.Namespace) -> int:
     try:
@@ -266,7 +268,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_separate = sub.add_parser("separate", help="write separated estimates as WAVs")
     p_separate.add_argument("audio", help="input audio file")
     p_separate.add_argument("--out", required=True, help="output directory for separated estimates")
-    p_separate.add_argument("--model-root", default="models/roformer", help="local model directory")
+    p_separate.add_argument(
+        "--model-root",
+        default=str(_paths.models_dir("roformer")),
+        help="local model directory (default <setloom>/models/roformer)",
+    )
     p_separate.add_argument(
         "--model",
         choices=("53stem", "6stem"),
@@ -362,8 +368,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_transcribe.add_argument(
         "--model-root",
-        default="models/basic-pitch-mlx/icassp_2022",
-        help="MLX model asset root (default models/basic-pitch-mlx/icassp_2022)",
+        default=str(_paths.models_dir("basic-pitch-mlx", "icassp_2022")),
+        help="MLX model asset root (default <setloom>/models/basic-pitch-mlx/icassp_2022)",
     )
     p_transcribe.add_argument("--bpm", type=float, default=120.0, help="MIDI tempo")
     p_transcribe.add_argument("--channel", type=int, default=0, help="MIDI channel")

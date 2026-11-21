@@ -45,3 +45,26 @@ def test_player_failure_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/afplay")
     monkeypatch.setattr("subprocess.run", lambda command: SimpleNamespace(returncode=7))
     assert main(["play", str(path)]) == 7
+
+
+def test_default_model_roots_anchor_to_repo_regardless_of_cwd(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from setloom.paths import REPO_ROOT, models_dir
+
+    monkeypatch.delenv("SETLOOM_MODELS_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    sep_args = build_parser().parse_args(["separate", "in.wav", "--out", "out"])
+    tx_args = build_parser().parse_args(["transcribe", "in.wav", "--out", "out.mid"])
+
+    assert Path(sep_args.model_root) == REPO_ROOT / "models/roformer"
+    assert Path(tx_args.model_root) == REPO_ROOT / "models/basic-pitch-mlx/icassp_2022"
+    assert Path(sep_args.model_root).is_absolute()
+    assert not str(sep_args.model_root).startswith(str(tmp_path))
+
+    custom = tmp_path / "custom-models"
+    monkeypatch.setenv("SETLOOM_MODELS_DIR", str(custom))
+    assert models_dir("roformer") == custom / "roformer"
+    override_args = build_parser().parse_args(["separate", "in.wav", "--out", "out"])
+    assert Path(override_args.model_root) == custom / "roformer"

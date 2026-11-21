@@ -20,10 +20,13 @@ from pathlib import Path
 import librosa
 import numpy as np
 
+from setloom import paths as _paths
 from setloom.gpu import uses_gpu
 from setloom.transcription.basic_pitch import TranscribedNote
 
-DEFAULT_KONG_CHECKPOINT = Path("models/piano-transcription/note_F1=0.9677_pedal_F1=0.8658.pth")
+DEFAULT_KONG_CHECKPOINT = _paths.models_dir(
+    "piano-transcription", "note_F1=0.9677_pedal_F1=0.8658.pth"
+)
 _DOWNLOAD_URL = "https://zenodo.org/record/4034264"
 
 

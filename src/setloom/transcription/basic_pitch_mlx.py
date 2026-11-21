@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from setloom import paths as _paths
 from setloom.gpu import uses_gpu
 
 
@@ -61,7 +62,7 @@ class MLXBasicPitchModel:
     @uses_gpu("basic-pitch load")
     def __init__(
         self,
-        model_path: str | Path = "models/basic-pitch-mlx/icassp_2022",
+        model_path: str | Path = _paths.models_dir("basic-pitch-mlx", "icassp_2022"),
     ) -> None:
         _configure_fp32_precision()
         import mlx.core as mx

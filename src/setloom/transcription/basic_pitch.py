@@ -25,6 +25,7 @@ import mido
 import numpy as np
 from scipy import signal
 
+from setloom import paths as _paths
 from setloom.gpu import uses_gpu
 from setloom.midi import PPQ
 from setloom.transcription.basic_pitch_mlx import MLXBasicPitchModel as BasicPitchModel
@@ -43,7 +44,7 @@ MIDI_OFFSET = 21
 MAX_FREQ_IDX = 87
 DEFAULT_ENERGY_TOLERANCE = 11
 MAGIC_ALIGNMENT_OFFSET = 0.0018
-DEFAULT_MODEL_ROOT = Path("models/basic-pitch-mlx/icassp_2022")
+DEFAULT_MODEL_ROOT = _paths.models_dir("basic-pitch-mlx", "icassp_2022")
 
 
 # Contour / pitch-bend constants (ported from Basic Pitch's note_creation.py).
