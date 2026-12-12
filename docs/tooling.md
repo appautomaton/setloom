@@ -282,6 +282,56 @@ For runtime or conversion changes, use
 [`validate_basic_pitch_mlx.py`](../scripts/validate_basic_pitch_mlx.py) and
 [`convert_basic_pitch_mlx.py`](../scripts/convert_basic_pitch_mlx.py).
 
+## Voice Box
+
+`setloom voicebox` renders a beat-based score from isolated spoken or sung
+phrases. It needs no speech model or reference song. Use recorded takes or
+generate dry speech separately, then reuse those files while editing the score.
+The instrument estimates a monophonic voice in roughly the 60–475 Hz range.
+Use separate takes for overlapping speakers. Room sound, heavy backing and
+breathy vowels can interfere with the pitch estimate.
+
+For example, put a dry phrase in `tmp/hook/line.wav` and save this score in
+`tmp/hook/score.json`. The second voice enters one beat later.
+
+```json
+{
+  "bpm": 120,
+  "phrases": [
+    {"audio": "line.wav", "start_beat": 0, "notes": [[57, 1], [60, 0.5], [64, 1.5]]},
+    {"audio": "line.wav", "start_beat": 1, "part": "reply", "notes": [[52, 1], [55, 2]],
+     "pan": 0.35, "gain_db": -5, "glide_ms": 55, "formant_ratio": 0.94}
+  ]
+}
+```
+
+```sh
+uv run --no-sync setloom voicebox tmp/hook/score.json --out tmp/hook/mix.wav --stems tmp/hook/parts
+```
+
+- Paths resolve relative to the score. Each note is `[MIDI pitch, beats]`.
+  Fractional pitches are allowed. Contiguous notes share one carrier and move
+  through the take once. Leave gaps or overlap by placing separate phrases.
+- By default the take fills the phrase. To preserve an attack and extend a
+  vowel, set `time_map` to pairs of phrase-relative beats and source seconds.
+  For a three-beat phrase from a one-second take, `[[0, 0], [0.2, 0.1],
+  [2.8, 0.9], [3, 1]]` gives the first and last 100 ms their natural durations
+  at 120 BPM. The map must span the phrase. Source times can hold or advance.
+- `formant_ratio` moves vowel resonances independently of pitch.
+  `tilt_db_per_octave` adjusts harmonic brightness. `noise_gain` controls
+  breath and consonants. `seed` repeats phase and noise choices. Pan runs
+  from −1 (left) to 1 (right).
+- Audio analysis and phrase renders are cached within one invocation.
+  Editing a take affects the next run. The mix and optional stems share the
+  same start, length and peak trim. They are stereo 24-bit WAVs at 44,100 Hz
+  unless the score sets `sample_rate`. Keep input and output paths distinct.
+
+For continuous control, call `VoiceBox.from_audio(samples, sample_rate)` from
+`setloom.voicebox` once per take. Its `render(pitch_hz, duration_s=...)` accepts
+a constant frequency or evenly spaced Hz values over the output duration.
+Both columns of the Python `time_map` use seconds. The returned mono float32
+signal is unmastered. Set levels in the track's mix.
+
 ## Vocal words and phrasing
 
 Use [mlx-speech](https://github.com/appautomaton/mlx-speech), maintained separately,

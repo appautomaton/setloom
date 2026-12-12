@@ -44,15 +44,11 @@ shared voiced excitation rather than independently restarting every fragment.
 Changing harmonic magnitudes can approximate formant motion; broad noise alone
 cannot reproduce the identity and timing of consonants.
 
-Source-filter synthesis, a precision channel vocoder / LPC talkbox driven by dry
-speech modulators, or an independent voice sampler may supply clear articulation
-and unmistakable electronic character when its actual controls support the brief.
-When a local TTS voice and word-level forced aligner are available (for example,
-configured under machine-local `local/voices/README.md`), generating dry studio
-speech from an independent source voice supplies clean consonant/formant
-modulators to shape a rich synthesizer carrier (such as a polyphonic or unison
-sawtooth/pulse carrier in a Daft Punk / Kavinsky aesthetic) without landing in a
-fake-human glottal uncanny valley:
+Dry speech can drive a channel vocoder or a talkbox model. It can also colour a
+reconstruction whose words still come from the recording. Use the
+[word and melody tests](electronic-vocals.md#test-what-the-instrument-controls)
+to distinguish those cases. For speech-driven synthesis, useful options include
+the following techniques.
 
 - **Segment phonetic states before smoothing (`setloom.formants`):** use
   autocorrelation harmonicity with Schmitt-trigger hysteresis to separate voiced

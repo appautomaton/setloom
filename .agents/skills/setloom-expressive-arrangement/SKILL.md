@@ -1,6 +1,6 @@
 ---
 name: setloom-expressive-arrangement
-description: Compose or revise electronic music from a motif, performance, sound or listening feedback. Use for arrangement, harmony, instrument character and expressive motion or space, including piano-led music.
+description: Compose or revise electronic music from a motif, performance, sound or listening feedback. Use for arrangement, harmony, instrument character, expressive motion and space, including vocoder hooks, talkbox lines and piano-led music.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
@@ -27,6 +27,9 @@ Read only what the current question needs:
   causes in the score, instrument or mix, and evaluate the full arrangement.
 - [Sound, gesture and control](references/expressive-controls.md): design
   instruments, articulation and effects, or translate expressive behavior.
+- [Electronic vocals](../setloom-vocal-reconstruction/references/electronic-vocals.md)
+  covers writing a new vocal hook, shaping a carrier with speech and checking
+  that the words and tune can change independently.
 - [Reference reconstruction](../setloom-reference-reconstruction/SKILL.md): when
   missing or ambiguous source information requires investigation.
 

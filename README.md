@@ -27,6 +27,7 @@ Additional dependency groups and model setup are in [Tooling](docs/tooling.md).
 | Operation | Available path |
 | --- | --- |
 | Inspect a passage | `setloom inspect`: waveform, spectra, rhythm, stereo and aligned comparisons. |
+| Play speech as an instrument | [`setloom voicebox`](docs/tooling.md#voice-box) renders a vocal score and aligned stems from dry takes. |
 | Query pitch and onset evidence | Native MLX FP32 Basic Pitch API; `setloom transcribe` exports note candidates. |
 | Separate reference audio | `setloom separate`: all model estimates as float WAVs. Outputs overlap and need musical interpretation. |
 | Edit and perform music | Per-track MIDI, controls and patches using Python, SuperCollider or authorized DAW tools. |

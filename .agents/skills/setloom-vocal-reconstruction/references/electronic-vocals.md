@@ -1,0 +1,60 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+# Electronic vocals
+
+Start with a phrase that exposes the musical problem. A repeated call under
+a moving answer tests rhythm and independence. A held vowel that slides into
+a consonant tests pitch, resonance and release. Keep the pickup and the next
+entrance audible when judging the phrase.
+
+## Decide where the words come from
+
+**Reconstructing a recording.** A continuous pitch contour, the changing
+strengths of individual harmonics and the energy between them can preserve
+much of the singer's diction. Fresh oscillators and filtered noise can sing
+recognizable words even with the speech modulator bypassed. Describe this as
+reference-guided resynthesis. Fresh phase alone says little about how much
+of the performance the recording still supplies.
+
+**Writing a new line.** Give a dry spoken or sung take control of vowel shape,
+consonants and their timing. Give the score control of the carrier's pitches,
+slides and accents. For a harmonic carrier, sample the take's evolving spectral
+envelope at the new harmonic frequencies. Transferring amplitudes by harmonic
+index moves the vowel's resonances with the pitch. Use that shift deliberately
+when it suits the voice.
+
+For a dry take and a new melody, [Voice Box](../../../../docs/tooling.md#voice-box)
+accepts a beat score or a continuous pitch curve. Render separate parts for
+independent diction. Reuse a take across parts when they share an articulation.
+
+## Arrange the gesture
+
+- If a low call continues beneath a higher answer, listen for the call in an
+  exposed repeat. Compare its pulse and register with the overlap. Give each
+  part its own syllable rhythm and contour when they move independently.
+  Check the left and right channels before treating a wide chorus as one
+  melody with a widening effect.
+- A mechanical carrier can stay steady while the mouth moves. Try changing
+  the vowel through a held note or delaying its opening against the beat.
+  Carry oscillator phase through connected slides. Shape fricatives and
+  inhalations separately so the pitched gate can close without cutting them off.
+- A forced aligner can give a correctly transcribed word zero duration.
+  Locate the vowel and adjacent consonants in the take before stretching.
+  The functions
+  `regularize_aligned_words` and `warp_phonetic_trajectories` in
+  `setloom.formants` can propose timing. Check the result against the sound.
+
+## Test what the instrument controls
+
+For a reusable voice, hold the tune and patch fixed and change the spoken
+words. Then keep the take and change the tune. Listen for the new words on
+the first pass and the same vowels through the new intervals on the second.
+If the old words survive, bypass the speech modulation and listen again.
+Look for syllables encoded in reference-derived harmonic levels, noise bands
+or gates before trying a different speech engine.
+
+For an original hook, try the phrase without the reference analysis files.
+Bring across a relationship such as a rising answer against a fixed call,
+then write the pitches, words and timing for this groove. Compare over the
+same backing at matched loudness. Solo the line to locate a fault and return
+to the mix to decide whether the response lands.

@@ -3,8 +3,9 @@
 
 Commands: ``play`` (audition audio), ``inspect``
 (waveform/spectrum/spectrogram plots), ``transcribe`` (audio-to-MIDI notes),
-``separate`` (reference estimates), and ``audition`` (offline HTML listening
-room assembly). Musical composition lives in per-track code, not in this harness.
+``separate`` (reference estimates), ``voicebox`` (speech-driven vocals),
+and ``audition`` (offline HTML listening room assembly).
+Musical composition lives in per-track code.
 """
 
 import argparse
@@ -42,6 +43,18 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     from setloom.inspection import run as run_inspection
 
     return run_inspection(args)
+
+
+def _cmd_voicebox(args: argparse.Namespace) -> int:
+    from setloom.voicebox_score import render_file
+
+    try:
+        count, takes, trim = render_file(args.score, args.out, args.stems)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"voicebox failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"{count} phrases from {takes} takes, common trim {trim:.2f} dB -> {args.out}")
+    return 0
 
 
 def _cmd_play(args: argparse.Namespace) -> int:
@@ -302,6 +315,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     configure_inspection_parser(p_inspect)
     p_inspect.set_defaults(func=_cmd_inspect)
+
+    p_voice = sub.add_parser("voicebox", help="render dry speech on a beat-based vocal score")
+    p_voice.add_argument("score", type=Path, help="JSON score with bpm and phrases")
+    p_voice.add_argument("--out", required=True, type=Path, help="stereo WAV mix")
+    p_voice.add_argument("--stems", type=Path, help="also write aligned WAVs by part")
+    p_voice.set_defaults(func=_cmd_voicebox)
 
     p_play = sub.add_parser("play", help="play an audio file for the listening gate")
     p_play.add_argument("audio", help="path to the audio file")

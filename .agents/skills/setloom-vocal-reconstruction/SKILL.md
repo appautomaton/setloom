@@ -1,6 +1,6 @@
 ---
 name: setloom-vocal-reconstruction
-description: Reconstruct a recorded vocal performance as editable phrasing, articulation and sound. Use for singing, chants or spoken vocals with mismatched contour, diction, tone or phrase behavior; not lyrics-only transcription.
+description: Reconstruct a recorded vocal performance as editable phrasing, articulation and sound. Use for singing, chants, vocoder, talkbox or spoken vocals with mismatched contour, diction, tone or phrasing. Excludes lyrics-only transcription.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
@@ -38,6 +38,9 @@ Read only what the question needs:
 
 - [Vocal representation and sound](references/vocal-performance.md): phrase
   inference, renderer choices and vocal mismatch diagnosis.
+- [Electronic vocals](references/electronic-vocals.md) covers separating
+  overlapping parts, rebuilding a processed voice and testing which controls
+  still depend on the original performance.
 - [Shared source evidence](../../../docs/reconstruction.md#representation-and-provenance):
   ambiguous ownership and reconstruction provenance.
 - [Words and language](../../../docs/tooling.md#vocal-words-and-phrasing):
