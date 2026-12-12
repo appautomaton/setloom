@@ -332,6 +332,52 @@ a constant frequency or evenly spaced Hz values over the output duration.
 Both columns of the Python `time_map` use seconds. The returned mono float32
 signal is unmastered. Set levels in the track's mix.
 
+### Sing a MIDI melody
+
+Start with a dry take and the word times for that exact recording. The local
+batch speech bridge supplies both. For other sources, a minimal manifest for
+a one-second take looks like this.
+
+```json
+{
+  "phrases": [{
+    "id": "call",
+    "clip": "call.wav",
+    "words": [
+      {"word": "drive", "start_s": 0.0, "end_s": 0.40},
+      {"word": "slow", "start_s": 0.40, "end_s": 1.0}
+    ]
+  }]
+}
+```
+
+```sh
+uv run --no-sync setloom voicebox tmp/hook/manifest.json --midi tmp/hook/melody.mid \
+  --save-score tmp/hook/aligned.json --out tmp/hook/vocals.wav
+```
+
+The importer reads one monophonic track from a type 0 or 1 MIDI file. Use
+`--track 1` for track index 1 when the file has several melodic tracks.
+Drums on channel 10 are excluded. Use separate melody tracks for harmony.
+Global tempo changes are converted to elapsed time on the first tempo's beat
+grid. Velocities shape the level. Rests stop the voice without consuming the
+next syllable. Pitch bend and pedal events are outside this importer.
+
+By default the takes follow manifest order. Repeat `--phrase ID` to select,
+reorder or reuse them. The importer estimates phrase boundaries from duration
+and rests, then distributes syllables using the spoken timing and note lengths.
+It uses the first CMUdict pronunciation for known English words, vowel groups
+for unknown words and one syllable per Han character. A word can supply a
+positive integer `syllables` to override its count. Acoustic dips suggest
+internal boundaries. These estimates do not encode the songwriter's intended
+stress or slurs.
+
+Check the pickup, held vowels and releases against the played melody. Edit
+`time_map` in the saved score to adjust diction, then render that JSON
+directly. It references the original dry files and no longer needs the MIDI,
+alignment model or speech engine. Keep clip paths and timing data private
+when they refer to private performances.
+
 ## Vocal words and phrasing
 
 Use [mlx-speech](https://github.com/appautomaton/mlx-speech), maintained separately,

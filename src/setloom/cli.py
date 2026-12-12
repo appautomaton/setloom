@@ -46,10 +46,27 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def _cmd_voicebox(args: argparse.Namespace) -> int:
-    from setloom.voicebox_score import render_file
+    from setloom.voicebox_score import render_file, write_score
 
     try:
-        count, takes, trim = render_file(args.score, args.out, args.stems)
+        if args.midi is None:
+            if args.track is not None or args.phrase or args.save_score:
+                raise ValueError("--track, --phrase and --save-score require --midi")
+            count, takes, trim = render_file(args.score, args.out, args.stems)
+        else:
+            from setloom.voicebox_alignment import align_midi, save_alignment
+
+            score = align_midi(args.score, args.midi, track=args.track, phrase_ids=args.phrase)
+            if args.save_score:
+                target = args.save_score.resolve()
+                if target.suffix.lower() != ".json" or target in (
+                    args.score.resolve(),
+                    args.midi.resolve(),
+                ):
+                    raise ValueError("Save the generated score to a separate JSON file")
+            count, takes, trim = write_score(score, args.score.parent, args.out, args.stems)
+            if args.save_score:
+                save_alignment(score, target)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"voicebox failed: {exc}", file=sys.stderr)
         return 1
@@ -317,7 +334,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.set_defaults(func=_cmd_inspect)
 
     p_voice = sub.add_parser("voicebox", help="render dry speech on a beat-based vocal score")
-    p_voice.add_argument("score", type=Path, help="JSON score with bpm and phrases")
+    p_voice.add_argument(
+        "score", type=Path, help="JSON score, or a timed speech manifest with --midi"
+    )
+    p_voice.add_argument("--midi", type=Path, help="align dry takes to a monophonic MIDI melody")
+    p_voice.add_argument("--track", type=int, help="zero-based MIDI track index")
+    p_voice.add_argument("--phrase", action="append", help="take ID, repeat in performance order")
+    p_voice.add_argument("--save-score", type=Path, help="save the editable aligned JSON score")
     p_voice.add_argument("--out", required=True, type=Path, help="stereo WAV mix")
     p_voice.add_argument("--stems", type=Path, help="also write aligned WAVs by part")
     p_voice.set_defaults(func=_cmd_voicebox)

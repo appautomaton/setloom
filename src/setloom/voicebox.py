@@ -225,6 +225,13 @@ class VoiceBox:
         voice *= positions < amplitudes.shape[1] - 1
         tilt = tilt_db_per_octave * np.log2(hz / 1000)
         voice *= 10 ** (np.clip(tilt, -60, 60) / 20)
+        # A higher carrier may sample only the even peaks of a sparse vowel.
+        # Keep a weak pitch cue if the source actually supplied a fundamental.
+        # Leave normal vowels (and intentionally missing fundamentals) alone.
+        peak = voice.max(axis=1)
+        odd_peak = voice[:, ::2].max(axis=1)
+        cue = np.minimum(0.2 * amplitudes[:, 0], 0.22 * peak - odd_peak)
+        voice[:, 0] = np.maximum(voice[:, 0], cue)
         voice *= np.sqrt(
             (amplitudes**2).sum(1, keepdims=True)
             / np.maximum((voice**2).sum(1, keepdims=True), 1e-16)

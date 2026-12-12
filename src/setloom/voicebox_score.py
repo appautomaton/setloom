@@ -9,7 +9,7 @@ from typing import Annotated
 
 import numpy as np
 import soundfile as sf
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
 
 from setloom.voicebox import VoiceBox
 
@@ -23,6 +23,7 @@ class Phrase(BaseModel):
     audio: Path
     start_beat: float = Field(ge=0)
     notes: tuple[tuple[MidiPitch, PositiveFloat], ...] = Field(min_length=1)
+    velocities: tuple[Annotated[int, Field(ge=1, le=127)], ...] | None = None
     part: str = Field(default="lead", pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
     time_map: tuple[tuple[float, float], ...] | None = None
     glide_ms: float = Field(default=28, ge=0)
@@ -32,6 +33,12 @@ class Phrase(BaseModel):
     seed: int = Field(default=0, ge=0)
     gain_db: float = 0
     pan: float = Field(default=0, ge=-1, le=1)
+
+    @model_validator(mode="after")
+    def check_velocities(self) -> Phrase:
+        if self.velocities is not None and len(self.velocities) != len(self.notes):
+            raise ValueError("Expected one velocity per note")
+        return self
 
     @property
     def beats(self) -> float:
@@ -58,6 +65,7 @@ class VoiceScore(BaseModel):
     bpm: PositiveFloat
     sample_rate: int = Field(default=44_100, ge=8000, le=192_000)
     phrases: list[Phrase] = Field(min_length=1)
+    duration_beats: PositiveFloat | None = None
 
 
 def render_score(score: VoiceScore, directory: Path) -> dict[str, np.ndarray]:
@@ -65,6 +73,11 @@ def render_score(score: VoiceScore, directory: Path) -> dict[str, np.ndarray]:
     sr = score.sample_rate
     beat = 60 / score.bpm
     length = max(round((p.start_beat + p.beats) * beat * sr) for p in score.phrases)
+    if score.duration_beats is not None:
+        total = round(score.duration_beats * beat * sr)
+        if total < length:
+            raise ValueError("duration_beats would truncate a phrase")
+        length = total
     parts: dict[str, np.ndarray] = {}
 
     @lru_cache(maxsize=64)
@@ -88,6 +101,16 @@ def render_score(score: VoiceScore, directory: Path) -> dict[str, np.ndarray]:
             noise_gain=p.noise_gain,
             seed=p.seed,
         )
+        if p.velocities is not None:
+            # Smooth velocity transitions without re-attacking a sustained vowel.
+            boundaries = np.cumsum([0, *(length for _, length in p.notes)]) * beat
+            centres = (boundaries[1:] + boundaries[:-1]) * 0.5
+            left = np.minimum(centres, boundaries[:-1] + 0.008)
+            right = np.maximum(centres, boundaries[1:] - 0.008)
+            gains = np.sqrt(np.asarray(p.velocities) / 100)
+            y *= np.interp(
+                np.arange(len(y)) / sr, np.column_stack((left, right)).ravel(), gains.repeat(2)
+            )
         # Only taper phrase edges. Internal notes share a phase clock.
         edge = min(len(y) // 2, round(0.004 * sr))
         if edge:
@@ -126,15 +149,22 @@ def render_score(score: VoiceScore, directory: Path) -> dict[str, np.ndarray]:
 def render_file(score_path: Path, out: Path, stems: Path | None = None) -> tuple[int, int, float]:
     """Write a 24-bit mix and optional additive stems under one common peak ceiling."""
     score = VoiceScore.model_validate_json(score_path.read_text(encoding="utf-8"))
+    return write_score(score, score_path.parent, out, stems)
+
+
+def write_score(
+    score: VoiceScore, directory: Path, out: Path, stems: Path | None = None
+) -> tuple[int, int, float]:
+    """Render an in-memory score with the same output protection as a JSON score."""
     paths = {p.part: stems / f"{p.part}.wav" for p in score.phrases} if stems else {}
     outputs = [out, *paths.values()]
-    inputs = {(score_path.parent / p.audio).resolve() for p in score.phrases}
+    inputs = {(directory / p.audio).resolve() for p in score.phrases}
     names = [str(p.resolve()).casefold() for p in outputs]
     if out.suffix.lower() != ".wav":
         raise ValueError("--out must be a WAV path")
     if len(set(names)) != len(names) or set(names) & {str(p).casefold() for p in inputs}:
         raise ValueError("Mix, stems and input takes must have distinct paths")
-    parts = render_score(score, score_path.parent)
+    parts = render_score(score, directory)
     mix = np.zeros_like(next(iter(parts.values())))
     for part in parts.values():
         mix += part

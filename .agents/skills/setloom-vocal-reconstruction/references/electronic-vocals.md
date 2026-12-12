@@ -27,6 +27,11 @@ For a dry take and a new melody, [Voice Box](../../../../docs/tooling.md#voice-b
 accepts a beat score or a continuous pitch curve. Render separate parts for
 independent diction. Reuse a take across parts when they share an articulation.
 
+For a monophonic MIDI line and a timed take, [import the melody](../../../../docs/tooling.md#sing-a-midi-melody)
+and audition the generated score before adjusting word boundaries. Check where
+a run begins, whether speech pauses interrupt legato and whether a consonant
+repeats after a rest. Move the affected anchors in the editable score.
+
 ## Arrange the gesture
 
 - If a low call continues beneath a higher answer, listen for the call in an
