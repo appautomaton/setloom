@@ -297,8 +297,37 @@ def _phrases(path, units, notes, beat):
         first = i + 1
 
 
+def _score_windows(takes: list[dict], notes: list[_Note]) -> list[list[_Note]]:
+    """Intersect the melody with explicit lyric windows on the MIDI clock."""
+    groups = []
+    previous_end = 0.0
+    cursor = 0
+    for take in takes:
+        start, end = float(take["score_start"]), float(take["score_end"])
+        if not (previous_end <= start < end < float("inf")):
+            raise ValueError(f"Invalid or overlapping score times for {take['id']}")
+        previous_end = end
+        while cursor < len(notes) and notes[cursor].end <= start:
+            cursor += 1
+        group = []
+        for i in range(cursor, len(notes)):
+            note = notes[i]
+            if note.start >= end:
+                break
+            group.append(note._replace(start=max(start, note.start), end=min(end, note.end)))
+        if not group:
+            raise ValueError(f"No MIDI notes in score window for {take['id']}")
+        groups.append(group)
+    return groups
+
+
 def align_midi(
-    manifest: Path, midi: Path, *, track: int | None = None, phrase_ids: list[str] | None = None
+    manifest: Path,
+    midi: Path,
+    *,
+    track: int | None = None,
+    phrase_ids: list[str] | None = None,
+    use_score_times: bool = False,
 ) -> VoiceScore:
     """Compile ordered timed takes to a VoiceScore with absolute source paths."""
     beat, total, notes = _melody(midi, track)
@@ -309,8 +338,10 @@ def align_midi(
         if len(takes) != len(by_id):
             raise ValueError("Duplicate phrase IDs in the speech manifest")
         ids = list(by_id) if phrase_ids is None else phrase_ids
-        if not ids or len(ids) > len(notes):
+        if not ids or (not use_score_times and len(ids) > len(notes)):
             raise ValueError("Supply at least one MIDI note per take or select fewer --phrase IDs")
+        if use_score_times:
+            groups = _score_windows([by_id[name] for name in ids], notes)
         analyzed = {}
         for name in dict.fromkeys(ids):
             take = by_id[name]
@@ -318,13 +349,15 @@ def align_midi(
             analyzed[name] = (path, _analyze(path, take["words"]))
     except (KeyError, TypeError) as exc:
         raise ValueError(f"Unknown phrase or missing speech manifest field: {exc}") from exc
-    durations = [n.end - n.start for n in notes]
-    breaks = [min(2.0, 4 * (b.start - a.end)) for a, b in zip(notes, notes[1:])]
-    cuts = _partition([len(analyzed[name][1]) for name in ids], durations, breaks)
+    if not use_score_times:
+        durations = [n.end - n.start for n in notes]
+        breaks = [min(2.0, 4 * (b.start - a.end)) for a, b in zip(notes, notes[1:])]
+        cuts = _partition([len(analyzed[name][1]) for name in ids], durations, breaks)
+        groups = [notes[a:b] for a, b in zip(cuts, cuts[1:])]
     lines = []
-    for name, a, b in zip(ids, cuts, cuts[1:]):
+    for name, group in zip(ids, groups, strict=True):
         path, units = analyzed[name]
-        lines.extend(_phrases(path, units, notes[a:b], beat))
+        lines.extend(_phrases(path, units, group, beat))
     return VoiceScore(bpm=60 / beat, duration_beats=total / beat, phrases=lines)
 
 

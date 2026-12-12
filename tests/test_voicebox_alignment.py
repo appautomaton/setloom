@@ -182,3 +182,71 @@ def test_reject_ambiguous_material_and_protect_inputs(tmp_path):
     assert m.read_bytes() == original and not out.exists()
     assert main(["voicebox", str(m), "--track", "1", "--out", str(out)]) == 1
     assert not out.exists()
+
+
+def test_saved_song_times_anchor_repeated_takes_across_an_instrumental(tmp_path):
+    manifest = _speech(tmp_path)
+    take = json.loads(manifest.read_text())["phrases"][0]
+    manifest.write_text(
+        json.dumps(
+            {
+                "phrases": [
+                    dict(take, score_start=0.25, score_end=0.8),
+                    dict(take, id="answer", score_start=10.0, score_end=10.5),
+                ]
+            }
+        )
+    )
+    # Two extra MIDI notes inside the instrumental must not steal syllables.
+    midi = _midi(
+        tmp_path,
+        [(0, 960, 57, 100), (1440, 480, 59, 70), (2400, 480, 61, 95), (9600, 480, 64, 94)],
+        end=10560,
+    )
+    score = align_midi(manifest, midi, use_score_times=True)
+    a, b = score.phrases
+    assert a.start_beat == pytest.approx(0.5)
+    assert a.notes[0][0] == 57 and a.beats == pytest.approx(1.1)
+    assert b.start_beat == pytest.approx(20)
+    assert b.notes == ((64.0, 1.0),)
+    out = tmp_path / "anchored.wav"
+    assert (
+        main(
+            ["voicebox", str(manifest), "--midi", str(midi), "--use-score-times", "--out", str(out)]
+        )
+        == 0
+    )
+    y, sr = sf.read(out)
+    assert not np.any(y[sr : 10 * sr])
+    assert np.std(y[10 * sr :]) > 0
+
+
+def test_score_windows_can_split_a_sustained_note(tmp_path):
+    manifest = _speech(tmp_path)
+    take = json.loads(manifest.read_text())["phrases"][0]
+    midi = _midi(tmp_path, [(0, 960, 57, 100)], end=960)
+    with pytest.raises(ValueError, match="score_start"):
+        align_midi(manifest, midi, use_score_times=True)
+    for start, stop, error in [
+        (0.6, 1, None),
+        (0.4, 1, "overlapping"),
+        (1.2, 1.5, "No MIDI notes"),
+    ]:
+        manifest.write_text(
+            json.dumps(
+                {
+                    "phrases": [
+                        dict(take, score_start=0, score_end=0.5),
+                        dict(take, id="second", score_start=start, score_end=stop),
+                    ]
+                }
+            )
+        )
+        if error:
+            with pytest.raises(ValueError, match=error):
+                align_midi(manifest, midi, use_score_times=True)
+        else:
+            a, b = align_midi(manifest, midi, use_score_times=True).phrases
+            assert a.beats == 1
+            assert b.start_beat == pytest.approx(1.2)
+            assert b.beats == pytest.approx(0.8)

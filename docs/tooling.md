@@ -372,6 +372,13 @@ positive integer `syllables` to override its count. Acoustic dips suggest
 internal boundaries. These estimates do not encode the songwriter's intended
 stress or slurs.
 
+For a long arrangement with known line positions, pass `--use-score-times`.
+Each selected take then needs `score_start` and `score_end` in seconds from
+the start of this MIDI file. These windows must be ordered and non-overlapping.
+Each take sings only the notes inside its window, including the intersecting
+parts of sustained notes. Notes outside all windows stay silent. Omit the flag
+when reusing takes on a different timeline.
+
 Check the pickup, held vowels and releases against the played melody. Edit
 `time_map` in the saved score to adjust diction, then render that JSON
 directly. It references the original dry files and no longer needs the MIDI,

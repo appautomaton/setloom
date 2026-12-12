@@ -50,13 +50,21 @@ def _cmd_voicebox(args: argparse.Namespace) -> int:
 
     try:
         if args.midi is None:
-            if args.track is not None or args.phrase or args.save_score:
-                raise ValueError("--track, --phrase and --save-score require --midi")
+            if args.track is not None or args.phrase or args.save_score or args.use_score_times:
+                raise ValueError(
+                    "--track, --phrase, --save-score and --use-score-times require --midi"
+                )
             count, takes, trim = render_file(args.score, args.out, args.stems)
         else:
             from setloom.voicebox_alignment import align_midi, save_alignment
 
-            score = align_midi(args.score, args.midi, track=args.track, phrase_ids=args.phrase)
+            score = align_midi(
+                args.score,
+                args.midi,
+                track=args.track,
+                phrase_ids=args.phrase,
+                use_score_times=args.use_score_times,
+            )
             if args.save_score:
                 target = args.save_score.resolve()
                 if target.suffix.lower() != ".json" or target in (
@@ -340,6 +348,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_voice.add_argument("--midi", type=Path, help="align dry takes to a monophonic MIDI melody")
     p_voice.add_argument("--track", type=int, help="zero-based MIDI track index")
     p_voice.add_argument("--phrase", action="append", help="take ID, repeat in performance order")
+    p_voice.add_argument(
+        "--use-score-times",
+        action="store_true",
+        help="use each take's score_start and score_end in seconds on this MIDI timeline",
+    )
     p_voice.add_argument("--save-score", type=Path, help="save the editable aligned JSON score")
     p_voice.add_argument("--out", required=True, type=Path, help="stereo WAV mix")
     p_voice.add_argument("--stems", type=Path, help="also write aligned WAVs by part")
