@@ -41,8 +41,8 @@ Open the relevant skill or document section directly; use
 the current question and reuse inspected context unless it has changed.
 
 Skills hold reusable task guidance; tool references hold capabilities and units.
-Read the production's current source and listening record before history or other
-songs. Query large scores and analysis files by part, time range and needed
+Start with the current source and the user's feedback in chat. Consult earlier
+work only when it helps the present task. Query large scores and analysis files by part, time range and needed
 fields; keep raw events on disk.
 Use `setloom <command> --help` for options. For license/policy changes, read
 `LICENSE`, `CONTRIBUTING.md`, and `LICENSES/`.
@@ -74,6 +74,17 @@ Use `setloom <command> --help` for options. For license/policy changes, read
   both consume unified memory. Installed RAM is not an allocation budget.
 - Weights live in gitignored `models/`; `.references/` clones are read-only.
   Do not override `HF_HOME`, which holds the user's login.
+
+## Repository boundary
+
+- The root Git repository is public. Keep `local/`, `tmp/` and `models/` outside its
+  index. Never force-add private work, a nested repository or a submodule.
+- `local/` is one independent, offline Git repository for all private projects on
+  this workstation. Read `local/AGENTS.md` before working there. Check
+  `git -C local rev-parse --show-toplevel` before staging. If it resolves to the
+  parent, stop the Git operation. Never configure a remote or push the inner repo.
+- Use normal commits and diffs for history. Keep feedback in chat. No per-change
+  reports, manual version numbers, review forms or file hashes are required.
 
 ## Files and continuity
 

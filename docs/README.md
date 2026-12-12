@@ -4,7 +4,7 @@
 
 A routing index. Open the entry for the current question; already-loaded skills
 can route directly to their references. For ongoing production, first consult
-the song's current source and listening record.
+the song's current source and the user's feedback in chat.
 
 | When you need to | Read |
 | --- | --- |

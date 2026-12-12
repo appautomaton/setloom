@@ -32,8 +32,10 @@ Keep one editable source for each retained production. Preserve its score,
 instruments, patches, controls, credits and rebuild instructions together.
 For public originals, prompts and export code can accompany the score. Keep
 images and audio local, including historical `published/` exports. Check callers
-and rebuild inputs before removing superseded copies. Back up private work
-separately because Git does not store `local/`, `tmp/` or `models/`.
+and rebuild inputs before removing superseded copies. The public repository ignores `local/`,
+`tmp/` and `models/`. A workstation may keep one independent Git repository at
+`local/` with no remote. Its ignore rules select editable sources. Back up
+private files and media separately.
 
 Promotion is a quality and scope decision informed by the brief, listening
 feedback, and existing authorization. Supplied originals keep their existing
@@ -57,15 +59,11 @@ active feedback or rebuilds. Clean it up when those dependencies are resolved.
 Deliver identifiable audio within playback preferences; for reconstruction use
 the [first-audition guidance](reconstruction.md#first-audition).
 
-Keep a concise current record in the track's existing README or working note:
-the commissioned scope, editable source, reviewed/rendered artifact, stage,
-scoped listening verdict, and next unresolved musical question with its relevant
-passage or evidence. Update this record instead of creating parallel status
-ledgers. Keep raw events and historical trials in supporting files.
-
-Distinguish user reports, direct observations and hypotheses. A later clarification
-governs current state; earlier feedback stays with its reviewed artifact.
-Technical reports must not reset the listening verdict.
+Use chat for listening feedback and Git for change history. Compare the relevant
+files with `git diff` and `git log -- <path>` in the repository that owns them.
+No separate version list, listening form or per-change report is needed.
+Apply feedback only to the performance the user heard. A rebuild cannot establish
+a new listening verdict.
 
 Feedback normally steers the commissioned work. Answer questions, incorporate
 corrections and continue independent work. Pause when the user explicitly asks,
