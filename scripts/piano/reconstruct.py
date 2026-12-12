@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""T7 piano-solos: end-to-end solo-piano reconstruction. Raw piano audio in, our piano out.
+"""Reconstruct solo piano with free timing and sustain pedal.
 
 One self-contained pipeline, no notation, no quantization, expressive timing preserved:
 
@@ -15,9 +15,8 @@ Seams: setloom.audio owns loudness (the harness's job). Kong is called directly 
 setloom.transcription drops pedal; mido is used directly because setloom.midi is 4/4-grid
 only. Heavy ML lives in the shared uv env via the `kong` group; weights stay in models/.
 
-Run (from repo root):
-  uv run --group kong python music/T7-piano-solos/reconstruct.py \
-      "local/corpus/audio/piano/classical/Clair de lune.mp3"
+From the repository root, run
+  uv run --group kong python scripts/piano/reconstruct.py PATH/TO/piano.mp3
 """
 from __future__ import annotations
 
@@ -198,9 +197,12 @@ def main(argv: list[str] | None = None) -> int:
     out = REPO / "tmp/t7-piano-solos" / slug
     out.mkdir(parents=True, exist_ok=True)
     raw_mid, clean_mid = out / "notes.raw.mid", out / "notes.clean.mid"
-    retained_raw = HERE / "performances" / slug / "notes.raw.mid"
-    if not raw_mid.exists() and retained_raw.exists():
-        raw_mid.write_bytes(retained_raw.read_bytes())
+    # An unrelated upload can have the same title as a retained performance.
+    if not raw_mid.exists() and src.resolve().is_relative_to((REPO / "local/corpus").resolve()):
+        retained = REPO / "local/reconstructions/t7-piano-solos/performances"
+        retained_raw = retained / slug / "notes.raw.mid"
+        if retained_raw.is_file():
+            raw_mid.write_bytes(retained_raw.read_bytes())
     faithful = out / f"{slug}.faithful.piano.wav"
     expressive = out / f"{slug}.expressive.piano.wav"
     scratch = [out / "_fa.wav", out / "_ex.dry.wav", out / "_ex.wet.wav"]

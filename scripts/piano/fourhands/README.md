@@ -1,6 +1,6 @@
-# T7 — four hands
+# Four-hands piano reconstruction
 
-Completed duet-reconstruction source. The harness infers upper PRIMO and lower
+The renderer infers upper PRIMO and lower
 SECONDO strata from a shared recording, shapes their dynamics and re-performs
 on the Salamander grand while preserving captured ensemble timing.
 
@@ -15,7 +15,7 @@ together.
 ## Run
 
 ```sh
-uv run --group kong python music/T7-piano-solos/fourhands/reconstruct.py PATH/TO/duet.mp3
+uv run --group kong python scripts/piano/fourhands/reconstruct.py PATH/TO/duet.mp3
 ```
 
 The gitignored `tmp/t7-piano-fourhands/<slug>/` contains `notes.raw.mid`, `primo.mid`, `secondo.mid`,

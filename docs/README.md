@@ -17,8 +17,9 @@ the song's current source and listening record.
 | Script Ableton or Logic and choose a UI fallback | [daw-control.md](daw-control.md) |
 | Use the reusable Python primitives | [../src/setloom/](../src/setloom/) |
 | Build and deliver a directly openable local HTML audition | [Audition skill](../.agents/skills/setloom-audition/SKILL.md) / [audition.md](audition.md) |
-| Study a full MIDI-driven production | [Pulsus Noctis](../music/pulsus-noctis/) |
-| Study a MIDI-driven reconstruction and reinterpretation | [../music/anti-gravitational-wave/](../music/anti-gravitational-wave/) |
+| Study an original MIDI-driven production | [Umklapp](../music/umklapp/) |
+| Study an original score compiled to MIDI and audio | [Palimpsest](../music/palimpsest/) |
+| Reconstruct solo or four-hands piano from a local recording | [Piano tools](../scripts/piano/) |
 | Understand the reasoning behind past decisions | [semantics.md](semantics.md) |
 | Read the licenses | [../LICENSE](../LICENSE), [../LICENSES/](../LICENSES/) |
 

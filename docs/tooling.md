@@ -47,8 +47,8 @@ lightweight utility rather than a default orchestral sound.
 
 ## Artwork storage
 
-Prefer a compact, high-quality retained format such as WebP for covers and their
-necessary source images. Preserve dimensions/color profiles and inspect lettering
+Keep covers and source images outside Git, in a compact, high-quality format
+such as WebP. Preserve dimensions/color profiles and inspect lettering
 and detail after conversion. Do not keep permanent PNG/JPEG equivalents or
 pre-generate upload variants. Convert in scratch only when a selected destination
 actually requires another format.
@@ -97,9 +97,9 @@ Their hold window is not equivalent to lookahead: changing the limiter is a
 per-production mastering revision, not a mechanical parameter rename.
 
 `write_master(path, audio, **settings)` combines that explicit drive/limiter chain,
-PCM24 export, encoded-file measurement and target/ceiling checks. Pulsus,
-Remissionem and Anti Gravitational Wave share it; their musical mix preparation
-and level choices stay in their own source. No hash ledger or stem cache is
+PCM24 export, encoded-file measurement and target/ceiling checks.
+The [Umklapp renderer](../music/umklapp/source/render.py) keeps mix preparation
+and level choices in the production. No hash ledger or stem cache is
 required by this delivery path.
 
 ## Visual audio inspection

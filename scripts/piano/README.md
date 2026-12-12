@@ -1,8 +1,7 @@
-# T7 — piano solos
+# Solo piano reconstruction
 
-Completed piano-reconstruction work. This retained harness transcribes notes and
-sustain pedal, removes brief transcription artifacts and performs the captured
-timing on a sampled grand. Engraved notation is outside this implementation.
+This tool transcribes notes and sustain pedal, removes brief transcription
+artifacts and performs the captured timing on a sampled grand. Engraved notation is outside this implementation.
 
 ## Performance
 
@@ -23,19 +22,18 @@ notes without its sustain-pedal data.
 Use the shared environment with the `kong` group and `fluidsynth` on `PATH`:
 
 ```sh
-uv run --group kong python music/T7-piano-solos/reconstruct.py PATH/TO/piano.mp3
+uv run --group kong python scripts/piano/reconstruct.py PATH/TO/piano.mp3
 ```
 
-Retained raw and cleaned MIDI lives under `performances/<slug>/`. New outputs
-and scratch MIDI go to `tmp/t7-piano-solos/<slug>/`; the renderer seeds its raw
-MIDI cache from the retained performance when available. Clearing scratch does not discard the retained performance; deliberately revise
-the retained MIDI when changing that musical source. Options include
-`--lufs` (default -16), `--min-note-ms` (30) and `--min-pedal-ms` (60).
+Outputs go to `tmp/t7-piano-solos/<slug>/`. For recordings in `local/corpus/`,
+a matching `local/reconstructions/t7-piano-solos/performances/<slug>/notes.raw.mid`
+seeds an empty transcription cache. Only the scratch MIDI is cleaned
+and rendered. Recordings, retained performances and exports stay outside Git.
+Use distinct filenames for different takes because cache keys use the filename stem.
 
-Published masters, artwork and upload records are retained locally under `published/`.
-They are exports, not a second production source. No piano performance was
-regenerated during this directory cleanup.
-The [four-hands variant](fourhands/README.md) uses the same model and soundfont.
+Options include `--lufs` (default -16), `--min-note-ms` (30) and
+`--min-pedal-ms` (60). The [four-hands variant](fourhands/README.md) uses
+the same model and soundfont.
 
 ## Runtime assets
 

@@ -13,18 +13,27 @@ musical intent → temporary audition → listening feedback → revision or pro
 
 | Location | Purpose |
 | --- | --- |
-| `music/` | Editable productions the user has chosen to retain or promote there. |
+| `music/` | Editable original productions selected for public source distribution. |
 | `tmp/<track>/` | New source, MIDI, analysis, separated estimates, experiments, working renders and auditions, including named versions. |
 | `local/reconstructions/` | User-approved reconstruction baselines: editable notes/MIDI, patches, retained performances and supporting references for later reinterpretation. |
+| `local/productions/` | Retained private productions, including reinterpretations based on third-party music. |
 | `local/candidates/` | Candidates the user considers good enough to retain for the longer term. |
 | `local/releases/` | Release assets within the commissioned release scope. |
 | `local/corpus/` | Original recordings and reference assets the user has chosen to retain. New separated estimates stay in `tmp`. |
 
-Once a production is retained under `music/`, that directory is its sole editable
-source of truth. Keep the score, instruments and necessary artwork source there;
-remove matching local candidates, source clones and obsolete derived caches after
-checking dependencies. Unique publication assets can live beside the production
-under `published/`, ignored by Git. They are historical exports, not another SOT.
+Choose a location by provenance and intended audience. A MIDI file, score or
+control array can be essential to a public original or a private transcription.
+Keep transcribed performances, arrangements derived from another artist's work
+and work with uncertain provenance under `local/` when retained. An independent
+renderer or a published recording does not establish permission to distribute
+the underlying source. Reusable tools can travel separately with synthetic tests.
+
+Keep one editable source for each retained production. Preserve its score,
+instruments, patches, controls, credits and rebuild instructions together.
+For public originals, prompts and export code can accompany the score. Keep
+images and audio local, including historical `published/` exports. Check callers
+and rebuild inputs before removing superseded copies. Back up private work
+separately because Git does not store `local/`, `tmp/` or `models/`.
 
 Promotion is a quality and scope decision informed by the brief, listening
 feedback, and existing authorization. Supplied originals keep their existing

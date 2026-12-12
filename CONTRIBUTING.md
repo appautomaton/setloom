@@ -40,8 +40,11 @@ uv run --group dev ruff check src  # lint
 
 - Clear, high-signal English in docs and prompts.
 - Behavior covered by a test, or a note on why it cannot be.
-- Keep audio, proprietary samples and model weights out of Git. New working
-  material belongs in `tmp/`; retained assets follow [working stages](docs/workflow.md#working-stages).
+- Keep recordings, audio renders, artwork images, proprietary samples and model
+  weights out of Git. Submit original production source only when it is suitable
+  for public distribution. Keep third-party transcriptions and arrangements in
+  the private [working stages](docs/workflow.md#working-stages), including their
+  MIDI and control data. Use synthetic examples for public regression tests.
 - Changes scoped to what you set out to do, with the workspace left clean for the
   next person.
 

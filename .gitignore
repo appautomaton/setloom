@@ -23,8 +23,7 @@ dist/
 build/
 /tools/cloudflare/
 
-# Machine-local material: corpus audio (copyrighted, never committed),
-# retained reconstructions, candidates and release packages.
+# Private material, including transcriptions, arrangements and retained media.
 /local/
 
 # Disposable scratch experiments. Never committed.
@@ -36,22 +35,34 @@ build/
 # Read-only reference clones of upstream projects; local working aid only.
 /.references/
 
-# Audio renders: large, binary, often copyrighted — never committed anywhere.
-*.wav
-*.aiff
-*.aif
-*.flac
-*.mp3
-*.m4a
-*.aac
+# Recordings, renders and previews stay local, including mixed-case extensions.
+*.[wW][aA][vV]
+*.[aA][iI][fF][fF]
+*.[aA][iI][fF]
+*.[aA][iI][fF][cC]
+*.[fF][lL][aA][cC]
+*.[mM][pP]3
+*.[mM]4[aA]
+*.[aA][aA][cC]
+*.[oO][gG][gG]
+*.[oO][pP][uU][sS]
+*.[cC][aA][fF]
 
-# Raster working/export images stay local; retained artwork uses compact WebP.
+# Artwork files stay local. Public productions can retain prompts and export code.
 *.[pP][nN][gG]
 *.[jJ][pP][gG]
 *.[jJ][pP][eE][gG]
+*.[wW][eE][bB][pP]
+*.[gG][iI][fF]
+*.[aA][vV][iI][fF]
+*.[hH][eE][iI][cC]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[bB][mM][pP]
+*.[sS][vV][gG]
 
-# MIDI is small, regenerable source material — committable as track input.
-# Machine-local MIDI (candidates, scratch) is already covered by /local/ above.
+# MIDI and control data can be public production inputs. Private scores belong
+# under /local/ or /tmp/ regardless of format.
 
 # Local publication exports; editable production source stays alongside them.
 /music/**/published/

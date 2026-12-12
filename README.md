@@ -57,28 +57,28 @@ and limits, and [reconstruction](docs/reconstruction.md) for reference work.
 | Location | Purpose |
 | --- | --- |
 | `tmp/<track>/` | New source, MIDI, separated estimates, studies, renders and auditions. |
-| `music/` | Editable productions the user has chosen to retain or promote there. |
-| `local/` | Audio and other assets the user considers good enough for longer-term retention. |
+| `music/` | Editable original productions selected for public source distribution. |
+| `local/` | Private recordings, studies, artwork, candidates and release assets. |
+| `local/productions/` | Editable private productions, including arrangements based on other artists' work. |
 | `local/reconstructions/` | Approved reconstruction notes/MIDI, patches, performances and supporting references. |
 | `models/` | Gitignored model weights. |
 | `src/setloom/` | Reusable audio, MIDI, analysis and runtime code. |
 | `docs/` and project skills | Concise context and guidance for using the tools. |
 
-A file category, completed script or relative improvement does not confer
-retention or publication approval. Supplied originals already in `local/corpus/`
-keep their existing location; new derivatives begin in `tmp`.
+Keep transcriptions of other artists' performances and arrangements based on
+them private, including MIDI, scores and measured controls. Publishing a mix
+does not authorize sharing its source. Supplied originals already in
+`local/corpus/` keep their existing location. New derivatives begin in `tmp/`.
 See [working stages](docs/workflow.md#working-stages).
 
 ## Existing productions
 
-- [Anti Gravitational Wave](music/anti-gravitational-wave/): editable multitrack
-  MIDI, controller data and instrument reinterpretation.
-- [Remissionem](music/remissionem/): retained score, instruments and release source.
-- [Pulsus Noctis](music/pulsus-noctis/): independent MIDI performance, instruments and reference-informed mastering.
-- [T7](music/T7-piano-solos/): completed piano work with captured timing and pedal.
-- [Stridulation](music/stridulation/): reproducible source for a released mix, with measured synthesis controls.
 - [Umklapp](music/umklapp/): an original techno piece, synthesized entirely from its own source.
 - [Palimpsest](music/palimpsest/): an original piece composed as one score file and rendered in two stages.
+
+The [piano reconstruction tools](scripts/piano/) recover free timing and sustain
+pedal from a supplied solo or four-hands recording. Captured performances stay
+on the workstation.
 
 These are examples, not recipes for the next track. Follow the current brief
 and the user's scoped listening feedback.
@@ -92,4 +92,4 @@ and the user's scoped listening feedback.
 
 See [LICENSE](LICENSE), [CONTRIBUTING.md](CONTRIBUTING.md),
 [license texts](LICENSES/) and [trademarks](LICENSES/TRADEMARKS.md).
-Audio, model weights and proprietary samples remain outside Git.
+Audio, artwork images, model weights and proprietary samples remain outside Git.

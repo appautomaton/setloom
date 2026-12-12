@@ -82,8 +82,10 @@ Use `setloom <command> --help` for options. For license/policy changes, read
   under `local/` or `music/`; see [Workflow](docs/workflow.md#working-stages).
   Originals in `local/corpus/` do not confer retained status on derivatives.
   Naming, technical success or relative praise alone does not imply promotion.
-  Audio, weights, and proprietary samples stay out of Git. MIDI is committable
-  as track input; machine-local MIDI under `local/` or `tmp/` stays ignored.
+  Reserve `music/` for original productions selected for public source release.
+  Keep third-party transcriptions and derived arrangements private, including
+  MIDI, patches and controls. Retained private productions use `local/productions/`.
+  Audio, artwork images, weights and proprietary samples stay out of Git.
 - Tie listening feedback to the reviewed artifact; technical reports cannot
   invent or reset its verdict. Distinguish current state from history and direct
   observations from user reports.

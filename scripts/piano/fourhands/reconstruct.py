@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""T7 four-hands: end-to-end piano-duet reconstruction. Raw 4-hands audio in, our piano out.
+"""Reconstruct a four-hands recording as two piano parts.
 
 Sibling to ../reconstruct.py (solo). A four-hands recording merges two players into one audio
 stream; this pipeline recovers two coherent player strata, restores the dynamic life the
@@ -20,7 +20,7 @@ Seams: setloom.audio owns loudness (the harness's job); Kong is called directly 
 pedal-aware; mido directly because free-timing duet playing is not a 4/4 grid.
 
 Run (repo root, kong group):
-  uv run --group kong python music/T7-piano-solos/fourhands/reconstruct.py PATH/TO/duet.mp3
+  uv run --group kong python scripts/piano/fourhands/reconstruct.py PATH/TO/duet.mp3
 """
 from __future__ import annotations
 
