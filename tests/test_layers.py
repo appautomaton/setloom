@@ -29,18 +29,79 @@ def test_separate_cli_preserves_quiet_estimates_and_float_headroom(tmp_path, mon
 
     source = tmp_path / "original.wav"
     sf.write(source, np.zeros((100000, 2)), 44100)
-    estimates = {"synth": np.full((2, 100000), 1.25, dtype=np.float32),
-                 "quiet": np.full((2, 100000), 1e-30, dtype=np.float32),
-                 "silent": np.zeros((2, 100000), dtype=np.float32)}
+    estimates = {
+        "synth": np.full((2, 100000), 1.25, dtype=np.float32),
+        "quiet": np.full((2, 100000), 1e-30, dtype=np.float32),
+        "silent": np.zeros((2, 100000), dtype=np.float32),
+    }
     monkeypatch.setattr(ll, "_extract_stems", lambda audio, models: estimates)
     out = tmp_path / "estimates"
-    assert main(["separate", str(source), "--out", str(out)]) == 0
+    assert main(["separate", str(source), "--out", str(out), "--format", "wav"]) == 0
     assert sorted(p.name for p in out.iterdir()) == ["quiet.wav", "silent.wav", "synth.wav"]
     for name, expected in estimates.items():
         actual, sr = sf.read(out / f"{name}.wav", dtype="float32", always_2d=True)
         assert sr == 44100
         assert sf.info(out / f"{name}.wav").subtype == "FLOAT"
         np.testing.assert_array_equal(actual, expected.T)
+
+
+def test_default_separation_encodes_mp3_after_triage_with_one_gain(tmp_path, monkeypatch):
+    import json
+
+    import soundfile as sf
+    from setloom.cli import main
+
+    source = tmp_path / "original.mp3"
+    source.touch()
+    out = tmp_path / "stems"
+    t = np.arange(44100 * 3 + 222) / 44100
+    a = (1.25 * np.sin(2 * np.pi * 440 * t)).astype("f")
+    b = (0.25 * np.sin(2 * np.pi * 660 * t)).astype("f")
+    estimates = {
+        "bass": np.stack([a, a]),
+        "keys": np.stack([b, b]),
+        "silent": np.zeros((2, len(t)), dtype="f"),
+    }
+    monkeypatch.setattr(ll, "_extract_stems", lambda *a, **kw: estimates)
+    monkeypatch.setattr(ll, "write_audio", lambda *a, **kw: pytest.fail("unexpected WAV"))
+    args = ["separate", str(source), "--out", str(out)]
+    assert main([*args, "--triage", "--local-dbfs", "-38"]) == 0
+    assert {f.name for f in out.iterdir()} == {"keys.mp3", "bass.mp3", "triage.json"}
+    data = json.loads((out / "triage.json").read_text())
+    assert data["local_dbfs"] == -38 and data["output_gain_db"] < -1
+    assert data["stems"]["silent"]["status"] == "silent"
+    assert set(data["written_stems"]) == {"keys", "bass"}
+    levels = []
+    for name in ("bass", "keys"):
+        path = out / f"{name}.mp3"
+        assert sf.info(path).subtype == "MPEG_LAYER_III"
+        decoded, sr = sf.read(path, always_2d=True)
+        assert decoded.shape == (len(t), 2) and sr == 44100
+        assert path.stat().st_size < estimates[name].nbytes / 4
+        levels.append(decoded.std())
+    assert levels[0] / levels[1] == pytest.approx(5, rel=0.05)
+
+    # A diagnostic report alone must leave the audio selection intact.
+    report = tmp_path / "screen.json"
+    assert main([*args, "--report", str(report)]) == 0
+    assert (out / "silent.mp3").exists()
+    assert "silent" in json.loads(report.read_text())["written_stems"]
+
+
+def test_separate_protects_original_and_rejects_ambiguous_threshold(tmp_path, monkeypatch):
+    from setloom.cli import main
+
+    source = tmp_path / "bass.mp3"
+    source.write_bytes(b"original")
+    stems = {"bass": np.ones((2, 44100), dtype="f")}
+    monkeypatch.setattr(ll, "_extract_stems", lambda *a, **kw: stems)
+    args = ["separate", str(source), "--out", str(tmp_path)]
+    assert main(args) == 1
+    assert main([*args, "--format", "wav", "--report", str(source)]) == 1
+    assert main([*args, "--format", "wav", "--local-dbfs", "-45"]) == 1
+    assert source.read_bytes() == b"original"
+    assert not (tmp_path / "bass.wav").exists()
+
 
 TINY = dict(
     dim=32,
@@ -103,25 +164,30 @@ def test_instruments_prefers_target() -> None:
         ("band_split.to_features.0.0.gamma", False, "band_split.to_features_0.norm.weight"),
         ("band_split.to_features.0.1.bias", False, "band_split.to_features_0.linear.bias"),
         (
-            "layers.0.0.layers.0.0.to_out.0.weight", False,
+            "layers.0.0.layers.0.0.to_out.0.weight",
+            False,
             "layers_0.time_transformer.layers_0.attn.to_out.layers.0.weight",
         ),
         (
-            "layers.0.1.layers.0.1.net.4.weight", False,
+            "layers.0.1.layers.0.1.net.4.weight",
+            False,
             "layers_0.freq_transformer.layers_0.ff.net.layers.4.weight",
         ),
         (
-            "mask_estimators.0.to_freqs.0.0.0.weight", False,
+            "mask_estimators.0.to_freqs.0.0.0.weight",
+            False,
             "mask_estimators_0.to_freqs_0.layers.0.weight",
         ),
         (
-            "mask_estimators.0.to_freqs.1.0.2.bias", False,
+            "mask_estimators.0.to_freqs.1.0.2.bias",
+            False,
             "mask_estimators_0.to_freqs_1.layers.2.bias",
         ),
         ("final_norm.gamma", False, "final_norm.weight"),
         # has_linear=True names the three block branches (linear, time, freq).
         (
-            "layers.2.0.layers.0.0.norm.gamma", True,
+            "layers.2.0.layers.0.0.norm.gamma",
+            True,
             "layers_2.linear_transformer.layers_0.attn.norm.weight",
         ),
     ],
@@ -162,7 +228,12 @@ def test_ff_mult_is_fixed_not_tied_to_mlp_expansion_factor() -> None:
 
 
 def test_chunk_size_prefers_inference_over_audio() -> None:
-    assert separation.chunk_size({"inference": {"chunk_size": 882000}, "audio": {"chunk_size": 441000}}) == 882000
+    assert (
+        separation.chunk_size(
+            {"inference": {"chunk_size": 882000}, "audio": {"chunk_size": 441000}}
+        )
+        == 882000
+    )
     assert separation.chunk_size({"audio": {"chunk_size": 588800}}) == 588800  # fall back
 
 
@@ -178,7 +249,9 @@ def test_load_model_and_separate_track_roundtrip(tmp_path) -> None:
     weights = tmp_path / "tiny.safetensors"
     (tmp_path / "tiny.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
     src = separation.build_model(cfg)
-    mx.save_safetensors(str(weights), {k: v.astype(mx.bfloat16) for k, v in tree_flatten(src.parameters())})
+    mx.save_safetensors(
+        str(weights), {k: v.astype(mx.bfloat16) for k, v in tree_flatten(src.parameters())}
+    )
 
     model, loaded = separation.load_model(weights)  # config_path defaults to the sibling .yaml
     assert loaded["training"]["instruments"] == ["a", "b"]
@@ -192,7 +265,6 @@ def test_load_model_and_separate_track_roundtrip(tmp_path) -> None:
 
 
 # --- layer pass (slice 2) ---
-
 
 
 def _sine(freq, dur, sr, amp=0.3):
@@ -217,7 +289,9 @@ def test_layer_pass_writes_keeps_and_caches(tmp_path, monkeypatch) -> None:
     synth = np.stack([_sine(440, 3.0, sr), _sine(440, 3.0, sr)])
     keys = np.stack([_sine(660, 3.0, sr), _sine(660, 3.0, sr)])
     bleed = np.stack([_sine(500, 3.0, sr, amp=0.002)] * 2)
-    monkeypatch.setattr(ll, "_extract_stems", lambda *_a, **_k: {"synth": synth, "keys": keys, "clarinet": bleed})
+    monkeypatch.setattr(
+        ll, "_extract_stems", lambda *_a, **_k: {"synth": synth, "keys": keys, "clarinet": bleed}
+    )
 
     out_dir = tmp_path / "dossiers"
     out_dir.mkdir()
@@ -241,3 +315,115 @@ def test_layer_pass_writes_keeps_and_caches(tmp_path, monkeypatch) -> None:
     status2 = ll.layer_pass(audio, "fake", out_dir, tmp_path / "stems53", tmp_path / "models")
     assert status2 == ["layers:cached"]
     assert {p: p.stat().st_mtime for p in layer_dir.iterdir()} == before
+
+
+def test_review_saves_excerpts_and_builds_index_from_one_pass(tmp_path, monkeypatch):
+    import json
+
+    import soundfile as sf
+    from setloom.audition import build_estimate_page
+    from setloom.cli import main
+
+    root = tmp_path / "review"
+    root.mkdir()
+    sr = 44100
+    t = np.arange(9 * sr) / sr
+    tone = np.sin(2 * np.pi * 440 * t).astype("f")
+    source = root / "original.flac"
+    sf.write(source, tone * 0.2, sr)
+    calls = []
+
+    def separate(*args, **kwargs):
+        calls.append(1)
+        a = np.stack([tone, tone])
+        return {
+            "keys": a * 0.2,
+            "bass": a * 0.03 + 0.15 * np.cos(2 * np.pi * 80 * t),
+            "quiet": a * 0.0004 * (t > 8),
+            "empty": a * 0,
+        }
+
+    monkeypatch.setattr(ll, "_extract_stems", separate)
+    assert main(["separate", str(source), "--out", str(root), "--review"]) == 0
+    report = json.loads((root / "triage.json").read_text())
+    assert len(calls) == 1
+    assert set(report["overlaps"]) == set(report["written_stems"]) == {"keys", "bass"}
+    assert set(report["excerpts"]) == {"quiet", "empty"}
+    assert report["excerpts"]["quiet"]["offset_s"] == 3
+    assert sf.info(root / "excerpts/quiet.mp3").frames == 6 * sr
+    assert not (root / "quiet.mp3").exists()
+    path = build_estimate_page(
+        root,
+        title="Comparison",
+        report=report,
+        mix=source.name,
+        routes={"keys": ["pad"]},
+        performance_parts={"pad": "Strings"},
+    )
+    page = path.read_text()
+    data = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+    assert len(data["session"]["options"]) == 5
+    heads = {h["name"]: h for h in data["presentation"]["heads"]}
+    assert heads["keys"]["voices"] == ["Strings"] and heads["bass"]["pending"]
+    assert heads["quiet"]["excerpt"] and not heads["quiet"]["pending"]
+
+
+def test_review_wav_scales_hot_excerpts_and_audition_estimates_cli_matches_mp3_gain(
+    tmp_path, monkeypatch
+):
+    import json
+
+    import soundfile as sf
+    from setloom.cli import main
+
+    sr = 44100
+    t = np.arange(7 * sr) / sr
+    hot_tone = (1.25 * np.sin(2 * np.pi * 440 * t)).astype("f")
+    # 1) --review --format wav keeps float WAVs unscaled while attenuating hot MP3 excerpts.
+    wav_dir = tmp_path / "wav-review"
+    wav_dir.mkdir()
+    src = wav_dir / "ref.flac"
+    sf.write(src, np.column_stack([hot_tone * 0.2] * 2), sr)
+    estimates = {
+        "keys": np.stack([hot_tone, hot_tone]),
+        # Duplicate of keys that will be excluded as hierarchical_duplicate yet peaks at 1.25.
+        "piano": np.stack([hot_tone * 1.0, hot_tone * 1.0]),
+    }
+    monkeypatch.setattr(ll, "_extract_stems", lambda *a, **kw: estimates)
+    assert main(["separate", str(src), "--out", str(wav_dir), "--review", "--format", "wav"]) == 0
+    wav_report = json.loads((wav_dir / "triage.json").read_text())
+    assert wav_report["output_gain_db"] == 0.0
+    assert wav_report["excerpt_gain_db"] < -1.0
+    decoded_wav, _ = sf.read(wav_dir / "piano.wav", dtype="float32")
+    assert float(np.max(np.abs(decoded_wav))) == pytest.approx(1.25, abs=1e-4)
+    assert (wav_dir / "excerpts/keys.mp3").is_file()
+
+    # 2) --review --format mp3 + `setloom audition estimates` auto-matches mix gain to output_gain_db.
+    mp3_dir = tmp_path / "mp3-review"
+    mp3_dir.mkdir()
+    src2 = mp3_dir / "ref.flac"
+    sf.write(src2, np.column_stack([hot_tone * 0.2] * 2), sr)
+    assert main(["separate", str(src2), "--out", str(mp3_dir), "--review"]) == 0
+    mp3_report = json.loads((mp3_dir / "triage.json").read_text())
+    assert mp3_report["output_gain_db"] < -1.0
+    routes_file = tmp_path / "routes.json"
+    routes_file.write_text(json.dumps({"piano": ["Piano"]}), encoding="utf-8")
+    assert (
+        main(
+            [
+                "audition",
+                "estimates",
+                str(mp3_dir),
+                "--mix",
+                src2.name,
+                "--routes",
+                str(routes_file),
+            ]
+        )
+        == 0
+    )
+    assert main(["audition", "verify", str(mp3_dir)]) == 0
+    page = (mp3_dir / "index.html").read_text(encoding="utf-8")
+    payload = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
+    mix_opt = next(o for o in payload["session"]["options"] if o["id"] == "mix")
+    assert mix_opt["gain"] == pytest.approx(10 ** (mp3_report["output_gain_db"] / 20), rel=1e-3)

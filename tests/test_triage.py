@@ -16,6 +16,55 @@ def _sine(freq_hz: float, dur_s: float = 10.0, amp: float = 0.25) -> np.ndarray:
     return np.stack([sig, sig])
 
 
+def test_two_second_phrase_in_six_minutes_survives_even_in_stereo_side():
+    sr = 4000
+    tone = 0.04 * np.sin(2 * np.pi * 400 * np.arange(2 * sr) / sr)
+    x = np.zeros(360 * sr, dtype=np.float32)
+    x[181 * sr : 183 * sr] = tone
+    side = np.stack((x, -x))
+    entries = triage_stems({"keys": side, "low": side * 0.1}, sample_rate=sr)
+    e = entries["keys"]
+    assert e.p99_dbfs < -100 and e.overall_dbfs < -50
+    assert e.keep and e.status == "kept_sparse"
+    assert -31.1 < e.strongest_dbfs < -30.9
+    assert 181 <= e.strongest_window_s[0] < e.strongest_window_s[1] <= 183
+    assert not entries["low"].keep
+    quiet = triage_stems({"low": side * 0.1}, sample_rate=sr, local_dbfs=-52)
+    assert quiet["low"].keep
+
+
+def test_distinguish_an_isolated_hit_from_a_click_and_a_synchronized_line_from_bleed():
+    sr = 4000
+    t = np.arange(30 * sr) / sr
+    pulse = t % 0.5 < 0.1
+    kick = (0.56 * pulse * np.sin(2 * np.pi * 60 * t)).astype("f")
+    line = (0.05 * pulse * np.sin(2 * np.pi * 840 * t)).astype("f")
+    bell = (0.4 * (t >= 29.920) * np.sin(2 * np.pi * 400 * t)).astype("f")
+    click = np.zeros_like(kick)
+    click[1000] = 0.4
+    entries = triage_stems(
+        {"kick": kick, "snare": kick * 0.09, "synth": line, "bells": bell, "click": click},
+        sample_rate=sr,
+    )
+    assert entries["synth"].keep
+    assert entries["snare"].status == "phantom_bleed"
+    assert entries["snare"].bleed_source == "kick"
+    assert entries["bells"].status == "kept_sparse"
+    assert entries["bells"].strongest_window_s[1] == 30
+    assert not entries["click"].keep
+    assert entries["click"].status != "phantom_bleed"
+
+
+def test_a_shared_line_does_not_erase_a_different_ending():
+    sr = 4000
+    t = np.arange(sr * 60) / sr
+    common = (0.24 * np.sin(2 * np.pi * 200 * t) * (t < 58)).astype("f")
+    reply = (0.08 * np.sin(2 * np.pi * 600 * t) * (t >= 58)).astype("f")
+    entries = triage_stems({"piano": common, "keys": common + reply}, sample_rate=sr)
+    assert entries["keys"].keep
+    assert entries["piano"].keep
+
+
 def test_triage_collapses_hierarchical_aliases_and_keeps_sparse_accents() -> None:
     dur_s = 12.0
     n = round(dur_s * SR)
@@ -33,14 +82,18 @@ def test_triage_collapses_hierarchical_aliases_and_keeps_sparse_accents() -> Non
     snare_bleed = kick * 0.08  # ~22 dB weaker exact correlated bleed
 
     # 3. Genuine sparse percussion accent (handclaps active only 3% of track, high P99!)
-    clap_env = (((t >= 4.0) & (t < 4.12)) | ((t >= 8.0) & (t < 8.12)) | ((t >= 10.0) & (t < 10.12))).astype(np.float32)
+    clap_env = (
+        ((t >= 4.0) & (t < 4.12)) | ((t >= 8.0) & (t < 8.12)) | ((t >= 10.0) & (t < 10.12))
+    ).astype(np.float32)
     rng = np.random.default_rng(7)
     clap_mono = (0.35 * clap_env * rng.standard_normal(n)).astype(np.float32)
     percussion = np.stack([clap_mono, clap_mono])
 
     # 4. Orthogonal `lead-vocal` + `back-vocal` summing into `vocal`
     lv_mono = (0.30 * ((t >= 1.0) & (t < 9.0)) * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
-    bv_mono = (0.18 * ((t >= 5.0) & (t < 11.0)) * np.sin(2.0 * np.pi * 554.37 * t)).astype(np.float32)
+    bv_mono = (0.18 * ((t >= 5.0) & (t < 11.0)) * np.sin(2.0 * np.pi * 554.37 * t)).astype(
+        np.float32
+    )
     lead_voc = np.stack([lv_mono, lv_mono])
     back_voc = np.stack([bv_mono, bv_mono])
     vocal_sum = lead_voc + back_voc
@@ -82,7 +135,13 @@ def test_triage_collapses_hierarchical_aliases_and_keeps_sparse_accents() -> Non
     assert entries["snare"].status == "phantom_bleed"
     assert entries["snare"].keep is False
     assert entries["banjo"].status == "silent"
-    assert set(summary["kept_stems"]) == {"kick", "lead-vocal", "electric-guitar", "percussion", "back-vocal"}
+    assert set(summary["kept_stems"]) == {
+        "kick",
+        "lead-vocal",
+        "electric-guitar",
+        "percussion",
+        "back-vocal",
+    }
 
 
 def test_formant_modulation_flags_talkbox_routed_to_keys() -> None:
@@ -129,18 +188,90 @@ def test_selective_roformer_stems_and_parallel_cpu_bounds() -> None:
 
     assert 1 <= bounded_cpu_workers(99) <= MAX_CPU_WORKERS == 6
     parts = render_parts_parallel(
-        {"a": lambda: np.ones((64, 2), dtype=np.float32), "b": lambda: np.zeros((64, 2), dtype=np.float32)},
+        {
+            "a": lambda: np.ones((64, 2), dtype=np.float32),
+            "b": lambda: np.zeros((64, 2), dtype=np.float32),
+        },
         max_workers=4,
     )
     assert set(parts) == {"a", "b"}
 
     model = rf.build_model(
-        {"model": {"dim": 32, "depth": 1, "stereo": True, "num_stems": 3, "time_transformer_depth": 1, "freq_transformer_depth": 1}}
+        {
+            "model": {
+                "dim": 32,
+                "depth": 1,
+                "stereo": True,
+                "num_stems": 3,
+                "time_transformer_depth": 1,
+                "freq_transformer_depth": 1,
+            }
+        }
     )
     model.eval()
     mix = np.random.default_rng(3).standard_normal((2, 8192)).astype(np.float32) * 0.05
     full = rf.separate(model, mix, ["kick", "bass", "synth"], chunk_size=4096, num_overlap=2)
-    sub = rf.separate(model, mix, ["kick", "bass", "synth"], chunk_size=4096, num_overlap=2, target_stems=["synth"])
+    sub = rf.separate(
+        model,
+        mix,
+        ["kick", "bass", "synth"],
+        chunk_size=4096,
+        num_overlap=2,
+        target_stems=["synth"],
+    )
     assert list(sub.keys()) == ["synth"]
     np.testing.assert_allclose(sub["synth"], full["synth"], atol=1e-5)
 
+
+def test_audit_checks_stereo_power_and_the_last_partial_window():
+    sr = 24000
+    t = np.arange(6 * sr) / sr
+    tone = (0.18 * np.sin(2 * np.pi * 1250 * t)).astype("f")
+    stereo = np.column_stack([tone, -tone])
+    # Identical energy split across two channels should read like a centered tone.
+    assert not spectral_residual_audit(stereo, tone, sample_rate=sr, window_s=5.0)
+    for replay in [np.zeros_like(tone), np.zeros(5 * sr)]:
+        gaps = spectral_residual_audit(stereo, replay, sample_rate=sr, window_s=5.0)
+        assert [(g["start_s"], g["end_s"], g["band"]) for g in gaps] == [
+            (0.0, 5.0, "mid"),
+            (5.0, 6.0, "mid"),
+        ]
+        assert abs(gaps[-1]["ref_dbfs"] - 20 * np.log10(0.18 / np.sqrt(2))) < 0.1
+
+
+def test_wind_and_percussion_composite_parents_and_local_peak_summary_ranking() -> None:
+    sr = 4000
+    t = np.arange(360 * sr, dtype=np.float32) / sr
+    # Orthogonal brass + woodwind summing into wind, plus tambourine + congas into percussion.
+    brass = (0.20 * ((t >= 10) & (t < 25)) * np.sin(2 * np.pi * 310 * t)).astype(np.float32)
+    woodwind = (0.16 * ((t >= 20) & (t < 35)) * np.sin(2 * np.pi * 520 * t)).astype(np.float32)
+    wind = brass + woodwind
+    tamb = (0.18 * ((t >= 40) & (t < 55)) * np.sin(2 * np.pi * 1200 * t)).astype(np.float32)
+    congas = (0.15 * ((t >= 50) & (t < 65)) * np.sin(2 * np.pi * 240 * t)).astype(np.float32)
+    percussion = tamb + congas
+    # A loud 2-second solo (<1% of 6 minutes -> p99 == -120 dBFS, strongest ~ -17 dBFS).
+    solo = (0.20 * ((t >= 180) & (t < 182)) * np.sin(2 * np.pi * 680 * t)).astype(np.float32)
+    quiet_pad = (0.015 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
+
+    entries = triage_stems(
+        {
+            "wind": np.stack([wind, wind]),
+            "brass": np.stack([brass, brass]),
+            "woodwind": np.stack([woodwind, woodwind]),
+            "percussion": np.stack([percussion, percussion]),
+            "tambourine": np.stack([tamb, tamb]),
+            "congas": np.stack([congas, congas]),
+            "flute": np.stack([solo, solo]),
+            "synth": np.stack([quiet_pad, quiet_pad]),
+        },
+        sample_rate=sr,
+    )
+    assert entries["brass"].keep and entries["woodwind"].keep
+    assert entries["wind"].status == "hierarchical_duplicate"
+    assert entries["tambourine"].keep and entries["congas"].keep
+    assert entries["percussion"].status == "hierarchical_duplicate"
+    assert entries["flute"].keep and entries["flute"].p99_dbfs < -100
+
+    summary = triage_summary_dict(entries)
+    kept = summary["kept_stems"]
+    assert kept.index("flute") < kept.index("synth")

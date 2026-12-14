@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Check that timing, shared waveforms and musical omissions remain distinct."""
+
+import numpy as np
+import pytest
+import soundfile as sf
+from setloom.anatomy.comparison import (
+    groove_grid,
+    spectral_gaps,
+    stem_overlaps,
+    unmapped_estimates,
+)
+
+
+def test_overlapping_stems_keep_a_unique_ending_and_report_polarity(tmp_path):
+    sr = 8000
+    t = np.arange(3 * sr + 1050) / sr
+    a = 0.2 * np.sin(2 * np.pi * 220 * t)
+    b = -0.5 * a
+    b[t >= 3] = 0.1 * np.sin(2 * np.pi * 390 * t[t >= 3])
+    paths = {}
+    for key, x in [
+        ("a", a),
+        ("b", b),
+        ("silent", a * 0),
+        ("third", np.sin(2 * np.pi * 530 * t) * 0.2),
+    ]:
+        paths[key] = tmp_path / (key + ".flac")
+        sf.write(paths[key], np.column_stack([x, -x]), sr, subtype="PCM_24")
+    result = stem_overlaps(paths)
+    assert result["silent"] == result["third"] == []
+    (match,) = result["a"]
+    assert match["other"] == "b" and match["matched"] == 6 and match["active"] == 7
+    assert match["unmatched_s"] == 3 and match["similarity"] == pytest.approx(-1)
+    assert match["relative_db"] == pytest.approx(6.02, abs=0.02)
+    sf.write(paths["b"], b[:-1], sr)
+    with pytest.raises(ValueError, match="aligned"):
+        stem_overlaps(paths)
+
+
+def test_performance_route_must_exist_and_can_explain_multiple_estimates():
+    report = {"kept_stems": ["piano", "keys", "synth", "snare"]}
+    mapping = {"piano": ["acoustic"], "keys": ["acoustic", "pad"], "snare": ["absent"]}
+    assert unmapped_estimates(report, mapping, ["acoustic"]) == ["synth", "snare"]
+
+
+def test_gap_comparison_tolerates_phase_and_detune_but_finds_missing_upper_note():
+    sr = 16000
+    t = np.arange(6 * sr) / sr
+    lower = 0.4 * np.sin(2 * np.pi * 440 * t)
+    missing = 0.13 * np.sin(2 * np.pi * 735 * t) * (t > 4.78)
+    reference = np.column_stack([lower + missing, lower - missing])
+    replay = 0.4 * np.cos(2 * np.pi * 444 * t)
+    rows = spectral_gaps(reference, replay, sr, start_s=35)
+    assert rows and all(abs(r["hz"] - 735) < 5 and r["time_s"] > 39.7 for r in rows)
+    assert not spectral_gaps(reference, reference, sr)
+    with pytest.raises(ValueError, match="Align"):
+        spectral_gaps(reference, replay[:-50], sr)
+
+
+@pytest.mark.parametrize("frame,shift", [(63, 1), (64, -1)])
+def test_gap_reports_adjacent_onset_across_block_boundary(frame, shift):
+    sr = 8000
+    hop = sr // 16
+    x = np.zeros(sr * 6)
+    start = frame * hop - 100
+    x[start : start + 200] = np.sin(2 * np.pi * 440 * np.arange(200) / sr)
+    shifted = np.roll(x, shift * hop)
+    rows = spectral_gaps(x, shifted, sr, start_s=10)
+    peak = min(rows, key=lambda r: abs(r["hz"] - 440))
+    assert peak["time_s"] == 10 + frame / 16
+    assert peak["nearby_s"] == 10 + (frame + shift) / 16
+    assert all(row["nearby_s"] is None for row in spectral_gaps(x, x * 0, sr))
+
+
+def test_stem_overlaps_matches_between_arrays_and_files(tmp_path):
+    sr = 8000
+    t = np.arange(2 * sr) / sr
+    a = np.column_stack([0.2 * np.sin(2 * np.pi * 220 * t)] * 2).astype(np.float32)
+    b = (-0.5 * a).astype(np.float32)
+    pa, pb = tmp_path / "a.wav", tmp_path / "b.wav"
+    sf.write(pa, a, sr, subtype="FLOAT")
+    sf.write(pb, b, sr, subtype="FLOAT")
+    from_disk = stem_overlaps({"a": pa, "b": pb})
+    from_mem = stem_overlaps({"a": a, "b": b}, sample_rate=sr)
+    assert from_mem == from_disk
+    with pytest.raises(ValueError, match="sample_rate"):
+        stem_overlaps({"a": a, "b": b})
+
+
+def test_groove_grid_flags_missing_sixteenth_accents_and_low_tail():
+    from setloom.rhythm import FrequencyBand
+
+    sr = 16000
+    bpm = 120.0
+    slot_s = 60.0 / bpm / 4  # 0.125 s per 16th note
+    n = int(round(4 * 4 * 60.0 / bpm * sr))  # 4 complete 4/4 bars
+    t = np.arange(n, dtype=np.float32) / sr
+    slot = (np.floor(t / slot_s).astype(int)) % 16
+
+    # Reference: crisp sub hits on beats 1-4 (slots 0,4,8,12) + mid accents on all four 16th-anticipation slots (3,7,11,15).
+    sub_ref = (0.4 * np.isin(slot, [0, 4, 8, 12]) * np.sin(2 * np.pi * 65 * t)).astype(np.float32)
+    mid_ref = (0.3 * np.isin(slot, [3, 7, 11, 15]) * np.sin(2 * np.pi * 1200 * t)).astype(
+        np.float32
+    )
+    ref = np.column_stack([sub_ref + mid_ref] * 2)
+
+    # Replay: muddy sub tail spilling into slots 1,5,9,13 + missing mid accents on slots 7 and 15.
+    sub_rep = (
+        0.4
+        * (np.isin(slot, [0, 4, 8, 12]) + 0.5 * np.isin(slot, [1, 5, 9, 13]))
+        * np.sin(2 * np.pi * 65 * t)
+    ).astype(np.float32)
+    mid_rep = (0.3 * np.isin(slot, [3, 11]) * np.sin(2 * np.pi * 1200 * t)).astype(np.float32)
+    rep = np.column_stack([sub_rep + mid_rep] * 2)
+
+    report = groove_grid(
+        ref,
+        rep,
+        sr,
+        bpm=bpm,
+        bands=(FrequencyBand("sub", 30, 120), FrequencyBand("mid", 600, 2500)),
+    )
+    assert report["bars_averaged"] == 4
+    mid_diff = report["bands"]["mid"]["rel_diff_db"]
+    sub_diff = report["bands"]["sub"]["rel_diff_db"]
+    assert mid_diff[7] < -10.0 and mid_diff[15] < -10.0
+    assert abs(mid_diff[3]) < 1.0 and abs(mid_diff[11]) < 1.0
+    assert sub_diff[1] > 6.0 and sub_diff[5] > 6.0

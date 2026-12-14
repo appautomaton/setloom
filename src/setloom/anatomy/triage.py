@@ -1,17 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Acoustic triage, phantom-bleed rejection, and hierarchy deduplication for multi-stem separation.
+"""Screen overlapping separator outputs in memory before writing audio.
 
-Designed primarily for dense multi-head separators such as the 53-stem BS-RoFormer,
-whose outputs are overlapping multi-label extractions rather than a mutually exclusive
-partition. Operates purely on NumPy arrays in memory before disk export so callers can:
-
-1. Rescue sparse solos and low-duty-cycle percussion via gated active loudness and
-   short-window percentiles (`p95_dbfs`, `p99_dbfs`) instead of whole-song RMS.
-2. Reject cross-mask phantom bleed where a weak head tracks a >=12 dB stronger stem.
-3. Collapse hierarchical multi-label aliases (`strings` / `guitar` / `electric-guitar`
-   at cosine >= 0.92, or `vocal` redundant with `lead-vocal + back-vocal`).
-4. Flag non-vocal stems (`synth`, `keys`, `piano`, `other`) exhibiting syllabic 3-8 Hz
-   formant-band modulation typical of talkboxes and channel vocoders.
+A short passage can justify keeping an estimate even when the rest is silent.
+Check local power and shared waveforms before discarding quiet or redundant
+estimates. Report the strongest window so a musician can check the decision.
 """
 
 from __future__ import annotations
@@ -50,7 +42,7 @@ STEM_SPECIFICITY: dict[str, int] = {
     "snare": 3,
     "hh": 3,
     "toms": 3,
-    "percussion": 3,
+    "percussion": 2,
     "congas": 3,
     "tambourine": 3,
     "triangle": 3,
@@ -72,16 +64,53 @@ STEM_SPECIFICITY: dict[str, int] = {
 # Known parent -> child decomposition groups in the 53-stem taxonomy.
 COMPOSITE_PARENTS: dict[str, tuple[str, ...]] = {
     "vocal": ("lead-vocal", "back-vocal"),
-    "strings": ("electric-guitar", "acoustic-guitar", "guitar", "dobro", "banjo", "mandolin", "ukulele"),
+    "strings": (
+        "electric-guitar",
+        "acoustic-guitar",
+        "guitar",
+        "dobro",
+        "banjo",
+        "mandolin",
+        "ukulele",
+        "bowed_strings",
+        "violin",
+        "viola",
+        "cello",
+        "harp",
+    ),
     "guitar": ("electric-guitar", "acoustic-guitar"),
     "keys": ("piano", "digital-piano", "organ", "harpsichord"),
     "bowed_strings": ("violin", "viola", "cello"),
     "brass": ("trumpet", "trombone", "french-horn", "tuba"),
     "woodwind": ("flute", "clarinet", "oboe", "bassoon", "saxophone"),
-    "wind": ("flute", "clarinet", "oboe", "bassoon", "saxophone"),
-    "drums": ("kick", "snare", "hh", "toms", "percussion", "congas", "tambourine", "triangle", "timpani"),
+    "wind": (
+        "brass",
+        "woodwind",
+        "trumpet",
+        "trombone",
+        "french-horn",
+        "tuba",
+        "flute",
+        "clarinet",
+        "oboe",
+        "bassoon",
+        "saxophone",
+    ),
+    "percussion": ("congas", "tambourine", "triangle", "timpani"),
+    "drums": (
+        "kick",
+        "snare",
+        "hh",
+        "toms",
+        "percussion",
+        "congas",
+        "tambourine",
+        "triangle",
+        "timpani",
+    ),
 }
 
+DEFAULT_LOCAL_DBFS = -40.0
 VOCAL_HEADS = frozenset({"vocal", "vocals", "lead-vocal", "back-vocal", "voice"})
 
 
@@ -90,7 +119,7 @@ class StemTriageEntry:
     """Diagnostic metrics and retention verdict for one separated stem estimate."""
 
     name: str
-    status: str  # kept_primary | kept_sparse | hierarchical_duplicate | phantom_bleed | silent
+    status: str
     keep: bool
     overall_dbfs: float
     gated_active_dbfs: float
@@ -100,6 +129,8 @@ class StemTriageEntry:
     crest_db: float
     active_fraction: float
     active_windows_s: list[tuple[float, float]]
+    strongest_dbfs: float = -120.0
+    strongest_window_s: tuple[float, float] = (0.0, 0.0)
     duplicate_of: str | None = None
     bleed_source: str | None = None
     bleed_correlation: float = 0.0
@@ -109,35 +140,39 @@ class StemTriageEntry:
     vocoder_talkbox_candidate: bool = False
 
 
-def _to_mono_time(arr: np.ndarray) -> np.ndarray:
-    """Convert `(channels, frames)` or `(frames, channels)` or 1-D array to 1-D float32 mono."""
+def _channels_first(arr: np.ndarray) -> np.ndarray:
     x = np.asarray(arr, dtype=np.float32)
     if x.ndim == 1:
-        return x
+        return x[None, :]
     if x.ndim != 2:
-        raise ValueError(f"Expected 1D or 2D audio array, got shape={x.shape}")
-    if x.shape[0] <= 4 and x.shape[1] > x.shape[0]:
-        return np.mean(x, axis=0, dtype=np.float32)
-    return np.mean(x, axis=1, dtype=np.float32)
+        raise ValueError(f"Expected mono or multichannel audio, got {x.shape}")
+    return x if x.shape[0] <= 4 and x.shape[1] > x.shape[0] else x.T
 
 
-def _frame_power(arr: np.ndarray, sample_rate: int, hop_s: float = 0.05) -> np.ndarray:
-    """Mean channel power in `hop_s` windows (preserves out-of-phase stereo energy)."""
-    x = np.asarray(arr, dtype=np.float32)
-    if x.ndim == 2 and x.shape[0] <= 4 and x.shape[1] > x.shape[0]:
-        inst_pwr = np.mean(x * x, axis=0)
-    elif x.ndim == 2:
-        inst_pwr = np.mean(x * x, axis=1)
-    else:
-        inst_pwr = x * x
-    hop = max(1, round(hop_s * sample_rate))
-    n = len(inst_pwr) // hop
-    if n == 0:
-        return np.array([float(np.mean(inst_pwr)) if inst_pwr.size else 0.0], dtype=np.float32)
-    return inst_pwr[: n * hop].reshape(n, hop).mean(axis=1).astype(np.float32)
+def _frame_product(a: np.ndarray, b: np.ndarray, hop: int) -> np.ndarray:
+    """Average channel-wise products without folding stereo or dropping the tail."""
+    channels, n = a.shape
+    frames, tail = divmod(n, hop)
+    end = frames * hop
+    shape = (channels, frames, hop)
+    x, y = a[:, :end].reshape(shape), b[:, :end].reshape(shape)
+    values = np.einsum("cij,cij->i", x, y) / (channels * hop)
+    if tail:
+        # Zero-pad a partial final frame so a single last sample cannot dominate.
+        values = np.append(values, np.sum(a[:, end:] * b[:, end:]) / (channels * min(n, hop)))
+    return values
 
 
-def _gated_active_dbfs(pwr_db: np.ndarray, abs_gate_db: float = -52.0, rel_gate_db: float = -10.0) -> float:
+def _window_means(power: np.ndarray, width: int) -> np.ndarray:
+    """Measure every one-second window, advancing one analysis hop at a time."""
+    width = min(width, len(power))
+    cumulative = np.cumsum(np.r_[0.0, power], dtype=np.float64)
+    return (cumulative[width:] - cumulative[:-width]) / width
+
+
+def _gated_active_dbfs(
+    pwr_db: np.ndarray, abs_gate_db: float = -52.0, rel_gate_db: float = -10.0
+) -> float:
     """Two-stage BS.1770-style gated loudness so sparse solos read at their true playing level."""
     above_abs = pwr_db[pwr_db > abs_gate_db]
     if above_abs.size == 0:
@@ -175,14 +210,12 @@ def _compact_active_windows(
             run_start = cur
             prev = cur
     spans.append([run_start * hop_s, (prev + 1) * hop_s])
-    return [
-        (round(s, 2), round(e, 2))
-        for s, e in spans
-        if (e - s) >= min_dur_s
-    ]
+    return [(round(s, 2), round(e, 2)) for s, e in spans if (e - s) >= min_dur_s]
 
 
-def _formant_modulation_index(mono: np.ndarray, sample_rate: int, active_mask: np.ndarray, hop_s: float) -> float:
+def _formant_modulation_index(
+    mono: np.ndarray, sample_rate: int, active_mask: np.ndarray, hop_s: float
+) -> float:
     """Measure syllabic (2.5-9 Hz) F1/F2 log-band ratio modulation characteristic of talkboxes/vocoders.
 
     Static keyboard/pad notes move F1 (300-850 Hz) and F2 (1000-2800 Hz) proportionally on
@@ -225,34 +258,12 @@ def _formant_modulation_index(mono: np.ndarray, sample_rate: int, active_mask: n
     return round(iqr_mod, 3)
 
 
-def _active_waveform_cosine(a: np.ndarray, b: np.ndarray, active_mask: np.ndarray, hop: int) -> float:
-    """Compute waveform cosine similarity over active frames (up to 45 s sampled evenly for speed)."""
-    act_idx = np.flatnonzero(active_mask)
-    if act_idx.size == 0:
-        return 0.0
-    max_frames = 900  # 45 seconds at 50 ms hop
-    if act_idx.size > max_frames:
-        step = max(1, act_idx.size // max_frames)
-        act_idx = act_idx[::step][:max_frames]
-    n = min(len(a), len(b))
-    segs_a = [a[i * hop : min(n, (i + 1) * hop)] for i in act_idx if i * hop < n]
-    segs_b = [b[i * hop : min(n, (i + 1) * hop)] for i in act_idx if i * hop < n]
-    if not segs_a:
-        return 0.0
-    va = np.concatenate(segs_a)
-    vb = np.concatenate(segs_b)
-    na = float(np.linalg.norm(va))
-    nb = float(np.linalg.norm(vb))
-    if na < 1e-6 or nb < 1e-6:
-        return 0.0
-    return float(np.dot(va, vb) / (na * nb))
-
-
 def triage_stems(
     stems: Mapping[str, np.ndarray],
     sample_rate: int = 44_100,
     *,
     hop_s: float = 0.05,
+    local_dbfs: float = DEFAULT_LOCAL_DBFS,
     primary_p95_dbfs: float = -34.0,
     sparse_p99_dbfs: float = -25.5,
     silent_p99_dbfs: float = -52.0,
@@ -262,18 +273,27 @@ def triage_stems(
     parent_residual_margin_db: float = 9.5,
 ) -> dict[str, StemTriageEntry]:
     """Classify separated stems into genuine parts, sparse accents, duplicates, bleed, and silence."""
+    if not -120 < local_dbfs <= 0 or hop_s <= 0 or sample_rate <= 0:
+        raise ValueError("Expected -120 < local_dbfs <= 0, positive hop and sample rate")
     hop = max(1, round(hop_s * sample_rate))
-    mono_map: dict[str, np.ndarray] = {}
+    width = max(1, round(sample_rate / hop))
+    audio = {name: _channels_first(arr) for name, arr in stems.items()}
+    if len({x.shape for x in audio.values()}) > 1 or any(not x.size for x in audio.values()):
+        raise ValueError("Stem estimates must have matching channels and nonempty timelines")
+    local_floor = 10.0 ** (local_dbfs / 10.0)
     pwr_map: dict[str, np.ndarray] = {}
     pwr_db_map: dict[str, np.ndarray] = {}
     env_map: dict[str, np.ndarray] = {}
     base: dict[str, dict[str, object]] = {}
 
-    for name, arr in stems.items():
-        mono = _to_mono_time(arr)
-        pwr = _frame_power(arr, sample_rate=sample_rate, hop_s=hop_s)
+    for name, arr in audio.items():
+        pwr = _frame_product(arr, arr, hop)
+        windows = _window_means(pwr, width)
+        best = int(np.argmax(windows))
+        strongest = float(10 * np.log10(max(windows[best], 1e-12)))
+        start = best * hop / sample_rate
+        end = min((best + width) * hop, arr.shape[1]) / sample_rate
         pwr_db = 10.0 * np.log10(np.maximum(pwr, 1e-12))
-        mono_map[name] = mono
         pwr_map[name] = pwr
         pwr_db_map[name] = pwr_db
         env_map[name] = np.sqrt(np.maximum(pwr, 1e-16))
@@ -290,10 +310,21 @@ def triage_stems(
         wins = _compact_active_windows(pwr_db, hop_s=hop_s)
 
         f_mod = 0.0
-        if p99_db >= -36.0 and name not in ("drums", "kick", "snare", "hh", "percussion", "toms", "congas", "tambourine"):
-            f_mod = _formant_modulation_index(mono, sample_rate, act_mask, hop_s)
+        if p99_db >= -36.0 and name not in (
+            "drums",
+            "kick",
+            "snare",
+            "hh",
+            "percussion",
+            "toms",
+            "congas",
+            "tambourine",
+        ):
+            f_mod = _formant_modulation_index(arr.mean(axis=0), sample_rate, act_mask, hop_s)
 
         base[name] = {
+            "strongest_dbfs": strongest,
+            "strongest_window_s": (round(start, 3), round(end, 3)),
             "overall_dbfs": ov_db,
             "gated_active_dbfs": gated_db,
             "p95_dbfs": p95_db,
@@ -306,8 +337,35 @@ def triage_stems(
             "formant_modulation_index": f_mod,
         }
 
-    # Step 1: Initial energy & phantom-bleed screening ranked by p99_dbfs
-    ranked_names = sorted(base, key=lambda k: (float(base[k]["p99_dbfs"]), STEM_SPECIFICITY.get(k, 2)), reverse=True)
+    def level(name: str) -> float:
+        # Percentiles alone tie even loud one-off hits with digital silence.
+        return max(float(base[name]["p99_dbfs"]), float(base[name]["strongest_dbfs"]))
+
+    residual_ratio = 10 ** (-parent_residual_margin_db / 10)
+
+    def has_distinct_passage(name: str, residual: np.ndarray) -> bool:
+        remaining = _window_means(residual, width)
+        original = _window_means(pwr_map[name], width)
+        return bool(np.any((remaining >= local_floor) & (remaining > original * residual_ratio)))
+
+    def shared_waveform(name: str, other: str) -> float:
+        """Only count a match if no local phrase stands out after gain fitting."""
+        a, b = pwr_map[name], pwr_map[other]
+        scale = np.sqrt(float(a.sum()) * float(b.sum()))
+        if scale == 0:
+            return 0.0
+        # Cauchy-Schwarz bounds the waveform match by the envelope match.
+        if np.dot(env_map[name], env_map[other]) < min(0.82, duplicate_cosine) * scale:
+            return 0.0
+        cross = _frame_product(audio[name], audio[other], hop)
+        cosine = abs(float(cross.sum()) / scale)
+        if cosine >= min(0.82, duplicate_cosine):
+            residual = np.maximum(0.0, a - cross**2 / np.maximum(b, 1e-16))
+            if has_distinct_passage(name, residual):
+                return 0.0
+        return min(1.0, cosine)
+
+    ranked_names = sorted(base, key=lambda k: (level(k), STEM_SPECIFICITY.get(k, 2)), reverse=True)
     status_map: dict[str, str] = {}
     bleed_src: dict[str, str | None] = {k: None for k in base}
     bleed_corr: dict[str, float] = {k: 0.0 for k in base}
@@ -319,8 +377,11 @@ def triage_stems(
         pk = float(b["peak_dbfs"])
         act = float(b["active_fraction"])
 
-        if p99 < silent_p99_dbfs and pk < -35.0:
-            status_map[name] = "silent"
+        primary = p95 >= primary_p95_dbfs and act >= 0.04
+        sparse = p99 >= sparse_p99_dbfs and pk >= -14.0
+        if not (primary or sparse or float(b["strongest_dbfs"]) >= local_dbfs):
+            quiet = p99 < silent_p99_dbfs and pk < -35.0
+            status_map[name] = "silent" if quiet else "below_threshold"
             continue
 
         # Check envelope correlation and local dominance against stems >= bleed_margin_db stronger
@@ -328,7 +389,6 @@ def triage_stems(
         std_cur = float(np.std(e_cur))
         best_c = 0.0
         best_parent: str | None = None
-        local_dominated = False
 
         own_hot = pwr_db_map[name] >= max(p95 - 3.0, -45.0)
         if std_cur > 1e-7:
@@ -336,29 +396,25 @@ def triage_stems(
                 # Do not treat a parent super-stem (e.g. `drums`, `vocal`, `strings`) as bleed source of its own child!
                 if name in COMPOSITE_PARENTS.get(p_name, ()):
                     continue
-                if float(base[p_name]["p99_dbfs"]) - p99 < bleed_margin_db:
+                if level(p_name) - level(name) < bleed_margin_db:
                     continue
                 e_par = env_map[p_name]
                 if float(np.std(e_par)) <= 1e-7:
                     continue
                 c = float(np.corrcoef(e_cur, e_par)[0, 1])
-                if c > best_c:
-                    best_c = c
-                    best_parent = p_name
-                if np.any(own_hot) and c >= bleed_corr_threshold:
-                    own_pwr = float(np.mean(pwr_map[name][own_hot]))
-                    par_pwr = float(np.mean(pwr_map[p_name][own_hot]))
-                    if 10.0 * np.log10(max(par_pwr, 1e-12) / max(own_pwr, 1e-12)) >= bleed_margin_db:
-                        local_dominated = True
+                if c < bleed_corr_threshold or c <= best_c or not np.any(own_hot):
+                    continue
+                own_pwr = float(np.mean(pwr_map[name][own_hot]))
+                par_pwr = float(np.mean(pwr_map[p_name][own_hot]))
+                if par_pwr < own_pwr * 10 ** (bleed_margin_db / 10):
+                    continue
+                # Two different instruments can play the same rhythm.
+                if shared_waveform(name, p_name) >= 0.82:
+                    best_c, best_parent = c, p_name
 
         bleed_corr[name] = round(best_c, 3)
-        bleed_src[name] = best_parent if best_c >= 0.45 else None
-
-        is_strong_primary = p95 >= primary_p95_dbfs and act >= 0.04
-        is_strong_sparse = p99 >= sparse_p99_dbfs and pk >= -14.0
-        if not (is_strong_primary or is_strong_sparse):
-            status_map[name] = "phantom_bleed"
-        elif local_dominated and p95 < -28.0:
+        bleed_src[name] = best_parent
+        if best_parent is not None and p95 < -28.0:
             status_map[name] = "phantom_bleed"
         elif act < 0.08:
             status_map[name] = "kept_sparse"
@@ -369,24 +425,20 @@ def triage_stems(
     dup_of: dict[str, str | None] = {k: None for k in base}
     wav_cos: dict[str, float] = {k: 0.0 for k in base}
 
-    active_cands = [
-        k for k in ranked_names if status_map[k] in ("kept_primary", "kept_sparse")
-    ]
+    active_cands = [k for k in ranked_names if status_map[k] in ("kept_primary", "kept_sparse")]
     # Sort so higher specificity wins ties within 2.5 dB, otherwise much stronger stem wins
     active_cands.sort(
-        key=lambda k: (round(float(base[k]["p99_dbfs"]) / 2.5), STEM_SPECIFICITY.get(k, 2), float(base[k]["p99_dbfs"])),
+        key=lambda k: (round(level(k) / 2.5), STEM_SPECIFICITY.get(k, 2), level(k)),
         reverse=True,
     )
 
     surviving: list[str] = []
     for cand in active_cands:
-        union_mask = base[cand]["act_mask"]
         matched_winner: str | None = None
         matched_cos = 0.0
         for winner in surviving:
-            joint_mask = np.asarray(union_mask, dtype=bool) | np.asarray(base[winner]["act_mask"], dtype=bool)
-            cos = abs(_active_waveform_cosine(mono_map[cand], mono_map[winner], joint_mask, hop))
-            db_gap = float(base[winner]["p99_dbfs"]) - float(base[cand]["p99_dbfs"])
+            db_gap = level(winner) - level(cand)
+            cos = shared_waveform(cand, winner)
             # Case A: Near-identical multi-label alias (`electric-guitar` vs `guitar` vs `strings`)
             if cos >= duplicate_cosine and abs(db_gap) <= 3.5:
                 matched_winner = winner
@@ -413,23 +465,40 @@ def triage_stems(
         kept_kids = [c for c in children if c in surviving]
         if not kept_kids:
             continue
-        par_mono = mono_map[parent]
-        kid_sum = np.zeros_like(par_mono)
-        for c in kept_kids:
-            m = min(len(kid_sum), len(mono_map[c]))
-            kid_sum[:m] += mono_map[c][:m]
-        res = par_mono - kid_sum
+        # Fit bounded bus weights so overlapping sub-buses do not double-subtract
+        # and an active child absent from the parent cannot inject fake residual.
+        k = len(kept_kids)
+        gram = np.zeros((k, k), dtype=np.float64)
+        rhs = np.zeros(k, dtype=np.float64)
+        par_arr = audio[parent]
+        for i_c, ci in enumerate(kept_kids):
+            ai = audio[ci]
+            rhs[i_c] = float(np.sum(ai * par_arr, dtype=np.float64))
+            for j_c in range(i_c, k):
+                val = float(np.sum(ai * audio[kept_kids[j_c]], dtype=np.float64))
+                gram[i_c, j_c] = gram[j_c, i_c] = val
+        reg = max(float(np.trace(gram)) * 1e-9, 1e-12)
+        weights = np.linalg.lstsq(gram + reg * np.eye(k), rhs, rcond=None)[0]
+        weights = np.clip(weights, 0.0, 1.5)
+        contributing = [(c, float(w)) for c, w in zip(kept_kids, weights, strict=True) if w >= 0.15]
+        if not contributing:
+            continue
+        residual = par_arr.copy()
+        for child, weight in contributing:
+            residual -= np.float32(weight) * audio[child]
         act_m = np.asarray(base[parent]["act_mask"], dtype=bool)
-        res_pwr = _frame_power(res, sample_rate=sample_rate, hop_s=hop_s)
+        res_pwr = _frame_product(residual, residual, hop)
+        del residual
         if np.any(act_m):
             par_active_db = 10.0 * np.log10(max(float(np.mean(pwr_map[parent][act_m])), 1e-12))
             res_active_db = 10.0 * np.log10(max(float(np.mean(res_pwr[act_m])), 1e-12))
             parent_res_db[parent] = round(res_active_db, 2)
-            # If kept children explain >= ~89% of parent power (residual >= 9.5 dB below parent),
-            # the parent super-stem is redundant!
-            if (par_active_db - res_active_db) >= parent_residual_margin_db:
+            if (
+                par_active_db - res_active_db >= parent_residual_margin_db
+                and not has_distinct_passage(parent, res_pwr)
+            ):
                 status_map[parent] = "hierarchical_duplicate"
-                dup_of[parent] = "+".join(kept_kids)
+                dup_of[parent] = "+".join(c for c, _ in contributing)
                 surviving.remove(parent)
 
     out: dict[str, StemTriageEntry] = {}
@@ -441,13 +510,27 @@ def triage_stems(
         is_voc_cand = bool(
             keep
             and name not in VOCAL_HEADS
-            and name not in ("drums", "kick", "snare", "hh", "percussion", "toms", "congas", "tambourine", "bass", "double-bass")
+            and name
+            not in (
+                "drums",
+                "kick",
+                "snare",
+                "hh",
+                "percussion",
+                "toms",
+                "congas",
+                "tambourine",
+                "bass",
+                "double-bass",
+            )
             and f_mod >= 3.6
         )
         out[name] = StemTriageEntry(
             name=name,
             status=st,
             keep=keep,
+            strongest_dbfs=round(float(b["strongest_dbfs"]), 2),
+            strongest_window_s=b["strongest_window_s"],
             overall_dbfs=float(b["overall_dbfs"]),
             gated_active_dbfs=float(b["gated_active_dbfs"]),
             p95_dbfs=float(b["p95_dbfs"]),
@@ -472,22 +555,18 @@ def triage_summary_dict(entries: Mapping[str, StemTriageEntry]) -> dict[str, obj
     counts: dict[str, int] = {}
     for e in entries.values():
         counts[e.status] = counts.get(e.status, 0) + 1
-    kept = [
-        e.name
-        for e in sorted(entries.values(), key=lambda x: x.p99_dbfs, reverse=True)
-        if e.keep
-    ]
-    vocoder_alerts = [
-        e.name for e in entries.values() if e.vocoder_talkbox_candidate
-    ]
+
+    def _rank(entry: StemTriageEntry) -> tuple[float, float]:
+        return (max(entry.p99_dbfs, entry.strongest_dbfs), entry.p99_dbfs)
+
+    ordered = sorted(entries.values(), key=_rank, reverse=True)
+    kept = [e.name for e in ordered if e.keep]
+    vocoder_alerts = [e.name for e in ordered if e.vocoder_talkbox_candidate]
     return {
         "counts": counts,
         "kept_stems": kept,
         "vocoder_talkbox_candidates": vocoder_alerts,
-        "stems": {
-            e.name: asdict(e)
-            for e in sorted(entries.values(), key=lambda x: x.p99_dbfs, reverse=True)
-        },
+        "stems": {e.name: asdict(e) for e in ordered},
     }
 
 
@@ -506,14 +585,10 @@ def spectral_residual_audit(
     (`low`: 40-250 Hz, `mid`: 250-2500 Hz, `high`: 2500-10000 Hz) and flags tiles where
     `reference >= min_ref_band_dbfs` yet `rebuilt` falls `>= deficit_threshold_db` below it.
     """
-    ref_m = _to_mono_time(reference)
-    reb_m = _to_mono_time(rebuilt)
-    n = min(len(ref_m), len(reb_m))
-    win = max(1024, round(window_s * sample_rate))
-    n_wins = n // win
-    if n_wins == 0:
-        return []
-
+    if not np.isfinite(window_s) or window_s <= 0 or sample_rate <= 0:
+        raise ValueError("Expected a positive window and sample rate")
+    ref, replay = _channels_first(reference), _channels_first(rebuilt)
+    win = max(1, round(window_s * sample_rate))
     n_fft = 4096
     hop = 1024
     hann = np.hanning(n_fft).astype(np.float32)
@@ -523,38 +598,40 @@ def spectral_residual_audit(
         ("mid", (freqs >= 250.0) & (freqs < 2500.0)),
         ("high", (freqs >= 2500.0) & (freqs <= 10000.0)),
     )
-    norm_scale = float(np.sum(hann * hann) * sample_rate)
 
-    def _tile_band_dbfs(seg: np.ndarray) -> dict[str, float]:
-        if len(seg) < n_fft:
-            seg = np.pad(seg, (0, n_fft - len(seg)))
-        nf = 1 + (len(seg) - n_fft) // hop
-        frames = np.lib.stride_tricks.as_strided(
-            seg, shape=(nf, n_fft), strides=(seg.strides[0] * hop, seg.strides[0])
-        )
-        pwr = (np.abs(np.fft.rfft(frames * hann[None, :], axis=1)) ** 2) / max(norm_scale, 1e-12)
-        mean_bin_pwr = np.mean(pwr, axis=0)
-        df = sample_rate / n_fft
+    def _tile_band_dbfs(seg: np.ndarray, size: int) -> dict[str, float]:
+        # Center the windows so an attack or release on a tile edge survives.
+        # A truncated replay contributes silence for the missing samples.
+        pad = n_fft // 2
+        padded = np.pad(seg, ((0, 0), (pad, pad + size - seg.shape[1])))
+        frames = np.lib.stride_tricks.sliding_window_view(padded, n_fft, axis=1)[:, ::hop]
+        power = np.abs(np.fft.rfft(frames * hann, axis=-1)) ** 2
+        # Sum positive and negative frequencies. Average power across channels
+        # after the FFT so wide or opposite-polarity parts cannot cancel.
+        power[..., 1:-1] *= 2
+        mean_power = power.mean(axis=0).sum(axis=0) * hop / (size * n_fft * np.sum(hann**2))
         return {
-            b_name: round(10.0 * np.log10(max(float(np.sum(mean_bin_pwr[b_mask]) * df), 1e-12)), 2)
-            for b_name, b_mask in bands
+            name: round(10.0 * np.log10(max(float(mean_power[mask].sum()), 1e-12)), 2)
+            for name, mask in bands
         }
 
     deficits: list[dict[str, float | str]] = []
-    for w_idx in range(n_wins):
-        i0, i1 = w_idx * win, (w_idx + 1) * win
-        r_db = _tile_band_dbfs(ref_m[i0:i1])
-        b_db = _tile_band_dbfs(reb_m[i0:i1])
+    for i0 in range(0, ref.shape[1], win):
+        i1 = min(i0 + win, ref.shape[1])
+        r_db = _tile_band_dbfs(ref[:, i0:i1], i1 - i0)
+        b_db = _tile_band_dbfs(replay[:, i0:i1], i1 - i0)
         for b_name, _ in bands:
             rv, bv = r_db[b_name], b_db[b_name]
             gap = round(rv - bv, 2)
             if rv >= min_ref_band_dbfs and gap >= deficit_threshold_db:
-                deficits.append({
-                    "start_s": round(w_idx * window_s, 2),
-                    "end_s": round((w_idx + 1) * window_s, 2),
-                    "band": b_name,
-                    "ref_dbfs": rv,
-                    "rebuilt_dbfs": bv,
-                    "missing_db": gap,
-                })
+                deficits.append(
+                    {
+                        "start_s": i0 / sample_rate,
+                        "end_s": i1 / sample_rate,
+                        "band": b_name,
+                        "ref_dbfs": rv,
+                        "rebuilt_dbfs": bv,
+                        "missing_db": gap,
+                    }
+                )
     return deficits
