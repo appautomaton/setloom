@@ -61,20 +61,46 @@ the following techniques.
   closed-vowel floor (around `0.22`) so isolated `/u/` words stretch evenly
   rather than pinning onto a thin slice, excise dead stop-closure silences
   first, and keep open vowels above a `~0.48x` duration floor (at most `~2.1x`
-  speedup).
-- **Snap discrete pitch leaps onto articulation boundaries (`snap_pitch_to_articulation`):**
+  speedup). Enable `strict_stretch_cap=True` with a `~2.4-2.8x` ceiling so
+  water-filling distributes duration across broader voiced margins instead of
+  freezing a `150 ms` spoken vowel at `5x` single-period repetition. When a note
+  holds longer than `~2.8x` the spoken vowel, record or generate a genuinely
+  sung sustained take.
+- **Snap discrete pitch leaps onto articulation boundaries and use dual-timescale pitch motion (`snap_pitch_to_articulation`):**
   keep word-timing edits and MIDI note steps on the same clock. Route large note
   jumps through preceding unvoiced closures (`~12 ms` cosine ramp) or voiced
-  sonorant dips (`~26 ms`), reserve wider portamento (`~56 ms`) for genuine
-  intra-vowel melismas, and attenuate competing pitch bends across wide leaps
-  (`>= 2.8 st`).
-- **Protect glottal stability in pitch-synchronous waveform synthesis:**
+  sonorant dips (`~26 ms`), and reserve wider portamento (`~56 ms`) for genuine
+  intra-vowel melismas. Across wide leaps (`>= 2.8 st`), suppress pre-pivot
+  bend leaks tightly (`pre_leap_bend_scale ~ 0.15`) while retaining post-attack
+  expressive scoops (`post_leap_bend_scale ~ 0.55-0.65`), and add a brief
+  exponential vocal-fold damping tail (`unvoiced_settle_ratio ~ 0.14-0.18`,
+  `~20-25 ms` time constant) as phonation resumes after unvoiced consonants.
+  Pair continuous laryngeal arches (`voiced_arch_max_note_s ~ 0.25 s`) across
+  short `< 250 ms` continuously voiced passing notes with `16-230 ms` syllabic
+  pitch micro-arcs (`+-25-35 cents` extracted from the take's band-passed F0
+  fluctuations) on conversational syllables, while reserving zero-mean
+  `5-5.5 Hz` vibrato for holds lasting `300 ms` or longer.
+- **Protect glottal stability and couple downward formant shifts with grain windows:**
   repair raw F0 octave errors with a wide median window (`~150 ms`) before
   shifting, cap downward-shifted grain windows to one native period
   (`T_native / rate`) so adjacent glottal pulses cannot leak into an octave-up
   shimmer, normalize overlap-add amplitude with smoothed gain instead of raw
   pulse-rate weight division, and copy unvoiced consonants at native `1:1` speed
-  without varispeeding fricative noise.
+  without varispeeding fricative noise. When shifting a bright or high-effort
+  take downward beyond `~1.5 st`, lower the formant warp factor `rate` smoothly
+  toward `~0.86-0.93`. Lowering `rate` drops high-larynx formants by `~2-3 st`
+  into chest-mix warmth and simultaneously widens `T_native / rate` by
+  `12-16%`, closing inter-pulse duty-cycle gaps that buzz on `3-6 st`
+  downshifts, especially when paired with zero-phase glottal tilt softening
+  (`+1.5 to +2.5 dB` across `135-340 Hz` and `-1.5 to -2.5 dB` across
+  `1.8-4.8 kHz`).
+- **Replace high-mid harmonic boosts with formant-coupled aspiration air:**
+  speech-derived takes carry pressed periodic harmonics across `3-6 kHz`, where
+  presence EQ amplifies synthetic buzz instead of breath. Soften `3-6 kHz`
+  periodic glare on intimate lines and add `2.8-12 kHz` open-glottis aspiration
+  noise modulated by the vocal's smoothed `2.5-5.5 kHz` and `5.5-11.5 kHz`
+  formant envelopes on voiced frames, so breath air follows mouth opening
+  without hissing across pauses.
 - **Coarticulate vocal-tract shapes across consonants:** interpolate formant
   trajectories across unvoiced intervals before low-pass smoothing (`~24 Hz`),
   and lock unvoiced consonant onsets and codas near `1:1` duration.
@@ -118,8 +144,14 @@ whole mix. Match listening levels and use the same note and word boundaries.
   cannot predict which vowels will survive a particular renderer.
 - If the take needs a large shift, try a different delivery in the same
   voice. Recheck its words and vowel timing. Compare resonance, effort and
-  articulation as well as pitch distance. Keep the speaker reference and
-  generation settings with the selected take.
+  articulation as well as pitch distance. Never pick candidate takes from an F0
+  median summary alone, because speech-cloned generators prompted for low notes
+  without a sung audio continuation prefix often drop out of singing into flat
+  spoken narration. Blind-listen to every candidate take before wiring it into
+  the score, and maintain dual-register sung continuation anchors (a high
+  lyrical anchor and a low chest-mix whisper-croon anchor) when a song spans
+  low conversational verses and high sustained hooks. Keep the speaker
+  reference and generation settings with the selected take.
 - If the tuned lead loses breath or turns buzzy, compare a pitch-synchronous
   waveform edit against the vocoder on that line. Keep consonants on their
   own clock. Check a repeated vowel for clicks and phase jumps.
@@ -129,8 +161,15 @@ whole mix. Match listening levels and use the same note and word boundaries.
   syllable. Mark which syllable carries each change of note. Follow held
   nasals and vowels past the aligner's estimated word end, and check for a
   breath before the next pickup. Try moving the inner boundaries or swapping
-  takes. If you borrow an attack from another take of the same voice, keep
-  its source and timing editable and listen for a second attack.
+  takes. If you borrow a clean plosive or aspirated attack (such as `/tʰ/` or
+  `/kʰ/`) from another phrase of the same voice, splice only the unvoiced
+  closure and aspiration at `1:1` waveform speed and hand off to the target
+  take at or just before vowel onset. Never cut mid-vowel across contexts with
+  opposite F2 coarticulation (such as a fronted vowel before `/k/` into a
+  back-rounded `/u/` before `/h/`) or across two independent pitch-synchronous
+  pulse clocks, which creates an audible diphthong jump and a phase-cancellation
+  notch. Keep the splice boundaries editable and listen in dry solo for a
+  double attack.
 - Listen for stable pitches on either side of a slide. Check the fundamental
   and its harmonics before turning short tracker steps into notes. Put passing
   inflections on the bend lane. After a written rest, test that editing the
@@ -142,8 +181,12 @@ whole mix. Match listening levels and use the same note and word boundaries.
   hit bright high-shelf EQ and wideband compressors hard enough to duck the
   following vowel for `80-100 ms`, so tame unvoiced `2-5.8 kHz` bursts before
   wideband dynamics. Third, unstressed voiced function words (`of`, `the`, `to`)
-  often sit `6-10 dB` below stressed nouns and drop out against the band unless
-  supported with voiced-gated body reinforcement.
+  naturally sit `6-10 dB` below stressed content words and can vanish against a
+  dense band, yet pushing them up near `-2 dB` flattens English stress rhythm
+  into mechanical syllable-by-syllable TTS cadence. Use a floor-only voiced
+  body rider (`~120-160 ms` smoothing) that lifts dips only when voiced body
+  energy falls below roughly `-5.5 to -6.5 dB` relative to the phrase arch while
+  leaving louder syllables untouched.
 - If the word is clear in solo, bring back the double, returns and band one
   at a time. Check whether the two takes pronounce the consonant at different
   times or an instrument covers the stressed vowel. Recheck the whole line
@@ -158,8 +201,13 @@ in pitch, fix the performance first.
 
 For a steady space, feed the phrase through a continuous reverb and let the
 tail decay across word boundaries. Do not ride the return on each syllable
-or blend in short delayed copies of the lead to simulate diffusion. The
-copies can comb-filter the voice and make a held note sound metallic.
+or mix short delayed copies into the Mid channel to simulate diffusion,
+because center-summed short delays comb-filter held vowels and turn them
+metallic. When a close dry mono lead needs intimate near-field air without
+distant hall wash, add a pure-Side (`Mid == 0`) micro-chamber cushion around
+`-18 to -22 dB` using `15-35 ms` decorrelated L/R taps with slow pitch-safe
+modulation and a `450-2100 Hz` scoop, which wraps the voice in stereo warmth
+and cancels cleanly to zero in mono.
 Score a distinct rhythmic echo separately when you hear it in the recording.
 
 Check the return alone, then listen with the band in stereo and in mono.
@@ -187,12 +235,15 @@ pre-delays on separate spatial returns with a solid center dry lead so front-to-
 depth reads cleanly instead of pushing the voice back into haze. Look at the wet
 and dry signals separately, since a wide double can raise side energy while the
 room stays dry. Run `setloom.formants.audit_vocal_performance` across every
-rendered phrase to catch sonorant freezes, crushed vowels, intra-vowel pitch
-chirps, syllable dropouts, affricate blasts and open-vowel pitch errors before
-auditioning. When an estimate drops a hook or its tail, check the original mix
-and another occurrence before setting levels. Keep listening cues and any
-numerical tolerances with the song, and resolve regressions before presenting
-the next comparison.
+rendered phrase to catch sonorant freezes, overstretched or crushed vowels,
+intra-vowel pitch chirps, voiced pitch staircases, syllable dropouts, affricate
+blasts and open-vowel pitch errors before auditioning. When an estimate drops a
+hook or its tail, check the original mix and another occurrence before setting
+levels. Keep listening cues and any numerical tolerances with the song. Once a
+listener approves a section such as a chorus or outro, freeze a read-only
+baseline render and verify sample-exact zero regression (`max(abs(diff)) == 0.0`
+past the boundary across stems and mix) whenever revising earlier verses or
+interlude hooks.
 
 ## Diagnose the performed difference
 

@@ -50,9 +50,12 @@ score](reconstruction.md#representation-and-provenance) with an instrument.
 
 `setloom.formants` segments speech modulators with Schmitt-trigger
 periodicity hysteresis, coarticulated formant warping, open-vowel
-stretchability (`open_vowel_stretchability`, `warp_open_vowels`),
-articulation-locked pitch snapping (`snap_pitch_to_articulation`), and
-deterministic pre-audition vocal checks (`audit_vocal_performance`).
+stretchability with optional water-filled strict stretch caps
+(`open_vowel_stretchability`, `warp_open_vowels`), articulation-locked pitch
+snapping with asymmetric leap bend scaling, post-unvoiced vocal-fold settle
+tails and continuous passing-note arches (`snap_pitch_to_articulation`), and
+eight-class deterministic pre-audition vocal checks
+(`audit_vocal_performance`).
 `setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks such as
 macOS CoreAudio's `gs_instruments.dls` in pure Python, which works best as a
 lightweight utility rather than a default orchestral sound.

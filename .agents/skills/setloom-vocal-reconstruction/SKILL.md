@@ -52,9 +52,10 @@ time-frequency inspection.
   width with short parallel copies of the lead.
 - Before presenting an audition, run
   `setloom.formants.audit_vocal_performance` across every rendered phrase
-  alongside `setloom inspect` spectrograms so sonorant freezes, crushed vowels,
-  intra-vowel pitch chirps, syllable dropouts, affricate blasts and open-vowel
-  pitch errors are fixed first.
+  alongside `setloom inspect` spectrograms so sonorant freezes, overstretched
+  or crushed vowels, intra-vowel pitch chirps, voiced pitch staircases,
+  syllable dropouts, affricate blasts and open-vowel pitch errors are fixed
+  first.
 - Judge phrase identity and timing in ensemble, using solos to locate differences.
   Vowel resemblance does not establish intelligible lyrics or the singer's exact
   timbre, and spectral agreement does not establish listening success.

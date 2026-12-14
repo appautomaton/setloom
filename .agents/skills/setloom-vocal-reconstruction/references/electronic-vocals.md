@@ -42,6 +42,16 @@ repeats after a rest. Move the affected anchors in the editable score.
 
 ## Arrange the gesture
 
+- Verify how the original recording produces an electronic vocal hook before
+  reaching for a harmonic oscillator vocoder. Inspect harmonic spacing,
+  consonant transients and `4-9 kHz` roll-off in the original full mix first.
+  Many club and melodic-electronic interlude hooks are warm narrowband-filtered
+  human vocals (`~250-4600 Hz` second-order bandpass retaining `2-3.5 kHz`
+  radio-tape presence rather than steep third-order low-pass muffling) feeding
+  syllable-tail-weighted stereo dub throws (`1/8` or `3/16` ping-pong repeats,
+  optionally layered with a beat-locked `1/16` flutter on the final sustained
+  vowel). Driving a sawtooth vocoder on a line that was mixed as a filtered
+  human dub throw adds synthetic buzz that no reverb return can hide.
 - When a lyric comes back as a rhythmic hook, keep its source time map
   synchronized with any word-anchor fixes made to the straight lead so shared
   lyrics stay aligned. Check repeat spacing against the beat and listen for
@@ -49,6 +59,13 @@ repeats after a rest. Move the affected anchors in the editable score.
   with the straight lead. Give the hook its own lane when it needs a different
   carrier, gate or delay. Check the dry trigger and the returns separately, then
   judge the rhythm over the drums.
+- In scripted multi-tap dub delay loops, filter each tap in a single pass from
+  the clean saturated grain and apply RMS makeup rather than mutating a buffer
+  in place through cascaded zero-phase bandpass filters (`sosfiltfilt`) across
+  eight or twelve repeats, which compounds passband insertion loss and collapses
+  late tails by `10-15 dB`. Calibrate hook loudness, tail-to-direct ratio and
+  `2-7 kHz` spectral tilt directly against the original full mix, because source
+  separators frequently mute or strip quiet filtered interlude vocals.
 - Keep vocoder and talkbox pitch contours continuous across voiced vowels.
   Rounding pitch curves to integer semitones while layering expressive bends
   creates audible steps. Pair a stereo unison harmonic carrier with

@@ -820,6 +820,7 @@ def warp_open_vowels(
     *,
     min_vowel_duration_scale: float = 0.48,
     max_stretch_concentration: float = 3.2,
+    strict_stretch_cap: bool = False,
     weight_floor: float = 0.065,
 ) -> np.ndarray:
     """Solve a monotonic source-time map that stretches open vowel nuclei and shrinks dead gaps.
@@ -832,8 +833,13 @@ def warp_open_vowels(
     stretchability : Output of :func:`open_vowel_stretchability`.
     min_vowel_duration_scale : Lower floor on ``dt_out / dt_src`` during compression
         (default ``0.48``, preventing open vowels from compressing faster than ``~2.08x``).
-    max_stretch_concentration : Upper cap on local stretch factor ``dt_out / dt_src``
-        (blended with ``2.1 * r_bar``) so long sustains distribute smoothly across closed vowels.
+    max_stretch_concentration : Upper cap on local stretch factor ``dt_out / dt_src``.
+        By default (``strict_stretch_cap=False``), blended with ``2.1 * r_bar`` for legacy
+        long-sustain compatibility. Set ``strict_stretch_cap=True`` to enforce
+        ``max_stretch_concentration`` via iterative water-filling whenever ``max_stretch_concentration``
+        exceeds the segment's average stretch ``r_bar``.
+    strict_stretch_cap : When ``True``, redistribute clipped stretch across surrounding frames
+        so post-normalization ``dt_out / dt_src`` never exceeds ``max(r_bar, max_stretch_concentration)``.
     weight_floor : Additive regularizer on ``vowel_weight`` preventing single-frame slivers
         from absorbing an entire word's stretch.
     """
@@ -875,9 +881,30 @@ def warp_open_vowels(
                 base_speed = np.ones_like(v_wt)
             avail = r_bar - float(np.mean(base_speed))
             if avail > 0.0 and float(np.mean(v_wt)) > 0.02:
-                wt_norm = (v_wt + weight_floor) / (float(np.mean(v_wt)) + weight_floor)
-                cap = max(r_bar * 2.1, max_stretch_concentration)
-                speed = np.minimum(base_speed + avail * wt_norm, cap)
+                if strict_stretch_cap:
+                    if max_stretch_concentration <= r_bar:
+                        speed = np.full_like(v_wt, r_bar)
+                    else:
+                        cap = float(max_stretch_concentration)
+                        speed = np.minimum(base_speed, cap).copy()
+                        weights = (v_wt + weight_floor) * np.clip(1.0 - 0.85 * w_g, 0.05, 1.0)
+                        for _ in range(8):
+                            rem_stretch = r_bar - float(np.mean(speed))
+                            if rem_stretch <= 1e-7:
+                                break
+                            free = speed < cap - 1e-7
+                            if not np.any(free):
+                                break
+                            w_free = weights * free
+                            w_mean = float(np.mean(w_free))
+                            if w_mean <= 1e-9:
+                                speed = np.minimum(cap, speed + rem_stretch / float(np.mean(free)))
+                            else:
+                                speed = np.minimum(cap, speed + rem_stretch * (w_free / w_mean))
+                else:
+                    wt_norm = (v_wt + weight_floor) / (float(np.mean(v_wt)) + weight_floor)
+                    cap = max(r_bar * 2.1, max_stretch_concentration)
+                    speed = np.minimum(base_speed + avail * wt_norm, cap)
             else:
                 speed = np.full_like(v_wt, r_bar)
         else:
@@ -921,15 +948,24 @@ def snap_pitch_to_articulation(
     unvoiced_glide_s: float = 0.012,
     sonorant_glide_s: float = 0.026,
     melisma_glide_s: float = 0.056,
+    pre_leap_bend_scale: float = 0.15,
+    post_leap_bend_scale: float = 0.15,
+    unvoiced_settle_ratio: float = 0.0,
+    unvoiced_settle_tau_s: float = 0.022,
+    unvoiced_settle_cap_st: float = 0.45,
+    voiced_arch_max_note_s: float = 0.0,
     dezipper_s: float = 0.008,
 ) -> np.ndarray:
     """Snap discrete MIDI pitch steps into unvoiced closures or sonorant dips.
 
     Prevents fixed-width Gaussian pitch smoothing from sweeping large intervals through the
     middle of open vowels when note steps land slightly after syllable onsets:
-      - Unvoiced closure (``min(voiced_gate) < 0.25``): ``unvoiced_glide_s`` cosine ramp
+      - Unvoiced closure (``min(voiced_gate) < 0.25``): ``unvoiced_glide_s`` cosine ramp,
+        with optional exponential vocal-fold settle tail (``unvoiced_settle_ratio``)
       - Voiced sonorant/flap dip (``min(vowel_weight) < 0.35``): ``sonorant_glide_s`` ramp
       - Genuine intra-vowel melisma: ``melisma_glide_s`` cosine portamento at ``t_step``
+      - Optional continuous laryngeal arch (``voiced_arch_max_note_s > 0``) across short
+        continuously voiced passing notes to eliminate flat staircase shelves
     """
     from setloom.audio import gaussian_smooth
 
@@ -960,6 +996,9 @@ def snap_pitch_to_articulation(
         )
 
     dt = float(np.median(np.diff(tt)))
+    pivots: list[tuple[float, float, float, bool]] = []
+    settle_specs: list[tuple[int, int, float, float, float]] = []
+
     for idx_e, (t_step, _dp) in enumerate(events):
         prev_mid = (
             0.5 * (events[idx_e - 1][0] + t_step) if idx_e > 0 else float(tt[0])
@@ -979,10 +1018,12 @@ def snap_pitch_to_articulation(
         t_win = tt[i_lo:i_hi]
         dist_pen = 0.14 * np.abs(t_win - t_step) / 0.10
 
+        is_unvoiced = False
         if float(np.min(v_win)) < 0.25:
             best = i_lo + int(np.argmin(v_win + dist_pen))
             t_piv = float(tt[best])
             glide_s = unvoiced_glide_s
+            is_unvoiced = True
         elif float(np.min(w_win)) < 0.35:
             best = i_lo + int(np.argmin(w_win + dist_pen))
             t_piv = float(tt[best])
@@ -1008,11 +1049,79 @@ def snap_pitch_to_articulation(
         u = np.clip((tt[r0:r1] - (t_piv - 0.5 * glide_s)) / max(glide_s, 1e-4), 0.0, 1.0)
         ramp = 0.5 - 0.5 * np.cos(np.pi * u)
         mel[r0:r1] = p_bef * (1.0 - ramp) + p_aft * ramp
+        pivots.append((t_piv, p_bef, p_aft, is_unvoiced))
+
+        if is_unvoiced and unvoiced_settle_ratio > 0.0 and abs(p_aft - p_bef) >= 0.75:
+            offset_0 = float(
+                np.clip(
+                    -unvoiced_settle_ratio * (p_aft - p_bef),
+                    -abs(unvoiced_settle_cap_st),
+                    abs(unvoiced_settle_cap_st),
+                )
+            )
+            settle_specs.append((r0, r1, t_piv, next_mid, offset_0))
 
         if abs(p_aft - p_bef) >= 2.8:
             b0 = int(np.searchsorted(tt, max(prev_mid, t_piv - 0.030)))
+            b_piv = int(np.clip(np.searchsorted(tt, t_piv), b0, len(tt)))
             b1 = int(np.searchsorted(tt, min(next_mid, t_piv + 0.065)))
-            bends[b0:b1] *= 0.15
+            bends[b0:b_piv] *= pre_leap_bend_scale
+            bends[b_piv:b1] *= post_leap_bend_scale
+
+    if settle_specs:
+        tau = max(unvoiced_settle_tau_s, 1e-4)
+        for r0, r1, t_piv, next_mid, offset_0 in settle_specs:
+            search_hi = int(np.searchsorted(tt, min(next_mid, t_piv + 0.120)))
+            i_start = int(np.clip(np.searchsorted(tt, t_piv), r0, len(tt) - 1))
+            voiced_rel = np.flatnonzero(v_out[i_start : max(i_start + 1, search_hi)] >= 0.45)
+            i_ton = i_start + int(voiced_rel[0]) if voiced_rel.size > 0 else min(r1, len(tt) - 1)
+            t_ton = float(tt[i_ton])
+            t_end = min(next_mid, t_ton + 4.5 * tau)
+            i_end = int(np.searchsorted(tt, t_end))
+            if i_ton > r0:
+                u_pre = np.linspace(0.0, 1.0, i_ton - r0, endpoint=False)
+                mel[r0:i_ton] += offset_0 * (0.5 - 0.5 * np.cos(np.pi * u_pre))
+            if i_end > i_ton:
+                dt_post = tt[i_ton:i_end] - t_ton
+                span = max(t_end - t_ton, 1e-4)
+                taper = 0.5 + 0.5 * np.cos(np.pi * np.clip(dt_post / span, 0.0, 1.0))
+                mel[i_ton:i_end] += offset_0 * np.exp(-dt_post / tau) * taper
+
+    if voiced_arch_max_note_s > 0.0 and len(pivots) >= 2 and dt > 0.0:
+        unvoiced_times = [p[0] for p in pivots if p[3]]
+        for k in range(len(pivots) - 1):
+            t_a, p_prev, p_mid, unv_a = pivots[k]
+            t_b, _p_mid2, p_next, unv_b = pivots[k + 1]
+            note_dur = t_b - t_a
+            if unv_a or unv_b or not (0.035 <= note_dur <= voiced_arch_max_note_s):
+                continue
+            i_va = int(np.searchsorted(tt, max(float(tt[0]), t_a - 0.015)))
+            i_vb = int(np.searchsorted(tt, min(float(tt[-1]), t_b + 0.015)))
+            if i_vb <= i_va or float(np.min(v_out[i_va:i_vb])) < 0.45:
+                continue
+
+            prev_unv = [u_t + 0.015 for u_t in unvoiced_times if u_t < t_a]
+            next_unv = [u_t - 0.015 for u_t in unvoiced_times if u_t > t_b]
+            w0 = max(max(prev_unv) if prev_unv else float(tt[0]), t_a - 0.30 * note_dur)
+            w1 = min(min(next_unv) if next_unv else float(tt[-1]), t_b + 0.30 * note_dur)
+            if w1 <= w0 + 2.0 * dt:
+                continue
+
+            g_curve = gaussian_smooth(mel, sigma=max(0.5, (0.30 * note_dur) / dt))
+            if (p_mid - p_prev) * (p_next - p_mid) < 0.0:
+                mid_idx = int(np.clip(np.searchsorted(tt, 0.5 * (t_a + t_b)), 0, len(tt) - 1))
+                base_ref = 0.5 * (p_prev + p_next)
+                cur_amp = float(g_curve[mid_idx] - base_ref)
+                target_amp = (p_mid - base_ref) * 0.96
+                if abs(cur_amp) > 1e-4:
+                    g_curve = g_curve + (target_amp - cur_amp) * np.exp(
+                        -0.5 * ((tt - 0.5 * (t_a + t_b)) / max(0.26 * note_dur, dt)) ** 2
+                    )
+            taper_w = max(0.35 * note_dur, 2.0 * dt)
+            u_l = np.clip((tt - w0) / taper_w, 0.0, 1.0)
+            u_r = np.clip((w1 - tt) / taper_w, 0.0, 1.0)
+            win = (0.5 - 0.5 * np.cos(np.pi * u_l)) * (0.5 - 0.5 * np.cos(np.pi * u_r))
+            mel = mel * (1.0 - win) + g_curve * win
 
     combined = mel + bends
     if dezipper_s > 0.0 and dt > 0.0:
@@ -1119,13 +1228,18 @@ def audit_vocal_performance(
     target_midi: np.ndarray | None = None,
     reference_audio: np.ndarray | None = None,
     phrase_start_s: float = 0.0,
+    max_vowel_stretch: float = 2.8,
 ) -> list[VocalAuditFlag]:
     """Deterministically flag structural vocal synthesis flaws before human audition.
 
-    Pure NumPy/SciPy (no external F0 trackers required). Checks up to six anomaly classes:
+    Pure NumPy/SciPy (no external F0 trackers required). Checks up to eight anomaly classes:
       - ``SONORANT_FREEZE``: stretched ``> 2.8x`` on voiced non-vowel sonorants for ``>= 100 ms``
+      - ``VOWEL_OVERSTRETCH``: stretched ``> max_vowel_stretch`` (default ``2.8x``) on open vowels
+        (``vowel_weight > 0.35``) for ``>= 100 ms``
       - ``VOWEL_CRUSH``: compressed ``> 2.35x`` on open vowel nuclei for ``>= 35 ms``
       - ``VOICED_PITCH_CHIRP``: ``>= 2.5 st`` pitch sweep within ``60 ms`` inside an open vowel
+      - ``VOICED_STEP_STAIRCASE``: flat ``60-245 ms`` passing pitch shelf bounded on both sides
+        by ``>= 1.25 st`` jumps inside uninterrupted high-SNR voicing
       - ``SYLLABLE_DROPOUT``: mid-phrase vocal energy collapse vs reference or local phrase arch
       - ``AFFRICATE_BLAST``: unvoiced ``2-5.8 kHz`` burst exceeding ``1.15x`` local vowel RMS
       - ``PITCH_MISMATCH``: rendered open-vowel F0 deviating ``> 1.1 st`` from target/reference
@@ -1172,6 +1286,21 @@ def audit_vocal_performance(
                     )
                 )
 
+        if max_vowel_stretch > 0.0:
+            overstretch = (spd < 1.0 / max_vowel_stretch) & (wv_src > 0.35) & (dg_src < 0.30)
+            for a_i, b_i in _runs(overstretch):
+                if (b_i - a_i) * (hop / sr) >= 0.100:
+                    peak_stretch = 1.0 / max(float(np.min(spd[a_i:b_i])), 1e-3)
+                    flags.append(
+                        VocalAuditFlag(
+                            "VOWEL_OVERSTRETCH",
+                            round(phrase_start_s + float(t_5[a_i]), 4),
+                            round(phrase_start_s + float(t_5[b_i - 1]), 4),
+                            round(peak_stretch, 2),
+                            f"open vowel stretched to {peak_stretch:.2f}x duration",
+                        )
+                    )
+
         crush = (spd > 2.35) & (wv_src > 0.35) & (dg_src < 0.30)
         for a_i, b_i in _runs(crush):
             if (b_i - a_i) * (hop / sr) >= 0.035:
@@ -1216,10 +1345,67 @@ def audit_vocal_performance(
                 )
             )
 
-    # 4. SYLLABLE_DROPOUT (vs reference audio or local phrase voiced arch)
     def _rms(sig: np.ndarray, sec: float) -> np.ndarray:
         k = max(1, round(sec * sr))
         return np.sqrt(np.maximum(ndimage.uniform_filter1d(sig * sig, k), 1e-14))
+
+    # 3b. VOICED_STEP_STAIRCASE (flat <250 ms passing shelf inside continuous high-SNR voicing)
+    dt_f = hop / sr
+    step_20 = max(1, round(0.020 / dt_f))
+    frame_samples = np.minimum(np.arange(n_frames) * hop, n - 1)
+    rms_frame = _rms(y, 0.025)[frame_samples]
+    rms_p90 = float(np.percentile(rms_frame, 90.0)) + 1e-9
+    voiced_active = (
+        (rms_frame > 0.08 * rms_p90)
+        & (ren_vs.voiced_gate > 0.60)
+        & (v_out > 0.60)
+    )
+    for va, vb in _runs(voiced_active):
+        if (vb - va) * dt_f < 0.24 or (vb - va) <= 2 * step_20 + 4:
+            continue
+        m_sub = midi_ren[va:vb]
+        c_sub = conf_ren[va:vb]
+        good = (c_sub > 0.72) & np.isfinite(m_sub)
+        if int(np.sum(good)) <= 2 * step_20 + 4:
+            continue
+        idx_sub = np.arange(vb - va, dtype=np.float64)
+        seg = ndimage.median_filter(np.interp(idx_sub, idx_sub[good], m_sub[good]), size=3)
+        d20 = np.empty_like(seg)
+        d20[step_20:-step_20] = np.abs(seg[2 * step_20 :] - seg[: -2 * step_20])
+        d20[:step_20] = d20[step_20]
+        d20[-step_20:] = d20[-step_20 - 1]
+        shelves = [
+            (va + pa, va + pb, float(np.median(seg[pa:pb])))
+            for pa, pb in _runs((d20 < 0.24) & (c_sub > 0.78) & np.isfinite(m_sub))
+            if (pb - pa) * dt_f >= 0.055 and float(np.std(seg[pa:pb])) < 0.18
+        ]
+        for idx_s, (pa, pb, p_med) in enumerate(shelves):
+            p_dur = (pb - pa) * dt_f
+            if not (0.060 <= p_dur <= 0.245):
+                continue
+            left_jump = (
+                abs(p_med - shelves[idx_s - 1][2])
+                if idx_s > 0 and (pa - shelves[idx_s - 1][1]) * dt_f <= 0.115
+                else 0.0
+            )
+            right_jump = (
+                abs(shelves[idx_s + 1][2] - p_med)
+                if idx_s + 1 < len(shelves) and (shelves[idx_s + 1][0] - pb) * dt_f <= 0.115
+                else 0.0
+            )
+            if left_jump >= 1.25 and right_jump >= 1.25:
+                flags.append(
+                    VocalAuditFlag(
+                        "VOICED_STEP_STAIRCASE",
+                        round(phrase_start_s + float(t_5[pa]), 4),
+                        round(phrase_start_s + float(t_5[pb - 1]), 4),
+                        round(max(left_jump, right_jump), 2),
+                        f"flat {round(p_dur * 1000.0)} ms voiced passing shelf stepped "
+                        f"{left_jump:.1f}/{right_jump:.1f} st",
+                    )
+                )
+
+    # 4. SYLLABLE_DROPOUT (vs reference audio or local phrase voiced arch)
 
     if reference_audio is not None:
         r_arr = np.asarray(reference_audio, dtype=np.float64)

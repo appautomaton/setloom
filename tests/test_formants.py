@@ -348,3 +348,166 @@ def test_audit_vocal_performance_flags_six_anomalies_and_passes_clean_voice() ->
     flags_oct = audit_vocal_performance(octave_err, sr, target_midi=midi_clean)
     pitch_flags = [f for f in flags_oct if f.kind == "PITCH_MISMATCH"]
     assert pitch_flags and abs(pitch_flags[0].value - 12.0) < 0.8
+
+    # 7. VOWEL_OVERSTRETCH: slow warp (0.22x speed -> 4.55x stretch) across an open vowel.
+    vs_vow = VowelStretchability(
+        times_s=t_clean,
+        voiced_gate=np.ones_like(t_clean),
+        vowel_weight=np.full_like(t_clean, 0.88),
+        dead_gap=np.zeros_like(t_clean),
+    )
+    s_over = np.linspace(0.0, 0.176, 161)  # 0.22x speed across 0.80 s
+    over_flags = [
+        f
+        for f in audit_vocal_performance(clean, sr, source_map_s=s_over, stretchability=vs_vow)
+        if f.kind == "VOWEL_OVERSTRETCH"
+    ]
+    assert over_flags and over_flags[0].value > 4.2
+
+
+def _synth_variable_pitch_voice(
+    sr: int,
+    midi_curve_5ms: np.ndarray,
+    formants: list[tuple[float, float, float]],
+    *,
+    amp: float = 0.35,
+) -> np.ndarray:
+    """Synthesize a phase-continuous harmonic vowel following a 5 ms MIDI contour."""
+    hop = round(0.005 * sr)
+    n = (len(midi_curve_5ms) - 1) * hop + 1
+    t_5 = np.arange(len(midi_curve_5ms), dtype=np.float64) * (hop / sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    midi_s = np.interp(t, t_5, midi_curve_5ms)
+    f0_t = 440.0 * (2.0 ** ((midi_s - 69.0) / 12.0))
+    phase = 2.0 * np.pi * np.cumsum(f0_t) / sr
+
+    y = np.zeros(n, dtype=np.float64)
+    nyq = 0.45 * sr
+    max_k = min(20, int(nyq / float(np.max(f0_t))))
+    for k in range(1, max_k + 1):
+        fk = k * f0_t
+        w = np.zeros(n, dtype=np.float64)
+        for fc, bw, g in formants:
+            w += g * np.exp(-0.5 * ((fk - fc) / bw) ** 2)
+        y += (w / max(1.0, k**0.65)) * np.sin(k * phase)
+    y *= amp / (float(np.max(np.abs(y))) + 1e-9)
+    fade = min(n // 8, round(0.015 * sr))
+    if fade > 1:
+        ramp = 0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fade))
+        y[:fade] *= ramp
+        y[-fade:] *= ramp[::-1]
+    return y
+
+
+def test_warp_open_vowels_strict_stretch_cap_bounds_post_normalized_stretch() -> None:
+    t_grid = np.linspace(0.0, 1.0, 201)
+    v_gate = np.where((t_grid >= 0.65) & (t_grid <= 0.80), 0.0, 1.0)
+    w_vow = np.where((t_grid >= 0.32) & (t_grid <= 0.50), 0.96, 0.04)
+    d_gap = np.where((t_grid >= 0.65) & (t_grid <= 0.80), 1.0, 0.0)
+    vs = VowelStretchability(times_s=t_grid, voiced_gate=v_gate, vowel_weight=w_vow, dead_gap=d_gap)
+
+    t_out = np.linspace(0.0, 1.85, 371)
+    dt_out = float(t_out[1] - t_out[0])
+    s_legacy = warp_open_vowels(
+        t_out,
+        [(0.0, 0.0), (1.85, 1.0)],
+        vs,
+        max_stretch_concentration=2.4,
+        strict_stretch_cap=False,
+    )
+    s_strict = warp_open_vowels(
+        t_out,
+        [(0.0, 0.0), (1.85, 1.0)],
+        vs,
+        max_stretch_concentration=2.4,
+        strict_stretch_cap=True,
+    )
+    assert np.all(np.diff(s_strict) > 0.0)
+    assert s_strict[0] == pytest.approx(0.0) and s_strict[-1] == pytest.approx(1.0)
+
+    peak_legacy = 1.0 / float(np.min(np.gradient(s_legacy, dt_out)))
+    peak_strict = 1.0 / float(np.min(np.gradient(s_strict, dt_out)))
+    assert peak_legacy > 3.2
+    assert peak_strict <= 2.43
+
+    # When average stretch r_bar exceeds max_stretch_concentration, strict mode falls back to uniform r_bar.
+    t_long = np.linspace(0.0, 3.0, 601)
+    s_uniform = warp_open_vowels(
+        t_long,
+        [(0.0, 0.0), (3.0, 1.0)],
+        vs,
+        max_stretch_concentration=2.4,
+        strict_stretch_cap=True,
+    )
+    peak_uniform = 1.0 / float(np.min(np.gradient(s_uniform, float(t_long[1] - t_long[0]))))
+    assert peak_uniform == pytest.approx(3.0, abs=0.06)
+
+
+def test_snap_pitch_asymmetric_bends_settle_and_voiced_arch_clears_staircase() -> None:
+    tt = np.arange(0, 181, dtype=np.float64) * 0.005  # 0.0 .. 0.90 s
+    note_m = np.where(tt < 0.30, 60.0, 65.0)
+    v_unv = np.ones_like(tt)
+    v_unv[(tt >= 0.24) & (tt <= 0.28)] = 0.05
+    w_unv = np.where((tt >= 0.24) & (tt <= 0.28), 0.0, 0.85)
+    scoop_bend = np.where((tt >= 0.22) & (tt <= 0.33), -0.60, 0.0)
+
+    sym = snap_pitch_to_articulation(tt, note_m, v_unv, w_unv, bend_midi=scoop_bend)
+    asym = snap_pitch_to_articulation(
+        tt,
+        note_m,
+        v_unv,
+        w_unv,
+        bend_midi=scoop_bend,
+        pre_leap_bend_scale=0.15,
+        post_leap_bend_scale=0.65,
+    )
+    # Pre-pivot bend stays suppressed, while post-pivot expressive scoop is preserved.
+    assert abs(float(np.interp(0.245, tt, asym)) - float(np.interp(0.245, tt, sym))) < 0.05
+    assert float(np.interp(0.300, tt, sym)) - float(np.interp(0.300, tt, asym)) > 0.22
+
+    settled = snap_pitch_to_articulation(
+        tt,
+        note_m,
+        v_unv,
+        w_unv,
+        unvoiced_settle_ratio=0.16,
+        unvoiced_settle_tau_s=0.025,
+        unvoiced_settle_cap_st=0.45,
+        dezipper_s=0.004,
+    )
+    # At vowel onset (~0.285 s) pitch approaches 65.0 from below and settles within 90 ms.
+    assert 64.45 <= float(np.interp(0.290, tt, settled)) <= 64.80
+    assert abs(float(np.interp(0.390, tt, settled)) - 65.0) < 0.05
+
+    # Continuously voiced short passing note (140 ms plateau at MIDI 60 between MIDI 57 shelves).
+    step_m = np.where(tt < 0.32, 57.0, np.where(tt < 0.46, 60.0, 57.0))
+    v_cont = np.ones_like(tt)
+    w_cont = np.full_like(tt, 0.85)
+    w_cont[(tt >= 0.30) & (tt <= 0.34)] = 0.15
+    w_cont[(tt >= 0.44) & (tt <= 0.48)] = 0.15
+
+    raw_step = snap_pitch_to_articulation(tt, step_m, v_cont, w_cont)
+    arched = snap_pitch_to_articulation(
+        tt, step_m, v_cont, w_cont, voiced_arch_max_note_s=0.25
+    )
+    # Arched passing note reaches near target apex without parking on a dead-flat shelf.
+    assert float(np.max(arched[(tt >= 0.34) & (tt <= 0.44)])) > 59.75
+
+    sr = 24_000
+    formants = [(720.0, 180.0, 1.0), (1320.0, 260.0, 0.85)]
+    wav_stair = _synth_variable_pitch_voice(sr, raw_step, formants)
+    wav_arched = _synth_variable_pitch_voice(sr, arched, formants)
+
+    stair_kinds = {f.kind for f in audit_vocal_performance(wav_stair, sr)}
+    assert "VOICED_STEP_STAIRCASE" in stair_kinds
+    assert audit_vocal_performance(wav_arched, sr) == []
+
+    # Unvoiced plosive closures around a short 140 ms shelf must NOT false-trigger VOICED_STEP_STAIRCASE.
+    wav_unvoiced_steps = wav_stair.copy()
+    wav_unvoiced_steps[round(0.305 * sr) : round(0.340 * sr)] = 0.0
+    wav_unvoiced_steps[round(0.445 * sr) : round(0.480 * sr)] = 0.0
+    unv_kinds = {
+        f.kind
+        for f in audit_vocal_performance(wav_unvoiced_steps, sr, reference_audio=wav_unvoiced_steps)
+    }
+    assert "VOICED_STEP_STAIRCASE" not in unv_kinds
