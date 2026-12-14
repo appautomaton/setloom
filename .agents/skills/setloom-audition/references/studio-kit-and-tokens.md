@@ -24,6 +24,11 @@
 
 ## Declarative `presentation` schema
 
+For reconstruction, put Reference first in the editions list. Set
+`default_edition="ref"` in `build_studio_page` or set the low-level session's
+default option to the original full mix. Check that a fresh load opens paused
+on that recording and offers only Replay as the other full mix.
+
 All fields are optional; supply only what serves the listening question:
 
 ```python
@@ -47,8 +52,8 @@ presentation = {
     "spectralWaveform": spectral_lane_summary(mix_m4a, points=360),  # or "spectralWaveforms": {option_id: [...]}
     "waveform": waveform_summary(mix_m4a),  # monochrome fallback or "waveforms": {option_id: [...]}
     "editions": [
-        {"id": "rev03", "label": "Revision 03", "mixOption": "rev03-mix"},
-        {"id": "orig", "label": "Original", "mixOption": "original"},
+        {"id": "ref", "label": "Reference", "mixOption": "original"},
+        {"id": "play", "label": "Replay", "mixOption": "play-mix"},
     ],
     "parts": [
         {
@@ -56,10 +61,9 @@ presentation = {
             "name": "Sequenced lead",
             "role": "Synchronized upper edge and accelerating release",
             "color": "#8fb8de",
-            "change": "rev",  # optional delta tag ("new" | "rev") for A/B revisions
-            "options": {"rev03": "rev03-lead", "orig": None},
-            "spectral": spectral_lane_summary(lead_m4a),  # or "spectralByEdition": {"rev03": ...}
-            "unavailableLabel": "Rev 03 only",
+            "options": {"ref": None, "play": "play-lead"},
+            "spectral": spectral_lane_summary(lead_m4a),
+            "unavailableLabel": "Replay only",
         },
     ],
     "passages": [

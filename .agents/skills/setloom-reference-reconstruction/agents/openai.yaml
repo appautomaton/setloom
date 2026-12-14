@@ -1,4 +1,4 @@
 interface:
   display_name: "Setloom Reference Reconstruction"
-  short_description: "Recover editable parts through direct musical analysis"
-  default_prompt: "Use $setloom-reference-reconstruction to recover or revise this reference as editable musical parts and prepare a listening result."
+  short_description: "Transcribe a recording and play the score"
+  default_prompt: "Use $setloom-reference-reconstruction to transcribe this recording into editable parts, perform the score and compare it with the original."

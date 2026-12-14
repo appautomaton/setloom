@@ -32,14 +32,23 @@ open gzipped XML Ableton presets (`.adg` / `.adv`) into melodic chains
 (`MultiSampler`) and velocity-matched, round-robin Drum Racks (`VelocityDrumKit`)
 with 4-point Hermite constant and time-varying pitch resampling (`repitch`,
 `repitch_curve`). Installed library container readers stay under gitignored
-`local/samplers/`; proprietary samples never enter Git. For spatial convolution,
+`local/samplers/`; proprietary samples never enter Git. Where installed, the
+optional offline catalog in `local/samplers/ableton.py` can search Factory Packs,
+Core Library and Combined sample regions without starting Live. See the local
+sampler README for indexing and clip export. Check key and velocity zones and
+audition the instrument with the intended notes. Access to its samples alone
+does not reproduce a rack's modulation or effects.
+
+For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
 
-For phase-free percussion and evolving texture resynthesis from source evidence,
-`setloom.resynthesis` provides group-delay-compensated sub-band excitation,
-Mid/Side coherence reconstruction, and modal frequency tracking without copying
-source phase. `setloom.formants` segments speech modulators with Schmitt-trigger
+For acoustic studies, `setloom.resynthesis` recreates percussion and textures
+from measured band energies, stereo coherence and modal frequencies. Those
+measurements can carry an entire phrase. To check a transcription, [play the
+score](reconstruction.md#representation-and-provenance) with an instrument.
+
+`setloom.formants` segments speech modulators with Schmitt-trigger
 periodicity hysteresis and coarticulated formant warping. `setloom.dls` reads
 RIFF Downloadable Sounds (`.dls`) sample banks such as macOS CoreAudio's
 `gs_instruments.dls` in pure Python; treat system General MIDI waves as a
@@ -56,16 +65,43 @@ actually requires another format.
 ## Audio files
 
 Use `setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="FLOAT")`
-for float32 stems; the existing `PCM_24` default suits delivery renders. WAV
+for float32 working renders. The `PCM_24` default suits delivery renders. WAV
 writes automatically leave exact zero-byte regions sparse where the filesystem
 supports it. Dense audio keeps the native writer. Samples, headroom, duration
 and ordinary audio readers are unchanged; no silence threshold or extra codec
-is involved. CLI separation and direct Python export share this writer.
+is involved. Separation uses this writer only for explicit WAV export.
 
 Sparse allocation reduces disk use, not the size of a fully decoded array or
 model computation. Logical file size stays unchanged; check allocated size when
 measuring disk use. Copies may expand the holes. Keep using bounded reads and
 remove obsolete reproducible scratch instead of retaining duplicate renders.
+
+### Working files for transcription
+
+Keep one working set in `tmp/<track>/`. Before a costly run, check allocated
+space with `du -sh` and compare the existing inputs, model, settings and time
+range with what you need. Reuse compatible stems and note candidates. The
+standalone CLI reruns inference when invoked. A patch change needs neither
+separation nor transcription.
+
+Keep the score, patches, routing and source takes editable. Test edits on the
+affected phrase with enough lead-in and decay for the effects. Rebuild changed
+parts and dependent buses, then check the full requested form. Reference the
+same unchanged files across trials. Check audition links, feedback and rebuild
+inputs before removing reproducible scratch.
+
+### Short listening clips
+
+Use `setloom audition clip input.flac --start 42 --duration 2 --mono --out tmp/study/check.mp3`
+to inspect one gesture. The command writes a 24 kHz MP3 or M4A to disk and prints
+only the time range, size and path. It defaults to three seconds and limits each
+file to five seconds and 64 KiB. Omit `--mono` when judging stereo placement.
+
+Keep decoded audio and full renders local. Send one short compressed excerpt at
+a time through an audio-capable tool. Audio input limits can apply across clips,
+even when each file is small. After a size error, resume with plots and local
+measurements instead of resubmitting the batch. Use an offline listening room
+for longer comparisons.
 
 ### Mastering loudness
 
@@ -185,6 +221,39 @@ Interpretation limits:
   neighboring events at dense tempos. Incomplete windows are `null`, not silence.
   A continuing voice or effect can produce a maximum without a fresh note.
 
+### Compare rhythmic patterns
+
+For a repeating accent pattern, pass aligned audio arrays to
+`setloom.anatomy.comparison.groove_grid`. It averages power over complete
+bars and reports each slot relative to the loudest slot in its band. Check
+the absolute levels too. A whole band can be too quiet with the right accents.
+
+For a missing fill, late attack or lingering tail, use `compare_rhythm_grid`
+on the inspection reports. It keeps the time of the largest difference.
+The two measurements use different filters and windows. Compare like with like.
+
+When the main beats line up but the groove feels different, compare the
+subdivisions at matched loudness. Use the same clock and bands for both
+recordings. Choose a cycle that fits the phrase. For a bar of 4/4 at four
+subdivisions per beat, use 16 steps. If the percussion answers on alternate
+bars, compare at least 32 steps so the two patterns stay distinct. With the two-source report above,
+compare the tail of each hit as follows.
+
+```python
+from setloom.rhythm import compare_rhythm_grid
+
+original, replay = [s["evidence"] for s in report["sources"]]
+rows = compare_rhythm_grid(original, replay, cycle_steps=16, field="tail_rms_dbfs")
+```
+
+Each row gives the band, zero-based position in the cycle, paired count,
+median difference and the largest signed discrepancy with its song time.
+Positive values mean more energy in the replay. Check `attack_rms_dbfs`
+for a missed accent and `tail_rms_dbfs` for a hit that masks the next
+one. Include several repeats and inspect isolated differences at their
+timestamps. A high-frequency tick and a floor tom can share a beat but
+need different notes, timing or releases. Listen before assigning a cause.
+
 The measurement-to-performance workflow is in [reconstruction.md](reconstruction.md).
 
 ## Reference surfaces
@@ -203,18 +272,89 @@ offer these separate paths in the shared `uv` environment:
 | `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
 | `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only. T7 calls Kong directly to retain pedal. |
 | `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
-| `separate audio --out directory` | `anatomy` | Native MLX separation (`--model {53stem,6stem}`) into float WAVs; pass `--triage` (or `--report triage.json`) to prune silent heads, phantom cross-mask bleed, and hierarchical multi-label aliases (`strings`/`guitar`/`electric-guitar`, `vocal` vs `lead-vocal`+`back-vocal`) while flagging syllabic formant-modulated Talkbox/Vocoder routing on `synth`/`keys`. |
+| `separate audio --out directory` | `anatomy` | Native MLX separation with `53stem` (default) or `6stem`. Writes MP3 directly from memory. |
 
-For example, `uv run --no-sync setloom separate reference.mp3 --out
-tmp/track/reference-stems` writes the model estimates directly. Interpret and
-select them from the actual recording; the command does not infer instrument
-presence. The existing Python diagnostic pipeline remains a legacy caller and
-is not the production entry point.
+For a broad search or full-arrangement transcription, run `--review` so triage,
+overlap analysis and six-second checks of excluded heads finish in one GPU pass.
+For a specific re-extraction (such as float WAV on one head), decode only the
+relevant heads with `--stems`.
 
-Separation downloads and converts upstream weights once; inference uses the
-cached MLX weights. Transcription cache validity depends on input, routing,
-timing, runtime/model identity and requested output formats; a cached result
-does not establish that its notes are musically correct.
+```bash
+uv run --no-sync setloom separate reference.mp3 --review --out tmp/track/stems
+uv run --no-sync setloom separate reference.mp3 --stems bass,kick --format wav --out tmp/track/stems
+```
+
+- `--stems` skips unused heads. Check names against the selected model.
+  `6stem` has `drums` and `vocals` where `53stem` also offers individual
+  drums and `lead-vocal` or `back-vocal`.
+- `--triage` screens the decoded estimates in memory, writes selected audio
+  and saves `triage.json`. With `--report PATH` alone, the CLI still writes
+  every decoded estimate. Check `written_stems` for this run. Existing files
+  from earlier runs can remain in the directory.
+- Read `strongest_window_s` and `strongest_dbfs` for short events. A one-second
+  window advances every 50 ms. At the default `--local-dbfs -40`, a window
+  reaching −40 dBFS RMS can rescue an estimate even if the rest is silent.
+  The threshold supplements the whole-track percentiles. Check shared
+  waveforms and local differences before treating an estimate as bleed or
+  a duplicate. Inspect disputed windows against the original. If necessary,
+  recover just that head with `--stems` and omit `--triage`.
+- MP3 exports use 44.1 kHz stereo variable bitrate. When peaks need headroom,
+  the encoder applies the same attenuation to the selected stems. The report
+  records `output_gain_db`. For phase, fine transients or weak partials that
+  compression obscures, use `--format wav` on the relevant heads to preserve
+  float32 samples. Keep both formats local.
+
+The separation model reuses converted MLX weights. The legacy diagnostic
+pipeline caches some results separately. Use the CLI for production work.
+
+### Review separated parts
+
+Use `setloom separate reference.mp3 --review --out tmp/track/stems` as the
+default first pass for multi-layer transcription. The same separation pass
+supplies full selected tracks and up to six seconds around each excluded
+estimate's strongest window. Excluded checks are MP3 even with `--format wav`,
+and hot excerpts are attenuated to avoid MP3 clipping (`excerpt_gain_db` is
+recorded when `--format wav` attenuates excerpts separately from the float WAVs).
+`triage.json` records the relative paths and song offsets in `excerpts`, and
+orders stems by `max(p99_dbfs, strongest_dbfs)` so rescued short parts surface
+near their true prominence. Use short checks to decide which heads warrant a
+full export.
+
+`overlaps` compares the selected tracks in memory before encoding with
+`setloom.anatomy.comparison.stem_overlaps`. By default it counts half-second
+windows above −52 dBFS in both tracks with absolute waveform cosine similarity
+of at least 0.86. Each denominator counts active windows in the selected
+track. Listen at `start_s` and `unmatched_s` in both directions. A kick
+might explain almost all of a drum bus until a fill enters. Delays or a
+split across non-overlapping frequency bands produce low waveform cosine even
+for one shared synthesizer. Compare the attacks, pitch motion, register,
+envelope and stereo position before assigning independent parts.
+
+To build an offline index, place a listening copy of the reference inside
+the output directory and run `setloom audition estimates` (or call
+`build_estimate_page` from Python). When `--mix-gain` / `mix_gain` is omitted
+on an MP3 separation run, Reference is attenuated by `output_gain_db` so it
+plays at the same level as the separated stems. Pass `--mix-gain 1` if you
+supply an already loudness-matched preview. Add inferred routes as the
+arrangement develops. An empty mapping leaves every selection open.
+
+```bash
+uv run --no-sync setloom audition estimates tmp/track/stems --mix reference.mp3
+```
+
+```python
+import json
+from pathlib import Path
+from setloom.audition import build_estimate_page
+
+root = Path("tmp/track/stems")
+build_estimate_page(
+    root, title="Source estimates", mix="reference.mp3",
+    report=json.loads((root / "triage.json").read_text()),
+    routes={"kick": ["kick"], "drums": ["kick", "hats"]},
+    performance_parts={"kick": "Kick", "hats": "Hi-hats"},
+)
+```
 
 Model loading and inference run one at a time per machine. Separation, Basic
 Pitch, MuScriptor, Kong and torchfcpe entry points hold `setloom.gpu.exclusive_gpu`,

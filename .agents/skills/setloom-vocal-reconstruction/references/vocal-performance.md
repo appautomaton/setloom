@@ -38,8 +38,8 @@ notes, and several syllables can share one pitch.
 
 ## Choose a voice model
 
-Harmonic synthesis with stochastic excitation can recover pitched contour,
-vowel colour and breath from measured behavior. Coordinate partial phases for a
+Harmonic synthesis with stochastic excitation can play a sung contour with
+vowel colour and breath. Coordinate partial phases for a
 shared voiced excitation rather than independently restarting every fragment.
 Changing harmonic magnitudes can approximate formant motion; broad noise alone
 cannot reproduce the identity and timing of consonants.
@@ -67,15 +67,90 @@ transitions and expression; an attractive isolated vowel does not prove
 that the renderer can perform the phrase. No particular model or partial count
 is a default requirement.
 
-For independent resynthesis, the renderer must perform the recovered events and
-controls without replaying the original waveform or source phase. Retain editable
-inputs sufficient to repeat that performance.
+Trace the notes to the score and the words to the take. If the words still
+sound when the take is muted, inspect any stored harmonic or noise levels
+that might carry the original singer's diction. New oscillator phases alone
+cannot establish what the instrument learned to play.
 
 Use the recording to inform dynamics and timbre without treating separated
 amplitudes as original faders. Check the combined path through note gates,
 velocity, envelopes and effects: plausible controls can suppress the same event
 twice. Preserve voiced continuity without forcing breath, diction and spatial
 decay through the same note-off envelope.
+
+## Check the take before the mix
+
+Compare a short exposed line and a sustained vowel in four places. Listen
+to the unprocessed take, the tuned lead, the vocal with its returns and the
+whole mix. Match listening levels and use the same note and word boundaries.
+
+- Choose a lead by listening through a complete thought and into the next
+  line. Include a repeated hook and a pickup after a rest. Even with the
+  same speaker and seed, separate prompts can change register, accent and
+  breath. If the singer seems to change, try one continuous take through
+  those lines. Let the score add rests. Keep connected syllables on one
+  time map and let the room decay across the next entrance.
+- Follow fundamental frequency through corresponding voiced regions. Measure
+  the pitch shift in semitones and the duration change separately. Check for
+  octave errors and exclude unvoiced consonants. A single register limit
+  cannot predict which vowels will survive a particular renderer.
+- If the take needs a large shift, try a different delivery in the same
+  voice. Recheck its words and vowel timing. Compare resonance, effort and
+  articulation as well as pitch distance. Keep the speaker reference and
+  generation settings with the selected take.
+- If the tuned lead loses breath or turns buzzy, compare a pitch-synchronous
+  waveform edit against the vocoder on that line. Keep consonants on their
+  own clock. Check a repeated vowel for clicks and phase jumps.
+- When a word blurs on the tuned lead, line up the two spectrograms at the
+  vowel. Check how much time the preceding consonant, the vowel itself and
+  the release each kept. A word can land on the beat and still lose a
+  syllable. Mark which syllable carries each change of note. Follow held
+  nasals and vowels past the aligner's estimated word end, and check for a
+  breath before the next pickup. Try moving the inner boundaries or swapping
+  takes. If you borrow an attack from another take of the same voice, keep
+  its source and timing editable and listen for a second attack.
+- Listen for stable pitches on either side of a slide. Check the fundamental
+  and its harmonics before turning short tracker steps into notes. Put passing
+  inflections on the bend lane. After a written rest, test that editing the
+  previous note leaves the next entrance unchanged.
+- If the word is clear in solo, bring back the double, returns and band one
+  at a time. Check whether the two takes pronounce the consonant at different
+  times or an instrument covers the stressed vowel. Recheck the whole line
+  at matched loudness. Speech recognition can flag words to revisit. Keep
+  quiet echoes separate when judging how well the lead carries.
+
+## Check the room
+
+Listen to a sustained vowel, its release and the next breath in the original
+mix. Mute the return on the replay. If the dry vowel already buzzes or jumps
+in pitch, fix the performance first.
+
+For a steady space, feed the phrase through a continuous reverb and let the
+tail decay across word boundaries. Do not ride the return on each syllable
+or blend in short delayed copies of the lead to simulate diffusion. The
+copies can comb-filter the voice and make a held note sound metallic.
+Score a distinct rhythmic echo separately when you hear it in the recording.
+
+Check the return alone, then listen with the band in stereo and in mono.
+If the vowel hollows out or the tail disappears on fold-down, check phase
+and the dry signal in the return before raising the send.
+
+## Check the whole arrangement
+
+Start each revision with the original recording. Compare its first entrance,
+each distinct vocal role, repeated phrases and the final release with the
+replay at the same timestamps and matched loudness. Plot attacks and releases
+across all phrases. Listen to outliers in context, including the bar after the
+voice stops. A late vowel can leave the first consonant exposed, and a
+compressor can lift a fading breath until the edit cuts it off. Put extra
+duration on the open vowel before the mouth closes.
+
+Compare broad frequency bands and side-to-mid energy by section at matched
+loudness. Look at the wet and dry signals separately. A wide double can
+raise side energy while the room stays dry. When an estimate drops a hook
+or its tail, check the original mix and another occurrence before setting
+levels. Keep listening cues and any numerical tolerances with the song.
+Resolve regressions before presenting the next comparison.
 
 ## Diagnose the performed difference
 

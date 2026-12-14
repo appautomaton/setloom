@@ -13,6 +13,24 @@ and its returns need not be independent played parts. Avoid duplicating their
 contribution in the mix. For uncertain source assignments, use
 [reference evidence](../../../../docs/reconstruction.md#representation-and-provenance).
 
+## Choose an instrument
+
+Find a phrase that exposes the attack, the sustained sound and the release.
+Use the spectrum to narrow the search. A bright attack that fades into a
+round fundamental calls for a different response from a sustained saw wave
+whose filter opens through the note.
+
+Try the same notes, velocities and bends at comparable loudness on plausible
+[samplers or SuperCollider patches](../../../../docs/tooling.md#the-stack).
+Check the installed Ableton or Logic Pro libraries for suitable instruments
+and samples. Some patches need their [native host](../../../../docs/daw-control.md).
+Use the available library in place and avoid copying whole packs.
+
+Listen for the attack, body, movement and tail when audio input is available.
+Inspect the rendered harmonics and stereo image against the mix. Check a
+second phrase in another register or at another velocity before settling on
+the patch. A match on one note can fall apart across the line.
+
 ## Design the whole gesture
 
 Choose excitation, harmonic structure, envelopes and modulation for the intended
@@ -55,14 +73,19 @@ separated stem residual without checking exposed passages in the original mix
 (including Mid/Side width and air). When balancing stems of unequal sparsity,
 calibrate relative in-mix pockets over a dense ensemble window in K-weighted
 LUFS (`setloom.audio.scale_window_lufs`) rather than whole-track RMS.
-Map envelopes to the new instrument's actual response. Check the combined path through
-velocity, expression, envelopes, gain and effects: multiplying plausible controls
-can suppress notes twice, amplify leakage or flatten accents. Smoothing and
-nonlinear mappings also change articulation. Constant velocity can coexist with
-expressive motion in other controls; verify that the renderer uses those controls.
 
-Develop accents, harmonic turns, colour and responses within the current phrases.
-Measured curves, authored envelopes and low-frequency oscillators are available
-means. Keep their provenance, controller semantics, units and routing with the
-patch. Use independent sound sources for new performances; distinguish any
-authorized retained reference audio.
+For a transcription, work out which notes and controls produce the movement.
+If a pluck gets brighter on accented notes, try routing velocity to filter
+cutoff. Play the phrase through the patch and check the accents. Copying a
+stem's brightness into a filter track can make the patch react to another
+instrument leaking into that stem.
+
+Check how velocity, expression, envelopes, gain and effects interact. Two
+controls can suppress the same note twice. Keep the source, units and routing
+of each control with the patch.
+
+When a wide unison sounds out of tune, check the pitch centre in each
+channel during a sustain. Try balanced detuning around a shared centre
+and listen again in mono. If a bright note turns gritty as it climbs,
+compare a band-limited oscillator with the current patch. Bypass saturation
+to isolate aliasing introduced by the drive stage. Try oversampling that stage.

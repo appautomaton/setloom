@@ -7,9 +7,21 @@ description: Reconstruct a recorded vocal performance as editable phrasing, arti
 
 # Setloom Vocal Reconstruction
 
-Recover how the voice performs a phrase, then choose a sound model that can
-realize it. Melody, intelligible words and vocal character are distinct goals;
-let the brief determine which must be preserved.
+Transcribe the sung notes, syllable rhythm, slides and breath gaps. Check
+which parts have words and usable dry takes before choosing a voice.
+Judge each revision against the original full mix. Use the isolated vocal
+to locate a difference, then listen again with the band.
+
+- With recorded or generated takes, map each line to its notes. Check the
+  pickup, stressed vowels and release before regenerating any speech.
+  If a good take loses its character on the score, [compare the source
+  register and the tuned lead](references/vocal-performance.md#check-the-take-before-the-mix)
+  before adding effects.
+- When the words or takes are missing, use a [wordless guide](references/electronic-vocals.md#decide-where-the-words-come-from)
+  to hear how the melody fits the band. Give it its own channel so you can
+  mute it or replace it when the takes are ready.
+- Keep any study that reconstructs the original singer from spectral data
+  separate from the performance of the score.
 
 The primary agent owns source interpretation, vocal design and fidelity review.
 Do not delegate these judgments. Render and visually read `setloom inspect`
@@ -30,6 +42,9 @@ time-frequency inspection.
 - Choose the renderer for the gesture. When pitch is supported but the voice
   still fails, investigate excitation, resonance, articulation and routing before
   adding notes or compensating layers.
+- For a steady room, [check the return through a pause](references/vocal-performance.md#check-the-room).
+  Keep its decay continuous. Do not pump it syllable by syllable or fake
+  width with short parallel copies of the lead.
 - Judge phrase identity and timing in ensemble, using solos to locate differences.
   Vowel resemblance does not establish intelligible lyrics or the singer's exact
   timbre; spectral agreement does not establish listening success.

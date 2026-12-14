@@ -9,16 +9,24 @@ entrance audible when judging the phrase.
 
 ## Decide where the words come from
 
-**Reconstructing a recording.** A continuous pitch contour, the changing
+**Performing a transcription.** Reuse a suitable take for repeated lyrics.
+Give the score control of pitch and timing. Let the take supply consonants
+and vowel colour. Check that the new performance follows note edits and
+that replacing a take changes the words.
+
+**Wordless guide.** Play the transcribed melody with a vowel-shaped synth.
+Shape the attack, vowel changes, breaths and pitch bends to carry the
+phrasing. Keep the guide on its own channel and label it in the audition.
+Try the line against the band and leave room for the eventual words.
+
+**Studying acoustic resynthesis.** A continuous pitch contour, the changing
 strengths of individual harmonics and the energy between them can preserve
 much of the singer's diction. Fresh oscillators and filtered noise can sing
 recognizable words even with the speech modulator bypassed. Describe this as
 reference-guided resynthesis. Fresh phase alone says little about how much
 of the performance the recording still supplies.
 
-**Writing a new line.** Give a dry spoken or sung take control of vowel shape,
-consonants and their timing. Give the score control of the carrier's pitches,
-slides and accents. For a harmonic carrier, sample the take's evolving spectral
+**Writing a new line.** For a harmonic carrier, sample the dry take's evolving spectral
 envelope at the new harmonic frequencies. Transferring amplitudes by harmonic
 index moves the vowel's resonances with the pitch. Use that shift deliberately
 when it suits the voice.
@@ -34,6 +42,11 @@ repeats after a rest. Move the affected anchors in the editable score.
 
 ## Arrange the gesture
 
+- When a lyric comes back as a rhythmic hook, check repeat spacing against
+  the beat and listen for alternation between channels. Compare the onset,
+  sustained vowel and decay with the straight lead. Give the hook its own
+  routing when it needs a different carrier, gate or delay. Check the dry
+  trigger and the returns separately, then judge the rhythm over the drums.
 - If a low call continues beneath a higher answer, listen for the call in an
   exposed repeat. Compare its pulse and register with the overlap. Give each
   part its own syllable rhythm and contour when they move independently.

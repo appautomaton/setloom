@@ -34,6 +34,18 @@ instead of hand-wiring projections and redirects. Check resource assembly and pl
 logic separately from actual browser use; if browser verification is unavailable,
 state that limit. Rebuilding HTML alone does not require a new audio render or a server.
 
+For a reconstruction, supply the two intended preview files in listening order.
+Use paths relative to the page, including any subdirectories.
+
+```sh
+setloom audition verify tmp/my-song --reconstruction audio/original.m4a audio/replay.m4a
+```
+
+This checks that the page offers exactly those two full mixes as separate
+editions and selects the original by default. It allows individual solos.
+Choose the paths from the render inputs and outputs before checking the page.
+Verify provenance, loudness and playback separately.
+
 ## A minimal page
 
 Use the repository's existing Python environment during authoring:

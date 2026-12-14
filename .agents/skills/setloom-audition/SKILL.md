@@ -11,9 +11,22 @@ Deliver a self-contained `index.html` at the song's root that opens directly via
 `file://` with no local server, npm project, or network dependency. Playback starts
 only on user action; building or styling a page never resets a listening verdict.
 
+- For in-context listening, export one [short compressed clip](../../../docs/tooling.md#short-listening-clips)
+  with `setloom audition clip`. Keep raw audio and longer A/B material local.
 - Ground the layout in the actual listening question: matched-loudness A/B comparison,
   contribution-level stem solos, vocal/instrument passage trials, or MIDI inspection.
   Choose loudness policy explicitly (`matched_preview_gains` vs delivery master).
+- For reconstruction, offer exactly two full mixes. Open paused on **Reference**
+  (the original recording) and switch in place to **Replay** (the current
+  [performance of the score](../../../docs/reconstruction.md#representation-and-provenance)).
+  Keep previous renders and diagnostic trials off the page. Match loudness,
+  align the playheads and verify that the MIDI drives the replay. Label
+  separated estimates as reference material where the listener selects them.
+- Let listeners solo each independent performance part and hear its returns.
+  Keep any group mixes alongside those solos. For separation review, link a
+  [source index](../../../docs/tooling.md#review-separated-parts) built with
+  `setloom audition estimates` or `build_estimate_page` so listeners can
+  inspect full tracks, brief checks, shared passages and unresolved assignments.
 - Express each song's character through CSS design tokens (`--audition-paper`,
   `--audition-surface`, `--audition-ink`, `--audition-accent`, and 3-band spectral
   tokens `--audition-spec-low/mid/high`) rather than duplicating transport, stem
@@ -35,7 +48,12 @@ only on user action; building or styling a page never resets a listening verdict
 - Project waveforms (`waveform_summary`) and compact MIDI tuples
   (`midi_notes_projection`) at build time. Keep each song's adapter reproducible at
   `<song>/audition/build_page.py` or `<song>/audition/studio.json`, and verify with
-  `setloom audition verify <song>`.
+  `setloom audition verify <song>`. For reconstruction, add
+  [`--reconstruction`](../../../docs/audition.md#entry-and-authoring-files)
+  with the intended reference and replay preview paths relative to the page.
+- Check edition buttons during muted playback as well as when paused. Verify
+  that switching preserves the playhead and the selected solo, including after
+  seeking to a later section.
 
 Read only what the current task needs:
 

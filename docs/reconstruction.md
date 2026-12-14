@@ -2,15 +2,36 @@
 
 # Reference reconstruction
 
-Recover editable musical information and perform it within the user's brief.
-Use [Workflow](workflow.md) for audition stages and listening verdicts; keep the
-musical interpretation and current evidence in the track's source.
+Transcribe the music into playable parts. A close match between the performed
+score and the recording is strong evidence for the transcription. Several
+voicings, patches or signal paths can produce a similar sound, so describe
+what you recovered without claiming access to the original session.
+Use [Workflow](workflow.md) for auditions and listening feedback.
 
 ## Representation and provenance
 
-Represent notes, timing, articulation, dynamics, and controls needed for the
-audible gesture. A drum strike, a same-pitch retrigger, and modulation inside a
-sustained note require different explanations.
+Use the recording to work out notes, timing, articulation, dynamics and
+instrument behavior. A measured onset can locate a drum hit. A pitch trace
+can reveal the interval and timing of a bend. Keep those details in the
+score or its controls so the instrument can play them.
+
+For example, a bass note may dip on every kick. Check whether the pitch
+continues through the dip and what happens when the kick drops out. If the
+player holds one note and the kick ducks the bass, write the held note and
+drive the compressor from the new kick. If the bass attacks again, score
+the new attack. Copying the stem's level into a fader would hide the
+difference.
+
+When in doubt, trace what makes the sound. Move a note or mute a hit in a
+scratch render. Its attack, pitched body and sends should follow the edit.
+Allow for earlier notes ringing out. If the old phrase still plays, check
+the sample, instrument layers and control data. A renderer can reproduce a
+line from stored spectral peaks even after the original file is gone.
+
+Play the score with instruments, independent samples or new vocal takes.
+Keep the recording and separated audio for analysis and labelled comparisons.
+If the brief also calls for sampling or acoustic resynthesis, identify those
+parts separately. Judge transcription accuracy on the parts the score plays.
 
 Distinguish separated estimates, inferred parts, re-performed instruments, and
 authored additions in source and review labels. Separator labels and levels do
@@ -35,15 +56,54 @@ Several model notes may describe one sound; one estimate may contain several
 parts. Harmonic spacing alone neither proves a separate voice nor justifies
 deleting an octave. Compare attacks, co-movement, envelopes and exposed repeats.
 
-Check coverage from the recording toward the performance, including meaningful
-content the current implementation does not explain. Shared evidence warrants
-reconciliation, not automatic exclusion. Uncertain pitch or voice assignment
-remains a hypothesis until local evidence supports it; interpolation alone does
-not resolve that uncertainty.
+## When a layer seems to be missing
 
-Original PCM supplies reference evidence and labelled comparisons. Independent
-instrument samples may perform recovered notes; replaying the original recording
-does not constitute a new performance.
+Start where the difference is easiest to hear. Include the lead-in and the
+release. Listen for what enters, changes or disappears. Then compare aligned
+plots of the mixes at comparable loudness. A long window separates close
+pitches. A short one reveals attacks that blur together in the longer view.
+
+- **A line moves against the chord.** Follow its pitch and attacks through
+  an exposed repeat. If it moves independently, give it its own notes.
+  If the partials rise together, try a bend or filter sweep on the existing
+  voice. Check the bass, percussion and effects for the same motion.
+- **The notes match but the sound stays flat.** Compare the attack, sustain
+  and release separately. Check which harmonics open up on accents and
+  whether the pulse continues between strikes. Try the same phrase with a
+  different patch or articulation before doubling it.
+- **The gaps sound empty or crowded.** Inspect both channels and the stereo
+  width. Mute the dry part and its returns separately. An echo may fill a
+  rest, or a long release may hide the next entrance.
+
+For a long arrangement, `setloom.anatomy.triage.spectral_residual_audit`
+can flag time ranges with less energy in the replay. It averages power across
+channels and includes the final partial window. Use shorter windows for
+fills and check stereo placement directly.
+A different instrument can fill the same band, so also inspect passages with
+similar levels. Never mix the audio difference back into the performance.
+
+For individual peaks, pass aligned, level-matched arrays to
+`setloom.anatomy.comparison.spectral_gaps(reference, replay, sample_rate)`.
+It compares power near the same pitch. Subtracting waveforms would leave a
+large difference even for identical notes played with different phases.
+Check `nearby_s` first. A match one hop earlier or later can indicate a
+timing or envelope difference. A persistent gap may be a missing note,
+one of its harmonics, or a change in stereo placement. Compare mid and
+side separately and trace the pattern back to a part. Counts depend on
+level, window length and timbre. They cannot measure note accuracy.
+
+Pitched-ridge checks miss broadband percussion, off-beat accent ratios,
+low-end decay clearance between kicks and the room or noise floor in quiet
+slots. When the groove or texture feels stiff even though the notes match,
+compare bar-folded subdivision energy with
+`setloom.anatomy.comparison.groove_grid(reference, replay, sample_rate, bpm=..., grid_origin_s=...)`
+alongside `setloom inspect --view rhythm`. Check whether off-beat anticipation
+slots drop below the original, whether sub decay spills into rest slots and
+whether quiet mid-high gaps fall into a dry vacuum.
+
+Change the suspected cause and compare the same passage again, first in
+isolation and then in the ensemble. Check another occurrence before applying
+the fix across the song. Keep unresolved interpretations with the score.
 
 ## Choose evidence for the question
 
@@ -83,12 +143,36 @@ excerpt offsets, frame times, and MIDI ticks distinct. A small spectrogram hop
 does not undo long-window smearing, and separately normalized excerpts can hide
 the relative levels that matter in the mix.
 
-Basic Pitch and fusion produce candidates. Detection thresholds, cross-model
-agreement and event counts do not certify fidelity. Without ground-truth notes,
-do not report a note-recovery percentage. See [decoder limits](tooling.md#separation-and-transcription)
-when candidate notes appear incomplete or implausibly dense.
+Basic Pitch, MuScriptor, Kong and fusion produce candidates. If a short note
+appears in one pass and disappears in another, check its attack and harmonics
+in the original mix. Lossy encoding and [decoder settings](tooling.md#separation-and-transcription)
+can change a detection. Without ground-truth notes, do not report a
+note-recovery percentage.
+
+### Checking a transcription model
+
+When a part is hard to decode, play a known MIDI phrase through a similar
+patch and transcribe the isolated render. Include a fast figure, a held
+note or a bend if that is where the detector struggles. Reuse the same
+audio when comparing settings.
+
+Check attack timing separately from pitch. A detector may catch a strike
+on time but assign it to a harmonic. Group simultaneous chord tones for
+the timing check. For the note check, pair each prediction with at most
+one scored note of the same pitch within a stated onset tolerance. Count
+each scored note once. Compare the share of scored notes recovered with
+the share of predictions that matched. Inspect the extras and misses.
+The results describe that render and patch. A separated mix can behave
+differently.
 
 ## First audition
+
+Use the original recording as the sole fidelity reference on every revision.
+Compare the same passage at matched loudness in the original full mix and
+the current replay. Use an estimate to locate a detail, then check its
+prominence in the recording. Keep prior renders for internal troubleshooting.
+The [listening page](../.agents/skills/setloom-audition/SKILL.md) opens paused
+on Reference and offers the current Replay at the same playhead position.
 
 Present a coherent performance of the commissioned scope once its defining
 phrases, principal voices, groove and entrances/exits have supported
