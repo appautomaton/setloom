@@ -156,17 +156,32 @@ def analyze_vocal_take(
             f_track = np.where(v_interp, f_interp_only, 0.0)
         else:
             f_track = np.zeros_like(t)
+        f_conf = np.where(f_track >= f0_min_hz, 1.0, 0.0)
     else:
-        f_track, _ = _autocorr_f0_hz(
+        f_track, f_conf = _autocorr_f0_hz(
             x, sample_rate, hop, n_frames, f0_min_hz=f0_min_hz, f0_max_hz=f0_max_hz
         )
 
     grid = np.arange(len(x), dtype=np.float64) / sample_rate
     env_sample = _rms_envelope(x, 0.014, sample_rate)
     e = np.interp(t, grid, env_sample)
+    body_sample = _rms_envelope(
+        _bandpass(x, max(65.0, f0_min_hz * 0.9), min(2500.0, 0.45 * sample_rate), sample_rate),
+        0.014,
+        sample_rate,
+    )
+    e_body = np.interp(t, grid, body_sample)
     high = _rms_envelope(_bandpass(x, 2250.0, min(11200.0, 0.46 * sample_rate), sample_rate), 0.006, sample_rate)
+    e_high = np.interp(t, grid, high)
     loud = float(np.percentile(e, 87.0)) if len(e) else 0.0
-    voiced_raw = (f_track >= f0_min_hz) & (e > max(loud * 0.016, 1e-6))
+    loud_body = float(np.percentile(e_body, 87.0)) if len(e_body) else 0.0
+    voiced_raw = (
+        (f_track >= f0_min_hz)
+        & (f_conf >= 0.54)
+        & (e > max(loud * 0.016, 1e-6))
+        & (e_body > max(loud_body * 0.042, 1e-6))
+        & (e_high < 1.15 * e_body + 1e-6)
+    )
     med_v_frames = max(3, int(round(0.015 / dt)) | 1)
     voiced = ndimage.median_filter(voiced_raw, size=med_v_frames) if len(voiced_raw) >= med_v_frames else voiced_raw
 

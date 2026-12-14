@@ -104,6 +104,9 @@ def test_default_autocorr_48khz_low_male_register_and_upward_shift_no_formant_lo
     # 82.4 Hz (E2) low baritone vowel tests default f0_hz=None path and 70-94 Hz stretchability handover.
     raw = _synthetic_sung_take(sr, f0_base=82.41)
     take = analyze_vocal_take(raw, sr)
+    # Initial /s/ sibilant (0.02..0.09s) must remain strictly unvoiced under default f0_hz=None!
+    sib_span = (take.times_s >= 0.02) & (take.times_s <= 0.09)
+    assert float(np.max(take.voicing_mask[sib_span])) < 0.08
     voiced_mid = (take.times_s >= 0.35) & (take.times_s <= 0.95)
     assert np.median(take.f0_hz[voiced_mid]) == pytest.approx(82.41, rel=0.06)
     assert float(np.median(take.stretchability.vowel_weight[voiced_mid])) > 0.25
