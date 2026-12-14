@@ -209,6 +209,12 @@ def build_page(
     checker.feed(template)
     checker.close()
     target = root / "index.html"
+    if target.is_file():
+        try:
+            if target.read_text(encoding="utf-8") == template:
+                return target
+        except OSError:
+            pass
     # Replace only after validation, including when the root is a moved artifact.
     pending = None
     try:

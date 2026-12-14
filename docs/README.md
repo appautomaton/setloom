@@ -2,26 +2,16 @@
 
 # Docs
 
-A routing index. Open the entry for the current question; already-loaded skills
-can route directly to their references. For ongoing production, first consult
-the song's current source and the user's feedback in chat.
+Routing index. Skills hold task playbooks and musical craft, while `docs/` holds tool contracts, units and stage boundaries.
 
-| When you need to | Read |
+| Question | Reference |
 | --- | --- |
-| Recover or check a reference as an editable performance | [Reference reconstruction skill](../.agents/skills/setloom-reference-reconstruction/SKILL.md) |
-| Reconstruct singing or spoken vocal phrasing, articulation and tone | [Vocal reconstruction skill](../.agents/skills/setloom-vocal-reconstruction/SKILL.md) |
-| Develop or revise electronic arrangement and instrument character | [Expressive arrangement skill](../.agents/skills/setloom-expressive-arrangement/SKILL.md) |
-| Resolve ambiguous voices or judge a first reconstruction audition | [Reconstruction evidence](reconstruction.md#representation-and-provenance) / [first audition](reconstruction.md#first-audition) |
-| Locate, resume, retain or promote working audio | [workflow.md](workflow.md) |
-| Check tool policy and local runtime boundaries | [tooling.md](tooling.md) |
-| Script Ableton or Logic and choose a UI fallback | [daw-control.md](daw-control.md) |
-| Use the reusable Python primitives | [../src/setloom/](../src/setloom/) |
-| Build and deliver a directly openable local HTML audition | [Audition skill](../.agents/skills/setloom-audition/SKILL.md) / [audition.md](audition.md) |
-| Study an original MIDI-driven production | [Umklapp](../music/umklapp/) |
-| Study an original score compiled to MIDI and audio | [Palimpsest](../music/palimpsest/) |
-| Reconstruct solo or four-hands piano from a local recording | [Piano tools](../scripts/piano/) |
-| Understand the reasoning behind past decisions | [semantics.md](semantics.md) |
-| Read the licenses | [../LICENSE](../LICENSE), [../LICENSES/](../LICENSES/) |
-
-The project overview and quick start live in the top-level
-[README](../README.md); agent operating rules live in [AGENTS.md](../AGENTS.md).
+| Transcribe and replay a reference recording (扒谱) | [setloom-reference-reconstruction](../.agents/skills/setloom-reference-reconstruction/SKILL.md) |
+| Reconstruct sung, spoken or electronic vocals | [setloom-vocal-reconstruction](../.agents/skills/setloom-vocal-reconstruction/SKILL.md) |
+| Compose or revise electronic arrangement and sound design | [setloom-expressive-arrangement](../.agents/skills/setloom-expressive-arrangement/SKILL.md) |
+| Build or stage a local HTML listening room | [setloom-audition](../.agents/skills/setloom-audition/SKILL.md) / [audition.md](audition.md) |
+| CLI options, Python DSP/MLX APIs, units and storage hygiene | [tooling.md](tooling.md) |
+| Working stages (`tmp/`, `local/`, `music/`) and promotion | [workflow.md](workflow.md) |
+| Ableton Live MCP and Logic Pro control boundaries | [daw-control.md](daw-control.md) |
+| Public MIDI/score production examples | [Umklapp](../music/umklapp/), [Palimpsest](../music/palimpsest/), [Piano tools](../scripts/piano/) |
+| Operating rules and licenses | [AGENTS.md](../AGENTS.md), [README.md](../README.md), [LICENSE](../LICENSE), [LICENSES/](../LICENSES/) |

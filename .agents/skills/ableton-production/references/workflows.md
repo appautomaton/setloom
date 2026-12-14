@@ -15,7 +15,7 @@ current MCP schema for Live payloads and units.
   gesture. Quantization and timing variation should solve a heard or demonstrated
   problem; neither is a general substitute for phrasing.
 - For an instrument swap, inspect actual controller and envelope response. Use
-  [reconstruction guidance](../../../../docs/reconstruction.md#instrument-reinterpretation)
+  [reference reconstruction](../../setloom-reference-reconstruction/SKILL.md)
   to distinguish performance translation from additional composition.
 - In Live, select available browser instruments using returned URIs. If MCP lacks
   a needed operation, inspect other authorized controls; do not invent endpoints

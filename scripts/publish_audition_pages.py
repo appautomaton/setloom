@@ -134,17 +134,27 @@ class _AuditionReferenceParser(HTMLParser):
         if self._in_payload:
             self._payload_chunks.append(data)
 
-    def option_paths(self) -> set[str]:
+    def option_paths(self) -> tuple[set[str], set[str]]:
+        """Return ``(core_paths, download_paths)`` relative to this HTML page's directory."""
         if not self._payload_chunks:
-            return set()
+            return set(), set()
         payload = json.loads("".join(self._payload_chunks))
-        paths: set[str] = set()
+        core_paths: set[str] = set()
+        download_paths: set[str] = set()
         for opt in payload.get("session", {}).get("options", []):
             if opt.get("path"):
-                paths.add(unquote(opt["path"]))
+                core_paths.add(unquote(opt["path"]))
         exports = payload.get("exports", {})
         pres = payload.get("presentation", {})
         if isinstance(pres, dict):
+            artwork = pres.get("artwork")
+            if isinstance(artwork, str) and artwork:
+                core_paths.add(unquote(artwork))
+            est_href = pres.get("estimatesHref")
+            if isinstance(est_href, str) and est_href:
+                parsed_est = urlsplit(est_href)
+                if not parsed_est.scheme and not parsed_est.netloc and parsed_est.path:
+                    core_paths.add(unquote(parsed_est.path))
             downloads = pres.get("downloads", ())
             if isinstance(downloads, list):
                 for dl in downloads:
@@ -159,15 +169,15 @@ class _AuditionReferenceParser(HTMLParser):
                         rel = unquote(parsed.path)
                     else:
                         continue
-                    if rel not in exports and not rel.endswith(".html"):
-                        paths.add(rel)
+                    if rel not in exports:
+                        download_paths.add(rel)
             score = pres.get("score")
             if isinstance(score, dict):
                 for part in score.get("parts", ()):
                     midi_rel = part.get("midi") if isinstance(part, dict) else None
                     if midi_rel and midi_rel not in exports:
-                        paths.add(unquote(midi_rel))
-        return paths
+                        download_paths.add(unquote(midi_rel))
+        return core_paths, download_paths
 
 
 def _contained_asset(root: Path, relative: str, *, allow_lossless: bool) -> Path:
@@ -226,6 +236,65 @@ def _scan_for_secrets(public_dir: Path, secrets: list[str]) -> None:
                     pass
 
 
+def _resolve_relative_to_page(root: Path, page_dir: Path, relative: str) -> str:
+    rel = Path(relative)
+    if rel.is_absolute():
+        raise ValueError(f"Public asset must stay inside audition root: {relative}")
+    resolved = (page_dir / rel).resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Public asset must stay inside audition root: {relative}")
+    return resolved.relative_to(root).as_posix()
+
+
+_AUDITION_DATA_RE = re.compile(
+    r'(<script\b[^>]*\bid=["\']setloom-audition-data["\'][^>]*>)(.*?)(</script>)',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _strip_skipped_downloads_from_html(
+    html_text: str,
+    page_dir: Path,
+    root: Path,
+    skipped: set[str],
+) -> str:
+    """Drop skipped lossless download entries from a staged HTML copy so no 404 links remain."""
+    if not skipped:
+        return html_text
+
+    def _replace(match: re.Match[str]) -> str:
+        prefix, body, suffix = match.groups()
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            return match.group(0)
+        presentation = payload.get("presentation")
+        if not isinstance(presentation, dict):
+            return match.group(0)
+        downloads = presentation.get("downloads")
+        if not isinstance(downloads, list):
+            return match.group(0)
+        kept = []
+        changed = False
+        for item in downloads:
+            raw = item.get("href") or item.get("path") if isinstance(item, dict) else None
+            if isinstance(raw, str):
+                parsed = urlsplit(raw)
+                if not parsed.scheme and not parsed.netloc and parsed.path:
+                    norm = _resolve_relative_to_page(root, page_dir, unquote(parsed.path))
+                    if norm in skipped:
+                        changed = True
+                        continue
+            kept.append(item)
+        if not changed:
+            return match.group(0)
+        presentation["downloads"] = kept
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+        return f"{prefix}{encoded}{suffix}"
+
+    return _AUDITION_DATA_RE.sub(_replace, html_text, count=1)
+
+
 def stage_bundle(
     root: Path,
     out_dir: Path,
@@ -234,17 +303,52 @@ def stage_bundle(
     branch: str,
     env_file: Path | None = None,
     allow_lossless: bool = False,
+    skip_lossless_downloads: bool = False,
     overwrite: bool = False,
 ) -> dict:
-    """Stage referenced audition files into ``out_dir`` and write ``publication.json``."""
+    """Stage referenced audition files (including linked subpages) into ``out_dir``."""
     root = root.resolve(strict=True)
     entry = root / "index.html"
     if not entry.is_file():
         raise FileNotFoundError(f"Missing audition entry page: {entry}")
 
-    parser = _AuditionReferenceParser()
-    parser.feed(entry.read_text(encoding="utf-8"))
-    required = {"index.html", *parser.links, *parser.option_paths()}
+    required: set[str] = {"index.html"}
+    core_required: set[str] = {"index.html"}
+    skipped_lossless: list[str] = []
+    html_queue: list[str] = ["index.html"]
+    visited_html: set[str] = set()
+
+    while html_queue:
+        html_rel = html_queue.pop(0)
+        if html_rel in visited_html:
+            continue
+        visited_html.add(html_rel)
+        html_path = _contained_asset(root, html_rel, allow_lossless=True)
+        page_dir = html_path.parent
+        parser = _AuditionReferenceParser()
+        parser.feed(html_path.read_text(encoding="utf-8"))
+        core_paths, dl_paths = parser.option_paths()
+        for raw_rel in (*parser.links, *core_paths):
+            norm = _resolve_relative_to_page(root, page_dir, raw_rel)
+            required.add(norm)
+            core_required.add(norm)
+            if norm.lower().endswith(".html") and norm not in visited_html:
+                html_queue.append(norm)
+        for raw_rel in dl_paths:
+            norm = _resolve_relative_to_page(root, page_dir, raw_rel)
+            if (
+                skip_lossless_downloads
+                and not allow_lossless
+                and Path(norm).suffix.lower() in LOSSLESS_SUFFIXES
+                and norm not in core_required
+            ):
+                if norm not in skipped_lossless:
+                    skipped_lossless.append(norm)
+                continue
+            required.add(norm)
+            if norm.lower().endswith(".html") and norm not in visited_html:
+                html_queue.append(norm)
+
     if len(required) > PAGES_MAX_FILES:
         raise ValueError("Bundle exceeds Cloudflare Pages 20,000-file limit")
 
@@ -266,15 +370,30 @@ def stage_bundle(
         shutil.rmtree(out_dir)
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    skipped_set = set(skipped_lossless)
     rows: list[dict] = []
     for relative, source in sources.items():
         destination = out_dir / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
-        src_hash = _sha256(source)
-        dst_hash = _sha256(destination)
-        if src_hash != dst_hash:
-            raise ValueError(f"Staged copy hash mismatch: {relative}")
+        if skipped_set and relative.lower().endswith(".html"):
+            original_text = source.read_text(encoding="utf-8")
+            rewritten = _strip_skipped_downloads_from_html(
+                original_text, source.parent, root, skipped_set
+            )
+            if rewritten != original_text:
+                destination.write_text(rewritten, encoding="utf-8")
+                dst_hash = _sha256(destination)
+                rows.append({"path": relative, "bytes": destination.stat().st_size, "sha256": dst_hash})
+                continue
+        try:
+            os.link(source, destination)
+            dst_hash = _sha256(destination)
+        except OSError:
+            shutil.copy2(source, destination)
+            src_hash = _sha256(source)
+            dst_hash = _sha256(destination)
+            if src_hash != dst_hash:
+                raise ValueError(f"Staged copy hash mismatch: {relative}")
         rows.append({"path": relative, "bytes": destination.stat().st_size, "sha256": dst_hash})
 
     for ds_store in out_dir.rglob(".DS_Store"):
@@ -289,6 +408,7 @@ def stage_bundle(
         "file_count": len(rows),
         "total_bytes": sum(row["bytes"] for row in rows),
         "largest_file_bytes": max(row["bytes"] for row in rows),
+        **({"skipped_lossless_downloads": sorted(skipped_lossless)} if skipped_lossless else {}),
         "assets": rows,
     }
     manifest_path = out_dir.parent / "publication.json"
@@ -416,6 +536,11 @@ def main(argv: list[str] | None = None) -> int:
         help="local Wrangler CLI binary",
     )
     parser.add_argument("--allow-lossless", action="store_true", help="allow lossless audio in bundle")
+    parser.add_argument(
+        "--skip-lossless-downloads",
+        action="store_true",
+        help="omit lossless download-only files (e.g. raw reference takes) from public bundle",
+    )
     parser.add_argument("--overwrite", action="store_true", help="replace an existing staging folder")
     parser.add_argument("--deploy", action="store_true", help="deploy after staging verification")
     parser.add_argument(
@@ -435,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
         branch=args.branch,
         env_file=args.env_file,
         allow_lossless=args.allow_lossless,
+        skip_lossless_downloads=args.skip_lossless_downloads,
         overwrite=args.overwrite,
     )
     if not args.deploy:

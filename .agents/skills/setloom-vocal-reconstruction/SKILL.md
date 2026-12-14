@@ -7,70 +7,17 @@ description: Reconstruct a recorded vocal performance as editable phrasing, arti
 
 # Setloom Vocal Reconstruction
 
-Transcribe the sung notes, syllable rhythm, slides and breath gaps. Check
-which parts have words and usable dry takes before choosing a voice.
-Judge each revision against the original full mix. Source separators strip
-diffuse stereo reverb air into accompaniment stems, so calibrate vocal tone,
-dynamics and spatial returns to the full mix while using the isolated vocal
-estimate only to locate local differences.
+Transcribe sung notes, syllable timing, slides and breath gaps, then perform them from editable takes and controls. Source separators strip diffuse stereo reverb air into accompaniment stems, so calibrate vocal tone, level and spatial returns against the **original full mix** while using the vocal estimate only to locate local diction and pitch details.
 
-- With recorded or generated takes, map each line to its notes. Check the
-  pickup, stressed vowels and release before regenerating any speech.
-  If a good take loses its character on the score, [compare the source
-  register and the tuned lead](references/vocal-performance.md#check-the-take-before-the-mix)
-  before adding effects.
-- When the words or takes are missing, use a [wordless guide](references/electronic-vocals.md#decide-where-the-words-come-from)
-  to hear how the melody fits the band. Give it its own channel so you can
-  mute it or replace it when the takes are ready.
-- Keep any study that reconstructs the original singer from spectral data
-  separate from the performance of the score.
+- Map each dry take to its notes and verify pickup, stressed vowels and release before regenerating takes. If a clean take turns robotic or pinched on the score, check register shift, formant/window scaling and prosodic dynamics in [vocal-performance.md](references/vocal-performance.md#check-the-take-before-the-mix) before adding spatial effects.
+- When lyrics or takes are unavailable, place a [wordless guide](references/electronic-vocals.md#decide-where-the-words-come-from) on its own mutable channel to verify melody against the band.
+- Keep distinct vocal roles and spatial returns (dry lead, dub/electronic hooks, breath layer, early plate or micro-chamber, late cathedral/air halo, rhythmic delay) on independent editable lanes and buses.
+- Match representation to acoustic behavior: notes for pitch targets, continuous curves for micro-inflection, scoops and vibrato, time-warped modulation for vowel/consonant pacing, and send buses for continuous room decay. Keep room decay smooth across rests without syllable-by-syllable pumping or mono-comb short parallel copies on the Mid channel.
+- Before presenting any audition, run `setloom.formants.audit_vocal_performance` across every rendered phrase alongside pitch-labeled `setloom inspect` spectrograms and auditory checks (`setloom audition clip`), fixing all eight defect classes (sonorant freezes, overstretched or crushed vowels, intra-vowel chirps, voiced pitch staircases, syllable dropouts, affricate blasts, open-vowel pitch drift).
 
-The primary agent owns source interpretation, vocal design and fidelity review.
-Do not delegate these judgments. Render and visually read `setloom inspect`
-views (pitch-labeled spectrograms, rhythm, spectrum and stereo) alongside
-available auditory perception; viewing plots or playback does not establish
-hearing, and coarse auditory perception cannot substitute for visual
-time-frequency inspection.
+References:
 
-- Interpret phrase continuity, pitch motion, syllable articulation and breath
-  together. A detector fragment, harmonic or released tail need not be a new
-  note or another singer.
-- Separate independently moving vocal lines when supported. Keep distinct vocal
-  roles and spatial returns (dry lead, processed hooks, breath layers, early
-  plate or hall, late ambient halo, rhythmic delay) on independent editable
-  lanes rather than collapsing them into one dry-and-wet vocal track. Reconcile
-  overlapping estimates and effects before adding voices, and use the original
-  mix to judge prominence and space.
-- Match representation to behavior: notes for discrete pitch events, continuous
-  controls for inflection and tone, articulation for words, effects for returns.
-  MIDI alone does not describe a complete vocal performance.
-- Choose the renderer for the gesture. When pitch is supported but the voice
-  still fails, investigate excitation, resonance, articulation and routing before
-  adding notes or compensating layers.
-- For a steady room, [check the return through a pause](references/vocal-performance.md#check-the-room).
-  Keep its decay continuous. Do not pump it syllable by syllable or fake
-  width with short parallel copies of the lead.
-- Before presenting an audition, run
-  `setloom.formants.audit_vocal_performance` across every rendered phrase
-  alongside `setloom inspect` spectrograms so sonorant freezes, overstretched
-  or crushed vowels, intra-vowel pitch chirps, voiced pitch staircases,
-  syllable dropouts, affricate blasts and open-vowel pitch errors are fixed
-  first.
-- Judge phrase identity and timing in ensemble, using solos to locate differences.
-  Vowel resemblance does not establish intelligible lyrics or the singer's exact
-  timbre, and spectral agreement does not establish listening success.
-
-Read only what the question needs:
-
-- [Vocal representation and sound](references/vocal-performance.md): phrase
-  inference, renderer choices and vocal mismatch diagnosis.
-- [Electronic vocals](references/electronic-vocals.md) covers separating
-  overlapping parts, rebuilding a processed voice and testing which controls
-  still depend on the original performance.
-- [Shared source evidence](../../../docs/reconstruction.md#representation-and-provenance):
-  ambiguous ownership and reconstruction provenance.
-- [Words and language](../../../docs/tooling.md#vocal-words-and-phrasing):
-  when lyrics or syllable timing require speech recognition.
-
-Keep interpretation, controls and renderer settings with the track. Distinguish
-reference playback or retained audio from a newly generated performance.
+- [Vocal representation and sound](references/vocal-performance.md): register anchoring, coupled formant/window shifting, floor-only prosodic support, dual-timescale pitch curves, consonant splicing, Side-only micro-chamber and multiband RT60 space.
+- [Electronic vocals](references/electronic-vocals.md): narrowband human dub throws vs synth vocoders, multi-tap delay gain stability, overlapping voice separation.
+- [Reference reconstruction](../setloom-reference-reconstruction/SKILL.md): multi-track part ownership and causality checks.
+- [Vocal words and phrasing](../../../docs/tooling.md#vocal-words-and-phrasing): speech-to-text and forced word alignment via `mlx-speech`.

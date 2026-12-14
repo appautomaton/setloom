@@ -13,7 +13,7 @@ Choose each part's role, rhythm, articulation, and sound from the brief. Preserv
 useful musical identity while composing the changes between sections. Genre
 labels and previous-track choices are not a prescribed musical recipe. For a
 reference-based instrument change, use
-[instrument reinterpretation](../../../docs/reconstruction.md#instrument-reinterpretation).
+[reference reconstruction](../setloom-reference-reconstruction/SKILL.md).
 
 When working in Live, inspect the actual tracks, clips, devices, and available
 instruments. Use `$ableton-mcp` for current tool schemas and backend limits. If a

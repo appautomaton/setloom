@@ -74,7 +74,11 @@
     const pin = document.createElement('i');
     pin.className = 'mark';
     pin.style.left = 100 * h.peak / duration + '%';
-    lane.append(pin);
+    const head = document.createElement('i');
+    head.className = 'playhead';
+    head.style.left = '0%';
+    h.playhead = head;
+    lane.append(pin, head);
     return lane;
   }
 
@@ -154,6 +158,8 @@
     $('clock').textContent = stamp(s.position);
     $('seek').value = s.position;
     $('toggle').textContent = s.wanted ? 'Pause' : 'Play';
+    const pct = Math.max(0, Math.min(100, (100 * s.position) / Math.max(0.001, duration))) + '%';
+    for (const h of heads) if (h.playhead) h.playhead.style.left = pct;
     if (s.error) {
       $('detail').textContent = s.error;
       last = '';

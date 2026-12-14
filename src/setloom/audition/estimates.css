@@ -176,7 +176,14 @@ button:disabled {
   background: var(--hot);
   top: 1px;
   height: 18px;
-  width: 3px;
+  width: 2.5px;
+}
+.trace i.playhead {
+  background: var(--ink);
+  top: 0;
+  height: 20px;
+  width: 1.5px;
+  opacity: .72;
 }
 .row span {
   overflow-wrap: anywhere;

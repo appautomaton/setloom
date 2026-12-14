@@ -412,3 +412,193 @@ test('edition buttons survive playback frames and switch in place while playing'
   assert.equal(byId('chapter').textContent, '');
   transport.destroy();
 });
+
+test('playing selection primes WebKit gesture unlock silently and preserves playbackRate', async () => {
+  const {transport, media} = setup({ready: false});
+  transport.setPlaybackRate(0.75);
+  assert.equal(transport.state().playbackRate, 0.75);
+  const starting = transport.play();
+  media[0].metadata();
+  await starting;
+  transport.seek(18);
+  assert.equal(transport.state().playing, true);
+
+  // Switch while playing to an unready element: play() must fire synchronously while muted
+  const switching = transport.select('two');
+  assert.equal(media[1].playCalls, 1);
+  assert.equal(media[1].muted, true);
+  assert.equal(transport.state().muted, false);
+  media[1].metadata();
+  assert.equal(await switching, true);
+  assert.equal(media[1].muted, false);
+  assert.equal(media[1].currentTime, 18);
+  assert.equal(media[1].playbackRate, 0.75);
+  assert.equal(transport.state().playing, true);
+  transport.destroy();
+});
+
+test('bindKeyboard routes pin, zoom, blind, rate, theme and escape hooks', () => {
+  const {transport} = setup();
+  const listeners = new Map();
+  const root = {
+    addEventListener: (k, fn) => listeners.set(k, fn),
+    removeEventListener: k => listeners.delete(k),
+  };
+  const sandbox = {
+    globalThis: {
+      document: {get activeElement() { return {tagName: 'BODY', isContentEditable: false}; }},
+    },
+  };
+  vm.runInNewContext(source, sandbox);
+  const hits = [];
+  sandbox.globalThis.SetloomAudition.bindKeyboard(transport, root, {
+    onPin: () => hits.push('pin'),
+    onZoom: () => hits.push('zoom'),
+    onBlind: () => hits.push('blind'),
+    onRate: () => hits.push('rate'),
+    onTheme: () => hits.push('theme'),
+    onEscape: () => hits.push('esc'),
+  });
+  for (const [code, key] of [
+    ['KeyN', 'n'], ['KeyZ', 'z'], ['KeyB', 'b'], ['KeyR', 'r'], ['KeyT', 't'], ['Escape', 'Escape'],
+  ]) {
+    listeners.get('keydown')({code, key, preventDefault() {}});
+  }
+  assert.deepEqual(hits, ['pin', 'zoom', 'blind', 'rate', 'theme', 'esc']);
+  transport.destroy();
+});
+
+test('blind mode masks edition labels, status text, and stem console until Reveal', async () => {
+  const {transport, context} = setup();
+  const elements = new Map();
+  const element = () => ({
+    children: [], dataset: {}, handlers: {}, hidden: false,
+    append(...children) { this.children.push(...children); },
+    classList: {toggle() {}, add() {}, remove() {}},
+    style: {setProperty() {}, removeProperty() {}},
+    appendChild(child) { this.children.push(child); },
+    replaceChildren(...children) { this.children = children; },
+    setAttribute(name, value) { this[name] = value; },
+    toggleAttribute() {},
+    addEventListener(name, fn) { this.handlers[name] = fn; },
+    click() { if (!this.disabled && this.handlers.click) this.handlers.click(); },
+  });
+  const byId = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const docRoot = element();
+  context.document = {
+    documentElement: docRoot,
+    getElementById: byId, createElement: element,
+    createTextNode: text => ({nodeValue: text}),
+    querySelectorAll: () => [], addEventListener() {},
+  };
+  context.SetloomAudition.Transport = class { constructor() { return transport; } };
+  byId('setloom-audition-data').textContent = JSON.stringify({
+    session: {options: [...transport.options.values()]},
+    presentation: {
+      editions: [
+        {id: 'ref', label: 'Reference', mixOption: 'one'},
+        {id: 'rep', label: 'Replay', mixOption: 'two'},
+      ],
+      parts: [
+        {id: 'lead', name: 'Lead', options: {ref: null, rep: 'excerpt'}},
+      ],
+    },
+  });
+  vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
+  assert.equal(docRoot['data-edition-slot'], '0');
+  assert.equal(docRoot['data-blind'], 'false');
+  assert.match(byId('status').textContent, /One/);
+
+  byId('blind-btn').click();
+  assert.equal(docRoot['data-blind'], 'true');
+  assert.equal(byId('blind-btn').textContent, 'Reveal');
+  assert.match(byId('status').textContent, /Deck [AB]/);
+  assert.doesNotMatch(byId('status').textContent, /Reference|Replay|One|Two/);
+  assert.equal(byId('stems-console').hidden, true);
+  assert.equal(byId('blind-console-shield').hidden, false);
+
+  byId('blind-btn').click();
+  assert.equal(docRoot['data-blind'], 'false');
+  assert.equal(byId('blind-btn').textContent, 'Blind');
+  assert.equal(byId('stems-console').hidden, false);
+  assert.equal(byId('blind-console-shield').hidden, true);
+  transport.destroy();
+});
+
+test('seeking outside an active loop cancels the loop while seeking inside preserves it', async () => {
+  const {transport} = setup();
+  transport.setLoop({start: 10, end: 20});
+  await transport.play();
+  transport.seek(15);
+  assert.equal(transport.state().loop.start, 10);
+  assert.equal(transport.state().loop.end, 20);
+  // Seeking past loop.end clears the loop instead of snapping back on the next tick.
+  transport.seek(45);
+  assert.equal(transport.state().loop, null);
+  assert.equal(transport.now(), 45);
+  transport.media.currentTime = 45.2;
+  transport.media.emit('timeupdate');
+  assert.equal(transport.now(), 45.2);
+  transport.destroy();
+});
+
+test('mountWebGLStage throttles playback draws to 24fps even under 120Hz transport emits', async () => {
+  const {transport} = setup();
+  let nowMs = 1000;
+  let drawCount = 0;
+  const timers = new Map();
+  let nextTimerId = 1;
+  const rafQueue = [];
+  const clockCtx = vm.createContext({
+    console,
+    performance: {now: () => nowMs},
+    setTimeout: (fn, delay) => {
+      const id = nextTimerId++;
+      timers.set(id, {at: nowMs + Math.max(0, Number(delay) || 0), fn});
+      return id;
+    },
+    clearTimeout: id => timers.delete(id),
+    requestAnimationFrame: fn => {
+      rafQueue.push(fn);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame: () => {},
+  });
+  vm.runInContext(source, clockCtx);
+  const fakeCanvas = {
+    width: 0, height: 0,
+    getBoundingClientRect: () => ({width: 600, height: 150}),
+    getContext: kind => kind === '2d' ? {
+      setTransform() { drawCount += 1; },
+      fillRect() {},
+      createLinearGradient: () => ({addColorStop() {}}),
+    } : null,
+  };
+  const stage = clockCtx.SetloomAudition.mountWebGLStage(fakeCanvas, transport, () => [[50, 30, 30]], {fps: 24});
+  assert.equal(stage.fps, 24);
+  // Flush initial mount frame
+  while (rafQueue.length) rafQueue.shift()(nowMs);
+  assert.equal(drawCount, 1);
+
+  await transport.play();
+  // Simulate 500ms of 120Hz (8.33ms step) transport emits
+  for (let step = 0; step < 60; step++) {
+    nowMs += 8.333;
+    transport.media.currentTime += 0.008333;
+    transport.emit();
+    for (const [id, t] of [...timers]) {
+      if (t.at <= nowMs) {
+        timers.delete(id);
+        t.fn();
+      }
+    }
+    while (rafQueue.length) rafQueue.shift()(nowMs);
+  }
+  // 500ms at 24fps = ~12 frames (strictly throttled far below 60 120Hz emits)
+  assert.ok(drawCount >= 10 && drawCount <= 15, `expected ~12-13 draws at 24fps over 500ms, got ${drawCount}`);
+  stage.destroy();
+  transport.destroy();
+});

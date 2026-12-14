@@ -11,6 +11,7 @@ import numpy as np
 import soundfile as sf
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
 
+from setloom.audio import write_audio
 from setloom.voicebox import VoiceBox
 
 MidiPitch = Annotated[float, Field(ge=0, le=127)]
@@ -156,12 +157,13 @@ def write_score(
     score: VoiceScore, directory: Path, out: Path, stems: Path | None = None
 ) -> tuple[int, int, float]:
     """Render an in-memory score with the same output protection as a JSON score."""
-    paths = {p.part: stems / f"{p.part}.wav" for p in score.phrases} if stems else {}
+    out_suffix = out.suffix.lower()
+    if out_suffix not in {".wav", ".flac"}:
+        raise ValueError("--out must be a .wav or .flac path")
+    paths = {p.part: stems / f"{p.part}{out_suffix}" for p in score.phrases} if stems else {}
     outputs = [out, *paths.values()]
     inputs = {(directory / p.audio).resolve() for p in score.phrases}
     names = [str(p.resolve()).casefold() for p in outputs]
-    if out.suffix.lower() != ".wav":
-        raise ValueError("--out must be a WAV path")
     if len(set(names)) != len(names) or set(names) & {str(p).casefold() for p in inputs}:
         raise ValueError("Mix, stems and input takes must have distinct paths")
     parts = render_score(score, directory)
@@ -174,7 +176,7 @@ def write_score(
     gain = min(1.0, 0.89 / peak)
     for path in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)
-    sf.write(out, mix * gain, score.sample_rate, subtype="PCM_24")
+    write_audio(out, mix * gain, sample_rate=score.sample_rate, subtype="PCM_24")
     for name, path in paths.items():
-        sf.write(path, parts[name] * gain, score.sample_rate, subtype="PCM_24")
+        write_audio(path, parts[name] * gain, sample_rate=score.sample_rate, subtype="PCM_24")
     return len(score.phrases), len(inputs), 20 * np.log10(gain)

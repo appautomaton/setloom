@@ -7,8 +7,10 @@ import functools
 import hashlib
 import math
 import os
+import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,7 +18,15 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from setloom.audio import file_digest, measure_loudness
+from setloom.audio import (
+    DEFAULT_SAMPLE_RATE,
+    _normalize_pipe_audio,
+    array_digest,
+    cache_dir,
+    file_digest,
+    measure_loudness,
+    measure_loudness_array,
+)
 
 DEFAULT_CLIP_SECONDS = 3.0
 MAX_CLIP_SECONDS = 5.0
@@ -143,37 +153,106 @@ def _preview_tag(path: Path) -> str | None:
     return probe.stdout.strip() or None
 
 
+def _pending_sibling(dst: Path, default_suffix: str) -> Path:
+    tid = threading.get_ident()
+    suffix = dst.suffix or default_suffix
+    return dst.with_name(f".{dst.stem}.{os.getpid()}.{tid}.pending{suffix}")
+
+
+def _preview_cache_file(fingerprint: str, suffix: str) -> Path:
+    token = fingerprint.removeprefix("setloom-preview:")
+    return cache_dir() / "previews" / f"{token}{suffix}"
+
+
+def _materialize_from_cache(dst: Path, fingerprint: str, suffix: str) -> bool:
+    """Link an identical encoded preview from the local content-addressed pool (0 block writes)."""
+    cached = _preview_cache_file(fingerprint, suffix)
+    if not cached.is_file() or _preview_tag(cached) != fingerprint:
+        return False
+    pending = _pending_sibling(dst, suffix)
+    try:
+        pending.unlink(missing_ok=True)
+        try:
+            os.link(cached, pending)
+        except OSError:
+            shutil.copy2(cached, pending)
+        pending.replace(dst)
+        return True
+    except OSError:
+        return False
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def _populate_preview_cache(encoded_file: Path, fingerprint: str, suffix: str) -> None:
+    """Record a newly encoded preview in the machine-local hardlink pool (same-volume 0 writes)."""
+    cached = _preview_cache_file(fingerprint, suffix)
+    if cached.is_file():
+        return
+    pending = _pending_sibling(cached, suffix)
+    try:
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        pending.unlink(missing_ok=True)
+        os.link(encoded_file, pending)
+        pending.replace(cached)
+    except OSError:
+        pass
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def encode_aac_preview(
     source: str | Path,
     target: str | Path,
     *,
     gain_db: float = 0.0,
-    bitrate: str = "256k",
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
     reuse: bool = True,
 ) -> Path:
     """Encode an audio file to AAC (``.m4a``) with an optional static gain in dB.
 
-    Writes via a temporary sibling file so an interrupted encode never leaves a
-    truncated preview in place. Each preview records a fingerprint of its source
-    bytes, gain, bitrate and encoder; with ``reuse`` an existing preview carrying the
-    same fingerprint is kept instead of re-encoded.
+    Defaults to variable-bitrate VBR calibrated per encoder (``aac_at -q:a 4`` on
+    macOS AudioToolbox, ``aac -q:a 1.2`` on FFmpeg native) so active passages stay
+    transparent (~170-190 kbps) while silent stem spans collapse near zero.
+    ``faststart`` defaults to ``False`` to avoid FFmpeg's 2x MOV rewrite on local
+    ``file://`` auditions; pass ``faststart=True`` only when needed for HTTP streaming.
+
+    Identical inputs across sibling audition directories are linked from a
+    content-addressed local cache without re-encoding or duplicating disk blocks.
     """
     src = Path(source).resolve(strict=True)
     dst = Path(target)
     if not math.isfinite(gain_db):
         raise ValueError(f"Non-finite preview gain: {gain_db}")
+    encoder = _aac_encoder()
+    resolved_q = (
+        float(vbr_quality)
+        if vbr_quality is not None
+        else (4.0 if encoder == "aac_at" else 1.2)
+    )
+    if bitrate is None and (not math.isfinite(resolved_q) or resolved_q < 0):
+        raise ValueError(f"Invalid VBR quality: {vbr_quality}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists() and dst.resolve() == src:
         raise ValueError("Preview target must not overwrite its source file")
 
-    encoder = _aac_encoder()
+    rate_spec = f"cbr:{bitrate}" if bitrate is not None else f"vbr:q{resolved_q:g}"
+    fs_tag = "|fs1" if faststart else ""
     fingerprint = "setloom-preview:" + hashlib.blake2b(
-        f"{file_digest(src)}|{gain_db:.6f}|{bitrate}|{encoder}".encode(), digest_size=16
+        f"{file_digest(src)}|{gain_db:.6f}|{rate_spec}|{encoder}{fs_tag}".encode(),
+        digest_size=16,
     ).hexdigest()
-    if reuse and dst.is_file() and _preview_tag(dst) == fingerprint:
-        return dst
+    suffix = dst.suffix.lower() or ".m4a"
+    if reuse:
+        if dst.is_file() and _preview_tag(dst) == fingerprint:
+            _populate_preview_cache(dst, fingerprint, suffix)
+            return dst
+        if _materialize_from_cache(dst, fingerprint, suffix):
+            return dst
 
-    pending = dst.with_name(f".{dst.stem}.{os.getpid()}.pending{dst.suffix or '.m4a'}")
+    pending = _pending_sibling(dst, ".m4a")
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -189,19 +268,219 @@ def encode_aac_preview(
     ]
     if abs(gain_db) > 1e-9:
         cmd.extend(["-af", f"volume={gain_db:.6f}dB"])
-    cmd.extend(["-c:a", encoder, "-b:a", bitrate, "-metadata", f"comment={fingerprint}", str(pending)])
+    cmd.extend(["-c:a", encoder])
+    if bitrate is not None:
+        cmd.extend(["-b:a", bitrate])
+    else:
+        cmd.extend(["-q:a", f"{resolved_q:g}"])
+    if faststart:
+        cmd.extend(["-movflags", "+faststart"])
+    cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
     try:
         subprocess.run(cmd, check=True)
+        _populate_preview_cache(pending, fingerprint, suffix)
         pending.replace(dst)
     finally:
         pending.unlink(missing_ok=True)
     return dst
 
 
+def encode_mp3_preview(
+    source: str | Path,
+    target: str | Path,
+    *,
+    gain_db: float = 0.0,
+    bitrate: str | None = None,
+    vbr_quality: int | float = 2,
+    reuse: bool = True,
+) -> Path:
+    """Encode an audio file to MP3 (``.mp3``) using LAME VBR (``-q:a 2``) by default.
+
+    Dynamic VBR allocates transparent bitrate to active passages while collapsing
+    silent stem regions to minimal frames, and deduplicates identical previews across
+    sibling rooms via hardlinks in the local preview cache. Pass ``bitrate`` for CBR.
+    """
+    src = Path(source).resolve(strict=True)
+    dst = Path(target)
+    if not math.isfinite(gain_db):
+        raise ValueError(f"Non-finite preview gain: {gain_db}")
+    if bitrate is None and (not math.isfinite(float(vbr_quality)) or not 0 <= float(vbr_quality) <= 9):
+        raise ValueError(f"MP3 VBR quality must be in [0, 9]: {vbr_quality}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() and dst.resolve() == src:
+        raise ValueError("Preview target must not overwrite its source file")
+
+    rate_spec = f"cbr:{bitrate}" if bitrate is not None else f"vbr:q{vbr_quality:g}"
+    fingerprint = "setloom-preview:" + hashlib.blake2b(
+        f"{file_digest(src)}|{gain_db:.6f}|{rate_spec}|libmp3lame".encode(), digest_size=16
+    ).hexdigest()
+    suffix = dst.suffix.lower() or ".mp3"
+    if reuse:
+        if dst.is_file() and _preview_tag(dst) == fingerprint:
+            _populate_preview_cache(dst, fingerprint, suffix)
+            return dst
+        if _materialize_from_cache(dst, fingerprint, suffix):
+            return dst
+
+    pending = _pending_sibling(dst, ".mp3")
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(src),
+        "-map",
+        "0:a:0",
+        "-vn",
+    ]
+    if abs(gain_db) > 1e-9:
+        cmd.extend(["-af", f"volume={gain_db:.6f}dB"])
+    cmd.extend(["-c:a", "libmp3lame"])
+    if bitrate is not None:
+        cmd.extend(["-b:a", bitrate])
+    else:
+        cmd.extend(["-q:a", f"{vbr_quality:g}"])
+    cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
+    try:
+        subprocess.run(cmd, check=True)
+        _populate_preview_cache(pending, fingerprint, suffix)
+        pending.replace(dst)
+    finally:
+        pending.unlink(missing_ok=True)
+    return dst
+
+
+def encode_preview_array(
+    audio: np.ndarray,
+    sample_rate: int,
+    target: str | Path,
+    *,
+    gain_db: float = 0.0,
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
+    reuse: bool = True,
+) -> Path:
+    """Encode an in-memory float32 audio array directly to VBR ``.m4a`` or ``.mp3`` via pipe.
+
+    Streams ``f32le`` PCM into FFmpeg's ``pipe:0`` without writing any intermediate
+    ``.wav``, ``.caf`` or ``.flac`` file to disk, and shares the same content-addressed
+    hardlink cache as path-based preview encoders.
+    """
+    if not math.isfinite(gain_db):
+        raise ValueError(f"Non-finite preview gain: {gain_db}")
+    y = _normalize_pipe_audio(audio, sample_rate)
+    if len(y) == 0:
+        raise ValueError("Cannot encode an empty audio buffer")
+
+    dst = Path(target)
+    suffix = dst.suffix.lower()
+    if suffix == ".mp3":
+        encoder = "libmp3lame"
+        resolved_q = 2.0 if vbr_quality is None else float(vbr_quality)
+        if bitrate is None and (not math.isfinite(resolved_q) or not 0 <= resolved_q <= 9):
+            raise ValueError(f"MP3 VBR quality must be in [0, 9]: {vbr_quality}")
+        fs_tag = ""
+    elif suffix in {".m4a", ".aac", ".mp4"}:
+        encoder = _aac_encoder()
+        resolved_q = (
+            float(vbr_quality)
+            if vbr_quality is not None
+            else (4.0 if encoder == "aac_at" else 1.2)
+        )
+        if bitrate is None and (not math.isfinite(resolved_q) or resolved_q < 0):
+            raise ValueError(f"Invalid VBR quality: {vbr_quality}")
+        fs_tag = "|fs1" if faststart else ""
+    else:
+        raise ValueError(f"Unsupported compressed preview format {suffix!r}; use .mp3 or .m4a")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    rate_spec = f"cbr:{bitrate}" if bitrate is not None else f"vbr:q{resolved_q:g}"
+    fingerprint = "setloom-preview:" + hashlib.blake2b(
+        f"arr:{array_digest(y, sample_rate)}|{gain_db:.6f}|{rate_spec}|{encoder}{fs_tag}".encode(),
+        digest_size=16,
+    ).hexdigest()
+    if reuse:
+        if dst.is_file() and _preview_tag(dst) == fingerprint:
+            _populate_preview_cache(dst, fingerprint, suffix)
+            return dst
+        if _materialize_from_cache(dst, fingerprint, suffix):
+            return dst
+
+    pending = _pending_sibling(dst, suffix)
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "f32le",
+        "-ar",
+        str(sample_rate),
+        "-ac",
+        str(y.shape[1]),
+        "-i",
+        "pipe:0",
+    ]
+    if abs(gain_db) > 1e-9:
+        cmd.extend(["-af", f"volume={gain_db:.6f}dB"])
+    cmd.extend(["-c:a", encoder])
+    if bitrate is not None:
+        cmd.extend(["-b:a", bitrate])
+    else:
+        cmd.extend(["-q:a", f"{resolved_q:g}"])
+    if faststart and suffix in {".m4a", ".aac", ".mp4"}:
+        cmd.extend(["-movflags", "+faststart"])
+    cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
+    try:
+        subprocess.run(cmd, input=memoryview(y).cast("B"), check=True)
+        _populate_preview_cache(pending, fingerprint, suffix)
+        pending.replace(dst)
+    finally:
+        pending.unlink(missing_ok=True)
+    return dst
+
+
+def encode_preview(
+    source: str | Path,
+    target: str | Path,
+    *,
+    gain_db: float = 0.0,
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
+    reuse: bool = True,
+) -> Path:
+    """Encode a storage-efficient VBR audition preview dispatched by target suffix."""
+    suffix = Path(target).suffix.lower()
+    if suffix == ".mp3":
+        mp3_q = 2 if vbr_quality is None else vbr_quality
+        return encode_mp3_preview(
+            source, target, gain_db=gain_db, bitrate=bitrate, vbr_quality=mp3_q, reuse=reuse
+        )
+    if suffix in {".m4a", ".aac", ".mp4"}:
+        return encode_aac_preview(
+            source,
+            target,
+            gain_db=gain_db,
+            bitrate=bitrate,
+            vbr_quality=vbr_quality,
+            faststart=faststart,
+            reuse=reuse,
+        )
+    raise ValueError(f"Unsupported compressed preview format {suffix!r}; use .mp3 or .m4a")
+
+
 def encode_aac_previews_parallel(
     jobs: list[tuple[str | Path, str | Path, float]],
     *,
-    bitrate: str = "256k",
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
     max_workers: int = 4,
 ) -> list[Path]:
     """Encode multiple ``(source, target, gain_db)`` AAC previews on up to 6 CPU cores."""
@@ -209,35 +488,117 @@ def encode_aac_previews_parallel(
         return []
     workers = max(1, min(int(max_workers), 6, len(jobs)))
     if workers == 1:
-        return [encode_aac_preview(src, dst, gain_db=g, bitrate=bitrate) for src, dst, g in jobs]
+        return [
+            encode_aac_preview(
+                src, dst, gain_db=g, bitrate=bitrate, vbr_quality=vbr_quality, faststart=faststart
+            )
+            for src, dst, g in jobs
+        ]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [
-            pool.submit(encode_aac_preview, src, dst, gain_db=g, bitrate=bitrate)
+            pool.submit(
+                encode_aac_preview,
+                src,
+                dst,
+                gain_db=g,
+                bitrate=bitrate,
+                vbr_quality=vbr_quality,
+                faststart=faststart,
+            )
+            for src, dst, g in jobs
+        ]
+        return [f.result() for f in futs]
+
+
+def encode_mp3_previews_parallel(
+    jobs: list[tuple[str | Path, str | Path, float]],
+    *,
+    bitrate: str | None = None,
+    vbr_quality: int | float = 2,
+    max_workers: int = 4,
+) -> list[Path]:
+    """Encode multiple ``(source, target, gain_db)`` VBR MP3 previews on up to 6 CPU cores."""
+    if not jobs:
+        return []
+    workers = max(1, min(int(max_workers), 6, len(jobs)))
+    if workers == 1:
+        return [
+            encode_mp3_preview(src, dst, gain_db=g, bitrate=bitrate, vbr_quality=vbr_quality)
+            for src, dst, g in jobs
+        ]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [
+            pool.submit(
+                encode_mp3_preview, src, dst, gain_db=g, bitrate=bitrate, vbr_quality=vbr_quality
+            )
+            for src, dst, g in jobs
+        ]
+        return [f.result() for f in futs]
+
+
+def encode_previews_parallel(
+    jobs: list[tuple[str | Path, str | Path, float]],
+    *,
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
+    max_workers: int = 4,
+) -> list[Path]:
+    """Encode mixed ``.mp3`` / ``.m4a`` VBR previews in parallel on up to 6 CPU cores."""
+    if not jobs:
+        return []
+    workers = max(1, min(int(max_workers), 6, len(jobs)))
+    if workers == 1:
+        return [
+            encode_preview(
+                src, dst, gain_db=g, bitrate=bitrate, vbr_quality=vbr_quality, faststart=faststart
+            )
+            for src, dst, g in jobs
+        ]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [
+            pool.submit(
+                encode_preview,
+                src,
+                dst,
+                gain_db=g,
+                bitrate=bitrate,
+                vbr_quality=vbr_quality,
+                faststart=faststart,
+            )
             for src, dst, g in jobs
         ]
         return [f.result() for f in futs]
 
 
 def matched_preview_gains(
-    sources: Mapping[str, str | Path],
+    sources: Mapping[str, str | Path | np.ndarray | tuple[np.ndarray, int]],
     *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
     ceiling_lufs: float = -15.0,
     peak_headroom_db: float = 1.5,
 ) -> tuple[float, dict[str, float]]:
     """Compute a shared target LUFS and per-mix static gains without peak clipping.
 
-    Each entry in ``sources`` is a full-mix file to compare at matched loudness.
-    Apply the returned gain for a mix to both that mix and its stems so solo
-    previews preserve their mix contribution levels.
+    Each entry in ``sources`` may be a file path, an in-memory ``np.ndarray`` at
+    ``sample_rate``, or an ``(array, sr)`` tuple. Apply the returned gain for a
+    mix to both that mix and its stems so solo previews preserve mix balance.
     """
     if not sources:
         raise ValueError("At least one mix source is required")
     if not (math.isfinite(ceiling_lufs) and math.isfinite(peak_headroom_db)):
         raise ValueError("Ceiling LUFS and peak headroom must be finite")
 
+    def _measure_one(item: str | Path | np.ndarray | tuple[np.ndarray, int]) -> dict[str, float | None]:
+        if isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], np.ndarray):
+            return measure_loudness_array(item[0], sample_rate=int(item[1]))
+        if isinstance(item, np.ndarray):
+            return measure_loudness_array(item, sample_rate=sample_rate)
+        return measure_loudness(item)
+
     meters: dict[str, dict[str, float]] = {}
     with ThreadPoolExecutor(max_workers=min(4, len(sources))) as pool:
-        measured = dict(zip(sources, pool.map(measure_loudness, sources.values())))
+        measured = dict(zip(sources, pool.map(_measure_one, sources.values())))
     for key, m in measured.items():
         lufs = m["integrated_lufs"]
         dbtp = m["true_peak_dbtp"]
@@ -260,7 +621,7 @@ def compact_wav_to_flac(
     remove_source: bool = False,
     max_quantization_error: float = 1.3e-7,
 ) -> tuple[Path, float]:
-    """Pack a sub-0-dBFS WAV into PCM24 FLAC after block-level numerical verification.
+    """Pack a sub-0-dBFS WAV or CAF into PCM24 FLAC after block-level numerical verification.
 
     Raises ``ValueError`` if any sample reaches ``>= 1.0`` (where integer FLAC would
     clip float headroom) or if decoded samples diverge beyond ``max_quantization_error``.
@@ -270,7 +631,7 @@ def compact_wav_to_flac(
     if dst.exists() and dst.resolve() == src:
         raise ValueError("Target FLAC path must differ from source WAV path")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    pending = dst.with_name(f".{dst.stem}.pending.flac")
+    pending = _pending_sibling(dst, ".flac")
     max_error = 0.0
     try:
         with sf.SoundFile(src) as reader:
@@ -306,7 +667,7 @@ def compact_wav_to_flac(
 
 
 def prune_estimate_audio(directory: str | Path) -> list[Path]:
-    """Remove separated estimate audio files while keeping manifests and notes."""
+    """Remove separated estimate and uncompressed scratch audio while keeping manifests."""
     root = Path(directory).resolve(strict=True)
     if not root.is_dir():
         raise NotADirectoryError(root)
@@ -314,7 +675,7 @@ def prune_estimate_audio(directory: str | Path) -> list[Path]:
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
             continue
-        if path.is_file() and path.suffix.lower() in {".wav", ".wv", ".flac"}:
+        if path.is_file() and path.suffix.lower() in {".wav", ".wv", ".flac", ".caf", ".aif", ".aiff"}:
             path.unlink()
             removed.append(path)
     return removed

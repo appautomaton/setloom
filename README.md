@@ -51,7 +51,7 @@ MLX_ENABLE_TF32=0 uv run --no-sync setloom transcribe reference.wav \
 These operations do not determine which detections are independent voices,
 harmonics, effects, retriggers or continuing modulation. That interpretation
 belongs to the musical work. See [tooling](docs/tooling.md) for units, runtimes
-and limits, and [reconstruction](docs/reconstruction.md) for reference work.
+and limits, and the [reference reconstruction skill](.agents/skills/setloom-reference-reconstruction/SKILL.md) for transcription and replay work.
 
 ## Files and stages
 

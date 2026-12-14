@@ -25,6 +25,9 @@ from setloom.audition import (
     compact_wav_to_flac,
     encode_aac_preview,
     encode_listening_clip,
+    encode_mp3_preview,
+    encode_preview,
+    encode_preview_array,
     matched_preview_gains,
     midi_lane_summary,
     midi_notes_projection,
@@ -61,7 +64,7 @@ def test_reconstruction_verifies_the_intended_pair_without_restricting_other_roo
     verify = ["audition", "verify", str(tmp_path)]
     pair = [*verify, "--reconstruction", *paths[:2]]
 
-    def assemble(mixes, default="0"):
+    def assemble(mixes, default="1"):
         editions = [
             {"id": f"ed{i}", "label": f"Mix {i}", "mixOption": key}
             for i, key in enumerate(mixes)
@@ -75,7 +78,7 @@ def test_reconstruction_verifies_the_intended_pair_without_restricting_other_roo
     assemble(["0", "1"])
     assert cli_main(pair) == 0
     assert cli_main([*verify, "--reconstruction", paths[1], paths[0]]) == 1
-    assemble(["0", "1"], default="1")
+    assemble(["0", "1"], default="0")
     assert cli_main(pair) == 1
     assemble(["0", "1", "2"])
     assert cli_main(verify) == 0
@@ -464,3 +467,255 @@ def test_listening_clip_rejects_unsafe_requests(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             encode_listening_clip(src, target, start=0)
     assert src.read_bytes() == b"unchanged"
+
+
+def test_studio_presets_groups_lyrics_and_recursive_pages_staging(tmp_path: Path) -> None:
+    import json
+    import re
+
+    pub = _load_publish_module()
+    root = tmp_path / "room"
+    (root / "audio").mkdir(parents=True)
+    (root / "estimates/audio").mkdir(parents=True)
+    (root / "source").mkdir(parents=True)
+
+    for rel, freq in [
+        ("audio/ref.wav", 220.0),
+        ("audio/play.wav", 240.0),
+        ("audio/vox.wav", 440.0),
+        ("audio/kick.wav", 80.0),
+        ("estimates/audio/mix.wav", 220.0),
+        ("estimates/audio/stem.wav", 330.0),
+    ]:
+        wav = root / rel
+        sf.write(wav, _sine_stereo(0.25, freq_hz=freq, duration_s=0.6), 44_100)
+        encode_aac_preview(wav, wav.with_suffix(".m4a"))
+        wav.unlink()
+
+    # Keep a lossless raw take strictly as a download item to test skip_lossless_downloads.
+    sf.write(root / "source/raw_take.flac", _sine_stereo(0.2, duration_s=0.2), 44_100)
+    # Tiny 1x1 PNG artwork fixture inside root.
+    png_1x1 = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
+        b"\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    (root / "cover.png").write_bytes(png_1x1)
+
+    # Companion nested estimates subpage referencing its own nested audio files.
+    build_page(
+        root / "estimates",
+        Session(
+            "Estimates",
+            (
+                AudioOption("mix", "Mix", "audio/mix.m4a"),
+                AudioOption("stem", "Stem", "audio/stem.m4a"),
+            ),
+            "mix",
+        ),
+    )
+
+    page = build_studio_page(
+        root,
+        title="Preset Studio Room",
+        editions=[
+            EditionSpec("ref", "Reference", "audio/ref.m4a"),
+            EditionSpec("play", "Replay", "audio/play.m4a"),
+        ],
+        default_edition="play",
+        parts=[
+            PartSpec("vox", "Voice", group="Vocals", color="#e87d4a", stems={"ref": "audio/vox.m4a", "play": "audio/vox.m4a"}),
+            PartSpec("kick", "Kick", group="Rhythm & Bass", kind="drums", color="#6eaee8", stems={"play": "audio/kick.m4a"}),
+        ],
+        passages=[
+            PassageSpec("p1", "Intro", 0.0, 0.3, section="Intro"),
+            PassageSpec("p2", "Hook", 0.3, 0.6, section="Chorus"),
+        ],
+        preset="obsidian-club",
+        lyrics=[
+            {"start": 0.05, "end": 0.25, "words": [{"start": 0.05, "word": "Hello"}], "role": "lead"},
+            {"start": 0.32, "end": 0.50, "take": "chop", "role": "echo"},
+        ],
+        estimates_href="estimates/index.html",
+        estimates_label="Model estimates",
+        initial_seek_s=0.15,
+        artwork="cover.png",
+        downloads=[{"label": "Raw take", "path": "source/raw_take.flac"}],
+    )
+    assert cli_main(["audition", "verify", str(root), "--reconstruction", "audio/ref.m4a", "audio/play.m4a"]) == 0
+    txt = page.read_text(encoding="utf-8")
+    assert ':root[data-theme="dark"]' in txt and ':root[data-theme="light"]' in txt
+    data = json.loads(re.search(r'id="setloom-audition-data"[^>]*>(.*?)</script>', txt, re.S).group(1))
+    pres = data["presentation"]
+    assert pres["defaultTheme"] == "dark"
+    assert pres["initialSeekSeconds"] == 0.15
+    assert pres["estimatesHref"] == "estimates/index.html"
+    assert pres["artwork"] == "cover.png"
+    assert pres["parts"][0]["group"] == "Vocals"
+    assert pres["passages"][1]["section"] == "Chorus"
+    assert len(pres["lyrics"]) == 2 and pres["lyrics"][1]["words"][0][1] == "Vocal chop"
+    assert "waveform" not in pres and "waveforms" not in pres  # deduplicated master waveform
+    assert "raw_take.flac" not in txt  # build_studio_page strips lossless downloads automatically
+    assert "score-midi-link" not in txt  # no per-stem download button in preview UI
+
+    # Studio rooms ship storage-efficient compressed previews only, so Pages staging succeeds
+    # directly while recursively pulling estimates/index.html and its nested audio assets.
+    staged = tmp_path / "ok-out/public"
+    receipt = pub.stage_bundle(
+        root,
+        staged,
+        project="setloom",
+        branch="ok",
+    )
+    staged_paths = {row["path"] for row in receipt["assets"]}
+    assert "cover.png" in staged_paths
+    assert "estimates/index.html" in staged_paths
+    assert "estimates/audio/mix.m4a" in staged_paths
+    assert "estimates/audio/stem.m4a" in staged_paths
+    assert "source/raw_take.flac" not in staged_paths
+
+    # Legacy/custom build_page rooms that still declare a lossless download are refused by
+    # default and stripped cleanly (including removing the dead HTML link) with skip_lossless_downloads.
+    legacy = tmp_path / "legacy-room"
+    (legacy / "audio").mkdir(parents=True)
+    (legacy / "source").mkdir(parents=True)
+    sf.write(legacy / "source/raw_take.flac", _sine_stereo(0.2, duration_s=0.2), 44_100)
+    (legacy / "audio/mix.m4a").write_bytes((root / "audio/ref.m4a").read_bytes())
+    build_page(
+        legacy,
+        Session("Legacy", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"),
+        presentation={"downloads": [{"label": "Raw take", "path": "source/raw_take.flac"}]},
+    )
+    with pytest.raises(ValueError, match="Refusing lossless"):
+        pub.stage_bundle(legacy, tmp_path / "legacy-fail/public", project="setloom", branch="fail")
+    legacy_staged = tmp_path / "legacy-ok/public"
+    legacy_receipt = pub.stage_bundle(
+        legacy,
+        legacy_staged,
+        project="setloom",
+        branch="legacy",
+        skip_lossless_downloads=True,
+    )
+    assert legacy_receipt["skipped_lossless_downloads"] == ["source/raw_take.flac"]
+    assert "raw_take.flac" not in (legacy_staged / "index.html").read_text(encoding="utf-8")
+    assert "raw_take.flac" in (legacy / "index.html").read_text(encoding="utf-8")
+
+
+def test_vbr_preview_encoding_shrinks_silent_stems_and_reuses_fingerprint(tmp_path: Path) -> None:
+    sr = 44_100
+    sparse = np.zeros((sr * 12, 2), dtype=np.float32)
+    t = np.arange(int(sr * 1.5), dtype=np.float32) / sr
+    burst = (0.3 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32)
+    sparse[sr * 5 : sr * 5 + len(burst), 0] = burst
+    sparse[sr * 5 : sr * 5 + len(burst), 1] = burst
+    src = tmp_path / "sparse.wav"
+    sf.write(src, sparse, sr, subtype="FLOAT")
+
+    cbr_m4a = encode_aac_preview(src, tmp_path / "cbr.m4a", bitrate="256k")
+    vbr_m4a = encode_aac_preview(src, tmp_path / "vbr.m4a")
+    vbr_mp3 = encode_mp3_preview(src, tmp_path / "vbr.mp3")
+    auto_mp3 = encode_preview(src, tmp_path / "auto.mp3")
+
+    cbr_bytes = cbr_m4a.stat().st_size
+    assert vbr_m4a.stat().st_size < cbr_bytes * 0.55
+    assert vbr_mp3.stat().st_size < cbr_bytes * 0.55
+    assert auto_mp3.stat().st_size == vbr_mp3.stat().st_size
+
+    # Second call with identical inputs reuses the tagged preview without re-encoding.
+    mtime_before = vbr_mp3.stat().st_mtime_ns
+    encode_mp3_preview(src, vbr_mp3)
+    assert vbr_mp3.stat().st_mtime_ns == mtime_before
+
+
+def test_studio_modularity_extra_css_shader_script_and_fps(tmp_path: Path) -> None:
+    import json
+    import re
+
+    root = tmp_path / "custom-room"
+    (root / "audio").mkdir(parents=True)
+    (root / "audition").mkdir(parents=True)
+    wav = root / "audio/mix.wav"
+    sf.write(wav, _sine_stereo(0.25, duration_s=0.6), 44_100)
+    encode_mp3_preview(wav, root / "audio/mix.mp3")
+    wav.unlink()
+
+    (root / "audition/theme.css").write_text(".room { letter-spacing: 0.01em; }\n", encoding="utf-8")
+    (root / "audition/stage.glsl").write_text(
+        "precision mediump float; uniform vec3 uBg; void main(){ gl_FragColor = vec4(uBg, 1.0); }\n",
+        encoding="utf-8",
+    )
+    (root / "audition/hook.js").write_text("globalThis.__customRoomHook = true;\n", encoding="utf-8")
+    spec = root / "audition/studio.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "title": "Modular Song",
+                "editions": [{"id": "play", "label": "Replay", "mix_path": "audio/mix.mp3"}],
+                "extra_css_path": "audition/theme.css",
+                "visual_shader_path": "audition/stage.glsl",
+                "extra_script_path": "audition/hook.js",
+                "visual_fps": 24,
+                "visual_enabled": True,
+                "default_waveform_mode": "spectral",
+            }
+        ),
+        encoding="utf-8",
+    )
+    page = build_studio_from_spec(spec)
+    assert cli_main(["audition", "verify", str(root)]) == 0
+    txt = page.read_text(encoding="utf-8")
+    assert ".room { letter-spacing: 0.01em; }" in txt
+    assert "globalThis.__customRoomHook = true;" in txt
+    data = json.loads(re.search(r'id="setloom-audition-data"[^>]*>(.*?)</script>', txt, re.S).group(1))
+    pres = data["presentation"]
+    assert pres["visualFps"] == 24
+    assert pres["visualEnabled"] is True
+    assert pres["defaultWaveformMode"] == "spectral"
+    assert "gl_FragColor" in pres["visualShader"]
+
+
+def test_encode_preview_array_hardlink_cache_caf_cleanup_and_noop_html_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    pub = _load_publish_module()
+    sr = 44_100
+    arr_loud = _sine_stereo(0.45, duration_s=1.2)
+    arr_quiet = _sine_stereo(0.15, duration_s=1.2)
+
+    target_lufs, gains = matched_preview_gains(
+        {"loud": arr_loud, "quiet": (arr_quiet, sr)}, sample_rate=sr, ceiling_lufs=-16.0
+    )
+    assert target_lufs <= -16.0 and gains["quiet"] > gains["loud"]
+
+    room1 = tmp_path / "room1"
+    room2 = tmp_path / "room2"
+    m4a_1 = encode_preview_array(arr_loud, sr, room1 / "audio/mix.m4a", gain_db=gains["loud"])
+    mp3_1 = encode_preview_array(arr_quiet, sr, room1 / "audio/stem.mp3", gain_db=gains["quiet"])
+    assert m4a_1.is_file() and mp3_1.is_file()
+
+    # Encoding the exact same buffer into a sibling room links from cache without re-encoding.
+    m4a_2 = encode_preview_array(arr_loud, sr, room2 / "audio/mix.m4a", gain_db=gains["loud"])
+    assert os.stat(m4a_1).st_ino == os.stat(m4a_2).st_ino
+
+    # Rebuilding an identical page preserves index.html mtime without rewriting disk.
+    page1 = build_page(room1, Session("R1", (AudioOption("m", "Mix", "audio/mix.m4a"),), "m"))
+    mtime1 = page1.stat().st_mtime_ns
+    build_page(room1, Session("R1", (AudioOption("m", "Mix", "audio/mix.m4a"),), "m"))
+    assert page1.stat().st_mtime_ns == mtime1
+
+    # Pages staging hardlinks same-volume media assets instead of copying bytes.
+    staged = tmp_path / "staged/public"
+    pub.stage_bundle(room1, staged, project="setloom", branch="hl")
+    assert os.stat(m4a_1).st_ino == os.stat(staged / "audio/mix.m4a").st_ino
+
+    # CAF float32 scratch files can be compacted to FLAC or pruned cleanly.
+    caf = tmp_path / "scratch/lead-dry.caf"
+    caf.parent.mkdir(parents=True)
+    sf.write(caf, _sine_stereo(0.3, duration_s=0.2), sr, format="CAF", subtype="FLOAT")
+    flac_out, err = compact_wav_to_flac(caf)
+    assert flac_out.is_file() and err <= 1.3e-7
+    removed = prune_estimate_audio(caf.parent)
+    assert sorted(p.name for p in removed) == ["lead-dry.caf", "lead-dry.flac"]

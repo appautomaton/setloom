@@ -5,9 +5,21 @@
 ## Choose the right surface
 
 1. **Declarative studio compiler (`build_studio_page` / `setloom audition build`)**:
-   Supply `EditionSpec`, `PartSpec`, `PassageSpec`, and `tokens` (either in Python or
-   `<song>/audition/studio.json`). Computes cached 3-band chromatograms, MIDI velocity
-   capsules, size-guarded Base64 inline exports (`<= 64 KB`), and compatibility redirects.
+   Supply `EditionSpec`, `PartSpec` (with optional `group` & `color`), `PassageSpec`
+   (with optional `section`), and song-owned styling (`preset`, `tokens`, `extra_css`,
+   `visual_shader`, `visual_fps=24`, `visual_enabled`, `default_waveform_mode="mono"`,
+   `extra_script`, either in Python or `<song>/audition/studio.json`). Supports native
+   synchronized word-clock `lyrics`, `estimates_href` / `estimates_label`, paused
+   `initial_seek_s`, optional `artwork`, dual-polarity dark/light toggling, passage zoom
+   (`Z`), timestamped Markdown feedback pins (`N`), blind A/B (`B`), `0.75×` slow
+   inspection (`R`), and a mobile bottom thumb dock. Computes cached 3-band chromatograms,
+   MIDI velocity capsules, size-guarded Base64 inline exports (`<= 64 KB`), and
+   compatibility redirects. Preview rooms prioritize storage efficiency (VBR MP3 or VBR
+   AAC via `encode_preview` / `encode_mp3_preview` / `encode_aac_preview`, automatically
+   omitting lossless audio downloads and per-stem download buttons), default to uncluttered
+   monochrome waveforms with an optional 3-band spectral toggle, include a 24fps
+   audio-reactive WebGL stage (`mountWebGLStage`) that sleeps at 0fps when paused or
+   scrolled offscreen, and render viewport-culled matte canvases for smooth scrolling.
    Keep `grid_origin_s` (bar-1 beat-0 grid alignment) distinct from `midi_offset_s`
    (`0.0` when `.mid` files already start at session `0.0s`; set only when `.mid` starts
    on musical beat zero).
@@ -24,10 +36,10 @@
 
 ## Declarative `presentation` schema
 
-For reconstruction, put Reference first in the editions list. Set
-`default_edition="ref"` in `build_studio_page` or set the low-level session's
-default option to the original full mix. Check that a fresh load opens paused
-on that recording and offers only Replay as the other full mix.
+For reconstruction, keep `[Reference, Replay]` in the editions list and set
+`default_edition="play"` in `build_studio_page` (or set the low-level session's
+default option to the replay full mix). Check that a fresh load opens paused on
+Replay with Reference immediately available beside it.
 
 All fields are optional; supply only what serves the listening question:
 
@@ -108,24 +120,24 @@ crisp colors:
 
 ```css
 :root {
-  --audition-paper: #0a0f14;
-  --audition-surface: rgba(18, 26, 34, 0.85);
-  --audition-ink: #e7ecee;
-  --audition-muted: #8fa0ab;
-  --audition-line: rgba(143, 160, 171, 0.16);
-  --audition-accent: #8fb8de;
-  --audition-accent-ink: #0a0f14;
-  --audition-glow: rgba(143, 184, 222, 0.08);
-  --audition-spec-low: #d97848;   /* 20–250 Hz sub & bass warmth */
-  --audition-spec-mid: #5ea3cf;   /* 250–2500 Hz harmonic core */
-  --audition-spec-high: #c4ebff;  /* 2.5–8 kHz transient & air shimmer */
-  --audition-wave-played: #dce6ee;
-  --audition-wave-rest: rgba(143, 160, 171, 0.34);
-  --audition-loop-fill: rgba(143, 184, 222, 0.16);
-  --audition-roll-bg: #0d131a;
-  --audition-roll-black-key: rgba(255, 255, 255, 0.03);
-  --audition-roll-grid: rgba(143, 160, 171, 0.16);
-  --audition-roll-bar: rgba(143, 160, 171, 0.42);
+  --audition-paper: #0b0c10;
+  --audition-surface: #101218;
+  --audition-ink: #f4f5f8;
+  --audition-muted: #8b909e;
+  --audition-line: rgba(255, 255, 255, 0.08);
+  --audition-accent: #9fb8ff;
+  --audition-accent-ink: #0b0f1d;
+  --audition-glow: rgba(159, 184, 255, 0.08);
+  --audition-spec-low: #d4a8ff;   /* 20–250 Hz sub & bass warmth */
+  --audition-spec-mid: #9fb8ff;   /* 250–2500 Hz harmonic core */
+  --audition-spec-high: #a2dff5;  /* 2.5–8 kHz transient & air shimmer */
+  --audition-wave-played: #eef0f6;
+  --audition-wave-rest: rgba(238, 240, 246, 0.22);
+  --audition-loop-fill: rgba(159, 184, 255, 0.13);
+  --audition-roll-bg: #0e1016;
+  --audition-roll-black-key: rgba(255, 255, 255, 0.028);
+  --audition-roll-grid: rgba(255, 255, 255, 0.08);
+  --audition-roll-bar: rgba(255, 255, 255, 0.22);
 }
 ```
 
@@ -139,3 +151,4 @@ Custom scripts receive `globalThis.SetloomAudition`:
 - `mountWaveform(canvas, transport, getValues, {getDuration, getSections, getHighlight, onHoverTime})` — renders a 3-layer harmonic chromatogram with inline section locator flags when `getValues(state)` returns `[amp, low, high]` bins (or `{bins}`), or a scalar envelope when given numbers.
 - `mountStemConsole(lanes, transport, {getDuration, getSections, getHighlight, onHoverTime})` — renders synchronized offscreen-cached spectral lanes from `{canvas, getBins, isAvailable, isAudible}` descriptors.
 - `mountPianoRoll(canvas, transport, getTrack, {isOpen, getWindowSeconds, onSelectNote})` — renders rounded note capsules with attack caps plus a dedicated bottom `VEL` velocity stem lane.
+- `mountWebGLStage(canvas, transport, getBins, {getDuration, getBpm, getGridOrigin, fps=24, fragmentShader, isHidden})` — renders an offline 24fps GLSL WebGL stage driven by precomputed 3-band energy and BPM phase (uniforms `uRes`, `uTime`, `uEnergy`, `uLow`, `uMid`, `uHigh`, `uBeat`, `uPlaying`, `uLight`, `uBg`, `uAccent`, `uTint2`, `uTint3`), sleeping at 0fps when paused or scrolled out of view. Songs can swap the shader via `visual_shader` or register a custom stage renderer via `extra_script` (`globalThis.SetloomStageRenderer` or `SetloomRoom.setStageRenderer`).

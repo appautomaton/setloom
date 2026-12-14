@@ -2,9 +2,10 @@
 
 # Tooling
 
-Tool interfaces, analysis units and local runtimes. The active workstation is
-macOS; use [Workflow](workflow.md) for production stages and
-[Reconstruction](reconstruction.md) for musical interpretation.
+Tool interfaces, analysis units and local runtimes on macOS. Use
+[Workflow](workflow.md) for production stages and
+[setloom-reference-reconstruction](../.agents/skills/setloom-reference-reconstruction/SKILL.md)
+for transcription and replay playbooks.
 
 ## The stack
 
@@ -25,7 +26,8 @@ voices offline via `scsynth`, keeping `SynthDef` design and CC mappings in the
 track's own source. For sample-rate trajectory synthesis (such as multi-band
 channel vocoders or continuous formant modulation), `setloom.sc_nrt.render_scsynth_nrt`
 streams a float32 CAF control matrix and timed OSC events through headless
-`scsynth -N`.
+`scsynth -N`, with optional `active_window_s` or `gate_channels` trimming and
+`cache=True` memoization across mix passes.
 
 For multi-sampled acoustic and electric instruments, `setloom.sampler` parses
 open gzipped XML Ableton presets (`.adg` / `.adv`) into melodic chains
@@ -44,9 +46,12 @@ For spatial convolution,
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
 
 For acoustic studies, `setloom.resynthesis` recreates percussion and textures
-from measured band energies, stereo coherence and modal frequencies. Those
-measurements can carry an entire phrase. To check a transcription, [play the
-score](reconstruction.md#representation-and-provenance) with an instrument.
+from measured band energies, stereo coherence and modal frequencies. Persist
+control dictionaries with `save_controls` and `load_controls`, which pack
+uniform time grids, zero sub-floor mantissa dust, quantize bounded envelopes to
+`float16` in compressed `.npz` archives, and refuse raw complex STFT dumps.
+To check a transcription, [play the score](../.agents/skills/setloom-reference-reconstruction/SKILL.md)
+with an instrument.
 
 `setloom.formants` segments speech modulators with Schmitt-trigger
 periodicity hysteresis, coarticulated formant warping, open-vowel
@@ -68,33 +73,21 @@ and detail after conversion. Do not keep permanent PNG/JPEG equivalents or
 pre-generate upload variants. Convert in scratch only when a selected destination
 actually requires another format.
 
-## Audio files
+## Audio files and write amplification
 
-Use `setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="FLOAT")`
-for float32 working renders. The `PCM_24` default suits delivery renders. WAV
-writes automatically leave exact zero-byte regions sparse where the filesystem
-supports it. Dense audio keeps the native writer. Samples, headroom, duration
-and ordinary audio readers are unchanged; no silence threshold or extra codec
-is involved. Separation uses this writer only for explicit WAV export.
+Use `setloom.audio.write_audio(path, audio, sample_rate=sr)` (`PCM_24` default)
+or `.flac` for sub-0-dBFS working and delivery stems. Reserve `subtype="FLOAT"`
+WAV for signals that genuinely exceed `0 dBFS` before bus limiting, and never
+persist multi-hundred-MB float32 `.caf` or `.wav` scratch stems alongside final
+mixes or previews. WAV writes automatically leave exact zero-byte regions sparse
+where the filesystem supports it. When encoding compressed audition previews
+from arrays already in RAM, call `setloom.audition.encode_preview_array` to pipe
+`f32le` directly into FFmpeg without writing temporary lossless files to disk.
 
-Sparse allocation reduces disk use, not the size of a fully decoded array or
-model computation. Logical file size stays unchanged; check allocated size when
-measuring disk use. Copies may expand the holes. Keep using bounded reads and
-remove obsolete reproducible scratch instead of retaining duplicate renders.
-
-### Working files for transcription
-
-Keep one working set in `tmp/<track>/`. Before a costly run, check allocated
-space with `du -sh` and compare the existing inputs, model, settings and time
-range with what you need. Reuse compatible stems and note candidates. The
-standalone CLI reruns inference when invoked. A patch change needs neither
-separation nor transcription.
-
-Keep the score, patches, routing and source takes editable. Test edits on the
-affected phrase with enough lead-in and decay for the effects. Rebuild changed
-parts and dependent buses, then check the full requested form. Reference the
-same unchanged files across trials. Check audition links, feedback and rebuild
-inputs before removing reproducible scratch.
+Check allocated disk use with `du -sh` (`_SparseWavIO` holes do not shrink logical
+byte size, and plain file copies can expand holes). Keep one working set per track
+under `tmp/<track>/`, test edits on the affected phrase or section first, share
+unchanged backing assets via hardlinks, and remove superseded reproducible scratch.
 
 ### Short listening clips
 
@@ -111,38 +104,23 @@ for longer comparisons.
 
 ### Mastering loudness
 
-Set `target_lufs` and the true-peak ceiling explicitly in each production. Choose
-loudness against relevant reference recordings and the intended musical dynamics;
-a previous render's level is not an implicit project standard. Use the same meter
-and full-song scope for reference/output comparisons, and distinguish the requested
-target from the achieved level after limiting. Report Integrated LUFS, true peak
-and loudness range together when evaluating a master. Decoded MP3 peaks are not
-a delivery ceiling to copy. Raising gain alone does not establish a good louder mix.
+Set `target_lufs` and `ceiling_dbtp` explicitly against relevant reference
+recordings, reporting Integrated LUFS, true peak (`dBTP`), and loudness range
+(`LU`) together on full-song scope.
 
-`setloom.audio.measure_loudness(path)` supplies consistent whole-file FFmpeg
-measurements for references and encoded exports: `integrated_lufs`,
-`true_peak_dbtp`, and `loudness_range_lu`. Below-gate loudness or silent peaks
-are `None`. Processing-side `integrated_lufs(array)` still uses pyloudnorm;
-small meter differences are expected, so use the file meter on both sides of an A/B.
-When balancing stems whose active density varies across a song (such as solos or
-sparse intros), `scale_window_lufs(audio, start_s, end_s, target_lufs)` calibrates
-each stem's in-mix pocket over a dense ensemble section in BS.1770 K-weighted LUFS
-rather than whole-song RMS.
+`setloom.audio.measure_loudness(path)` and `measure_loudness_array(audio, sample_rate=sr)`
+supply consistent FFmpeg EBU R128 measurements (`192 kHz` true peak) for files and
+in-memory buffers: `integrated_lufs`, `true_peak_dbtp`, and `loudness_range_lu`
+(`None` when below gate). `write_master` meters the PCM24-quantized signal in
+memory before writing disk once. Processing-side `integrated_lufs(array)` uses
+pyloudnorm, so use the FFmpeg meter on both sides of an A/B. For stems with
+varying song density, `scale_window_lufs(audio, start_s, end_s, target_lufs)`
+calibrates level over an active ensemble window in BS.1770 K-weighted LUFS.
 
 For explicit mastering chains, `gain_db(audio, drive)` followed by
-`limit_peak_lookahead(...)` provides stereo-linked, delay-compensated FFmpeg
-limiting at 4x sample rate with a post-resampling peak check. Input gain,
-lookahead and release are production choices; the limiter does not chase LUFS.
-`limit_peak()` uses array-based gain smoothing; `master()` combines loudness
-normalization with that stage. Current retained productions still use them.
-Their hold window is not equivalent to lookahead: changing the limiter is a
-per-production mastering revision, not a mechanical parameter rename.
-
-`write_master(path, audio, **settings)` combines that explicit drive/limiter chain,
-PCM24 export, encoded-file measurement and target/ceiling checks.
-The [Umklapp renderer](../music/umklapp/source/render.py) keeps mix preparation
-and level choices in the production. No hash ledger or stem cache is
-required by this delivery path.
+`limit_peak_lookahead(...)` runs stereo-linked, delay-compensated FFmpeg limiting
+at 4x sample rate. `limit_peak()` and `master()` provide array-based gain-smoothed
+limiting for existing productions that specify them.
 
 ## Visual audio inspection
 
@@ -227,46 +205,28 @@ Interpretation limits:
   neighboring events at dense tempos. Incomplete windows are `null`, not silence.
   A continuing voice or effect can produce a maximum without a fresh note.
 
-### Compare rhythmic patterns
+### Compare rhythmic and spectral differences
 
-For a repeating accent pattern, pass aligned audio arrays to
-`setloom.anatomy.comparison.groove_grid`. It averages power over complete
-bars and reports each slot relative to the loudest slot in its band. Check
-the absolute levels too. A whole band can be too quiet with the right accents.
-
-For stereo reverb air, boxy midrange buildup and dynamic punch against the full
-original mix, pass aligned stereo arrays to
-`setloom.anatomy.comparison.mid_side_balance`. It matches integrated loudness
-and reports band-by-band Mid and Side levels, Side-to-Mid differences, and Mid
-crest factor across low, chest, box, presence and air ranges.
-
-For a missing fill, late attack or lingering tail, use `compare_rhythm_grid`
-on the inspection reports. It keeps the time of the largest difference.
-The two measurements use different filters and windows. Compare like with like.
-
-When the main beats line up but the groove feels different, compare the
-subdivisions at matched loudness. Use the same clock and bands for both
-recordings. Choose a cycle that fits the phrase. For a bar of 4/4 at four
-subdivisions per beat, use 16 steps. If the percussion answers on alternate
-bars, compare at least 32 steps so the two patterns stay distinct. With the two-source report above,
-compare the tail of each hit as follows.
-
-```python
-from setloom.rhythm import compare_rhythm_grid
-
-original, replay = [s["evidence"] for s in report["sources"]]
-rows = compare_rhythm_grid(original, replay, cycle_steps=16, field="tail_rms_dbfs")
-```
-
-Each row gives the band, zero-based position in the cycle, paired count,
-median difference and the largest signed discrepancy with its song time.
-Positive values mean more energy in the replay. Check `attack_rms_dbfs`
-for a missed accent and `tail_rms_dbfs` for a hit that masks the next
-one. Include several repeats and inspect isolated differences at their
-timestamps. A high-frequency tick and a floor tom can share a beat but
-need different notes, timing or releases. Listen before assigning a cause.
-
-The measurement-to-performance workflow is in [reconstruction.md](reconstruction.md).
+- **`setloom.anatomy.comparison.groove_grid(reference, replay, sample_rate, bpm=..., grid_origin_s=...)`**:
+  averages bar-folded subdivision power across bands (relative to each band's peak
+  slot) to diagnose off-beat pocket deficits, sub decay spilling into rest slots
+  and dry mid-high gaps.
+- **`setloom.anatomy.comparison.mid_side_balance(reference, replay, sample_rate)`**:
+  loudness-matches aligned stereo arrays and reports Mid/Side band levels,
+  Side-to-Mid width differences and Mid crest factor across `low`, `chest`, `box`,
+  `presence` and `air`.
+- **`setloom.rhythm.compare_rhythm_grid(original, replay, cycle_steps=16, field="tail_rms_dbfs")`**:
+  compares paired `analyze_rhythm` JSON evidence (`attack_rms_dbfs` or
+  `tail_rms_dbfs` across `16` or `32` steps), returning median differences and the
+  timestamp of the largest signed discrepancy (positive = louder in replay).
+- **`setloom.anatomy.triage.spectral_residual_audit(reference, replay, sample_rate)`**:
+  flags time windows where the replay lacks broadband or band energy (channel-power
+  averaged; inspect shorter windows for transient fills and check Mid/Side width
+  separately).
+- **`setloom.anatomy.comparison.spectral_gaps(reference, replay, sample_rate)`**:
+  compares phase-invariant local pitch-bin power on aligned, level-matched arrays
+  (`nearby_s` distinguishes slight onset/envelope offsets from missing notes or
+  harmonics).
 
 ## Reference surfaces
 

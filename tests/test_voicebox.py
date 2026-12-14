@@ -132,6 +132,9 @@ def test_cli_reuses_takes_and_exports_additive_stems(tmp_path, monkeypatch):
     sf.write(dry, vowel(800), RATE)
     assert main(args) == 0
     assert not np.allclose(sf.read(mix)[0], audio)
+    flac_mix = tmp_path / "mix.flac"
+    assert main(["voicebox", str(score), "--out", str(flac_mix), "--stems", str(tmp_path / "fparts")]) == 0
+    assert flac_mix.is_file() and (tmp_path / "fparts/lead.flac").is_file()
 
 
 def test_cli_checks_inputs_before_writing(tmp_path):

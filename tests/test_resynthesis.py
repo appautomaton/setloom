@@ -119,3 +119,63 @@ def test_unvoiced_articulation_extracts_sibilants_and_instrumental_pitch_merges_
     # At phrase onset t = 0.10s, upward scoop starts below 62.
     assert float(np.interp(0.10, clock, curve)) < 61.5
 
+
+def test_save_and_load_controls_roundtrip_shrinks_archive_and_rejects_complex_stft(
+    tmp_path,
+) -> None:
+    import pytest
+
+    from setloom.resynthesis import load_controls, save_controls
+
+    sr = 44_100
+    duration_s = 1.5
+    rng = np.random.default_rng(11)
+    stereo = np.zeros((int(sr * duration_s), 2), dtype=np.float32)
+    stereo[int(0.2 * sr) : int(0.5 * sr)] = (
+        0.2 * rng.standard_normal((int(0.3 * sr), 2))
+    ).astype(np.float32)
+    events = [{"start_s": 0.2, "end_s": 0.5, "velocity": 100.0}]
+    fitted = analyze_band_excitation(stereo, events, sample_rate=sr)
+
+    raw_npz = tmp_path / "raw.npz"
+    np.savez(raw_npz, **fitted)
+    compact_npz = save_controls(tmp_path / "compact.npz", fitted)
+    assert compact_npz.stat().st_size < raw_npz.stat().st_size * 0.35
+
+    reloaded = load_controls(compact_npz)
+    assert reloaded["sample_rate"] == sr
+    np.testing.assert_allclose(reloaded["time_s"], fitted["time_s"], atol=1e-6)
+    np.testing.assert_allclose(reloaded["edges_hz"], fitted["edges_hz"], atol=1e-9)
+    rendered = synthesize_band_excitation(events, reloaded, duration_s=duration_s, seed=3)
+    assert rendered.shape == stereo.shape and np.isfinite(rendered).all()
+
+    with pytest.raises(ValueError, match="complex"):
+        save_controls(tmp_path / "bad.npz", {"stft": np.ones((8, 8), dtype=np.complex64)})
+
+    # Custom *_hz / *_s arrays, large values, booleans, and >64-char keys keep exact types & precision.
+    long_key = "custom_formant_trajectory_parameter_" + ("x" * 40) + "_hz"
+    bespoke = save_controls(
+        tmp_path / "bespoke.npz",
+        {
+            "f1_hz": np.array([720.125, 2500.375, 4480.875], dtype=np.float32),
+            "onset_s": np.array([12.3456, 350.1234], dtype=np.float64),
+            "unscaled_energy": np.array([25.5, 120.25], dtype=np.float32),
+            "voiced_flag": True,
+            long_key: np.array([1234.567], dtype=np.float32),
+        },
+    )
+    loaded_bespoke = load_controls(bespoke)
+    assert loaded_bespoke["voiced_flag"] is True and isinstance(loaded_bespoke["voiced_flag"], bool)
+    assert loaded_bespoke["f1_hz"].dtype == np.float32
+    np.testing.assert_array_equal(
+        loaded_bespoke["f1_hz"], np.array([720.125, 2500.375, 4480.875], dtype=np.float32)
+    )
+    assert loaded_bespoke["onset_s"].dtype == np.float64
+    np.testing.assert_allclose(loaded_bespoke["onset_s"], [12.3456, 350.1234], atol=1e-12)
+    np.testing.assert_array_equal(
+        loaded_bespoke["unscaled_energy"], np.array([25.5, 120.25], dtype=np.float32)
+    )
+    np.testing.assert_array_equal(
+        loaded_bespoke[long_key], np.array([1234.567], dtype=np.float32)
+    )
+

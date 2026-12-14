@@ -7,6 +7,11 @@ from .media import (
     encode_aac_preview,
     encode_aac_previews_parallel,
     encode_listening_clip,
+    encode_mp3_preview,
+    encode_mp3_previews_parallel,
+    encode_preview,
+    encode_preview_array,
+    encode_previews_parallel,
     matched_preview_gains,
     prune_estimate_audio,
 )
@@ -18,6 +23,7 @@ from .projections import (
     waveform_summary,
 )
 from .studio import (
+    STUDIO_PRESETS,
     EditionSpec,
     PassageSpec,
     PartSpec,
@@ -27,6 +33,7 @@ from .studio import (
 )
 
 __all__ = [
+    "STUDIO_PRESETS",
     "AudioOption",
     "EditionSpec",
     "PartSpec",
@@ -40,6 +47,11 @@ __all__ = [
     "encode_aac_preview",
     "encode_aac_previews_parallel",
     "encode_listening_clip",
+    "encode_mp3_preview",
+    "encode_mp3_previews_parallel",
+    "encode_preview",
+    "encode_preview_array",
+    "encode_previews_parallel",
     "matched_preview_gains",
     "midi_lane_summary",
     "midi_notes_projection",

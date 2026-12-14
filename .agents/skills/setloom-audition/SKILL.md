@@ -7,59 +7,15 @@ description: Design, build, or revise directly openable local HTML auditions and
 
 # Setloom Audition Rooms
 
-Deliver a self-contained `index.html` at the song's root that opens directly via
-`file://` with no local server, npm project, or network dependency. Playback starts
-only on user action; building or styling a page never resets a listening verdict.
+Deliver a self-contained `index.html` at the song's root that opens directly via `file://` with no local server, npm project or network dependency. Playback starts only on user action.
 
-- For in-context listening, export one [short compressed clip](../../../docs/tooling.md#short-listening-clips)
-  with `setloom audition clip`. Keep raw audio and longer A/B material local.
-- Ground the layout in the actual listening question: matched-loudness A/B comparison,
-  contribution-level stem solos, vocal/instrument passage trials, or MIDI inspection.
-  Choose loudness policy explicitly (`matched_preview_gains` vs delivery master).
-- For reconstruction, offer exactly two full mixes. Open paused on **Reference**
-  (the original recording) and switch in place to **Replay** (the current
-  [performance of the score](../../../docs/reconstruction.md#representation-and-provenance)).
-  Keep previous renders and diagnostic trials off the page. Match loudness,
-  align the playheads and verify that the MIDI drives the replay. Label
-  separated estimates as reference material where the listener selects them.
-- Let listeners solo each independent performance part and hear its returns.
-  Keep any group mixes alongside those solos. For separation review, link a
-  [source index](../../../docs/tooling.md#review-separated-parts) built with
-  `setloom audition estimates` or `build_estimate_page` so listeners can
-  inspect full tracks, brief checks, shared passages and unresolved assignments.
-- Express each song's character through CSS design tokens (`--audition-paper`,
-  `--audition-surface`, `--audition-ink`, `--audition-accent`, and 3-band spectral
-  tokens `--audition-spec-low/mid/high`) rather than duplicating transport, stem
-  console, or piano-roll JavaScript.
-- Keep stem lists uncluttered: render each part as a single-line studio strip paired
-  with a synchronized spectral timeline (`spectral_lane_summary` for stem audio or
-  `midi_lane_summary` for MIDI-only parts) that shows frequency register, entrances,
-  and live playback progress. Surface prose part descriptions on hover/solo in one
-  contextual line rather than stacking multi-line cards.
-- Start with the declarative studio compiler (`build_studio_page` / `setloom audition build`
-  with `EditionSpec`, `PartSpec`, `PassageSpec`, and song tokens), or low-level
-  `build_page` when custom `presentation` keys are needed. Introduce a custom
-  `audition/index.html.in` template only when the musical brief calls for a bespoke
-  spatial or visual form, still reusing `SetloomAudition` primitives (`Transport`,
-  `EditionMatrix`, `mountStemConsole`, `mountWaveform`, `mountPianoRoll`,
-  `bindDownloads`, `bindKeyboard`).
-- Expose true option availability across editions. Disable missing counterparts with
-  a clear explanation; never silently substitute a full mix or unrelated file.
-- Project waveforms (`waveform_summary`) and compact MIDI tuples
-  (`midi_notes_projection`) at build time. Keep each song's adapter reproducible at
-  `<song>/audition/build_page.py` or `<song>/audition/studio.json`, and verify with
-  `setloom audition verify <song>`. For reconstruction, add
-  [`--reconstruction`](../../../docs/audition.md#entry-and-authoring-files)
-  with the intended reference and replay preview paths relative to the page.
-- Check edition buttons during muted playback as well as when paused. Verify
-  that switching preserves the playhead and the selected solo, including after
-  seeking to a later section.
+- Ground the room in the listening question: matched-loudness A/B comparison, contribution-level stem solos, passage loops or MIDI inspection. For short in-chat checks, export a single clip with [`setloom audition clip`](../../../docs/tooling.md#short-listening-clips).
+- For reconstruction, offer **Reference** and **Replay** as the two full mixes and open paused on **Replay** (`default_edition="play"`) with **Reference** right beside it at matched loudness and shared playhead. Keep superseded trial versions off the page and label separated estimates clearly where soloable. Verify with `setloom audition verify <song> --reconstruction <ref_rel> <replay_rel>`.
+- Expose independent performance parts and spatial returns as soloable lanes grouped via `PartSpec.group` (with macro-section tabs via `PassageSpec.section`). Link a [separated-estimates index](../../../docs/tooling.md#review-separated-parts) (`estimates_href="estimates/index.html"`) when source stems are part of the study. Disable missing counterparts explicitly without silent fallback.
+- Encode preview audio as dynamic-bitrate VBR (`encode_preview`, `encode_preview_array` piped directly from RAM without temp lossless writes, `encode_mp3_preview` at `-q:a 2`, or `encode_aac_preview` with calibrated encoder VBR). Identical previews across sibling rooms share disk blocks automatically via hardlinks. Omit lossless downloads and per-stem download links.
+- Compose shared primitives with song-owned visual identity: pick or customize a dual-polarity preset (`obsidian-club`, `midnight-slate`, `warm-studio`, `linen-acoustic`), `:root` tokens, `extra_css`, `visual_shader`, `visual_fps` (default `24`, sleeping at `0fps` when paused or offscreen), `default_waveform_mode`, or `extra_script` (`SetloomStageRenderer` / `SetloomRoom`) on top of `build_studio_page` (`<song>/audition/build_page.py` or `studio.json`). Use a custom `audition/index.html.in` template only when a study needs a bespoke DOM layout.
 
-Read only what the current task needs:
+References:
 
-- [Studio schema, design tokens and custom widgets](references/studio-kit-and-tokens.md):
-  declarative `presentation` fields, token palettes, and composable JS primitives.
-- [Transport contract, time offsets and Pages staging](../../../docs/audition.md):
-  media invariants, compatibility redirects, verification, and `publish_audition_pages.py`.
-- [Working stages and listening verdicts](../../../docs/workflow.md#listening-and-continuity):
-  retaining scoped feedback and artifact identity across revisions.
+- [Studio schema, design tokens and custom widgets](references/studio-kit-and-tokens.md): `build_studio_page` parameters, `presentation` schema, token palettes and `SetloomAudition` JS primitives.
+- [Audition contract and Pages staging](../../../docs/audition.md): `AudioOption` units, custom template slots, `Transport` API, path containment and `publish_audition_pages.py`.

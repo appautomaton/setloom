@@ -11,7 +11,7 @@ Separate musical voices when their behavior warrants it, and render layers when
 independent control improves the sound. A continuing carrier, its moving texture
 and its returns need not be independent played parts. Avoid duplicating their
 contribution in the mix. For uncertain source assignments, use
-[reference evidence](../../../../docs/reconstruction.md#representation-and-provenance).
+[reference reconstruction](../../setloom-reference-reconstruction/SKILL.md).
 
 ## Choose an instrument
 

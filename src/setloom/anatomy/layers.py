@@ -163,8 +163,8 @@ def write_separated_estimates(
 ) -> list[Path]:
     """Return full exports. Review also saves brief checks and overlap data at triage."""
     triage = triage or review
-    if output_format not in ("mp3", "wav"):
-        raise ValueError("Choose mp3 or wav for separated estimates")
+    if output_format not in ("mp3", "flac", "wav"):
+        raise ValueError("Choose mp3, flac or wav for separated estimates")
     if local_dbfs is not None:
         if not triage and report_path is None:
             raise ValueError("--local-dbfs requires --triage or --report")
@@ -214,10 +214,10 @@ def write_separated_estimates(
     ceiling = 10 ** (-1 / 20)
     gain = 1.0
     excerpt_gain = 1.0
-    if output_format == "mp3":
-        mp3_names = [*selected_names, *excerpts]
-        if mp3_names:
-            peak = max(float(np.max(np.abs(stems[name]))) for name in mp3_names)
+    if output_format in ("mp3", "flac"):
+        scaled_names = [*selected_names, *excerpts]
+        if scaled_names:
+            peak = max(float(np.max(np.abs(stems[name]))) for name in scaled_names)
             if peak > ceiling:
                 gain = ceiling / peak
         excerpt_gain = gain
@@ -245,6 +245,8 @@ def write_separated_estimates(
                 }
             if path.suffix == ".wav":
                 write_audio(pending, audio, sample_rate=44100, subtype=subtype)
+            elif path.suffix == ".flac":
+                write_audio(pending, audio * scale, sample_rate=44100, subtype="PCM_24")
             else:
                 with sf.SoundFile(
                     pending,

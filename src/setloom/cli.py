@@ -245,8 +245,8 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
             if len(editions) != 2 or len({ed["id"] for ed in editions}) != 2:
                 raise ValueError("expected just two editions, the reference and the replay")
             pair = [ed["mixOption"] for ed in editions]
-            if payload["session"]["default"] != pair[0]:
-                raise ValueError("the page must open on the original full mix")
+            if payload["session"]["default"] != pair[1]:
+                raise ValueError("the page must open on the replay full mix")
             paths = {opt["id"]: unquote(opt["path"]) for opt in opts}
             if len(paths) != len(opts) or any(key not in paths for key in pair):
                 raise ValueError("each mix must resolve to a unique audio option")
@@ -274,6 +274,14 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
                     midi_rel = part.get("midi") if isinstance(part, dict) else None
                     if midi_rel:
                         _local_file(root, unquote(midi_rel))
+            art_rel = pres.get("artwork")
+            if isinstance(art_rel, str) and art_rel:
+                _local_file(root, unquote(art_rel))
+            est_href = pres.get("estimatesHref")
+            if isinstance(est_href, str) and est_href:
+                parsed_est = urlsplit(est_href)
+                if not parsed_est.scheme and not parsed_est.netloc and parsed_est.path:
+                    _local_file(root, unquote(parsed_est.path))
     except Exception as exc:
         print(f"audition verify failed: {exc}", file=sys.stderr)
         return 1
@@ -390,14 +398,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="setloom", description="Setloom audio and MIDI tools")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_separate = sub.add_parser("separate", help="export separated estimates as MP3 or float WAV")
+    p_separate = sub.add_parser(
+        "separate", help="export separated estimates as MP3, PCM24 FLAC, or float WAV"
+    )
     p_separate.add_argument("audio", help="input audio file")
     p_separate.add_argument("--out", required=True, help="output directory for separated estimates")
     p_separate.add_argument(
         "--format",
-        choices=("mp3", "wav"),
+        choices=("mp3", "flac", "wav"),
         default="mp3",
-        help="MP3 (default) or float32 WAV for sample-level analysis",
+        help="MP3 (default), lossless PCM24 FLAC, or float32 WAV for unscaled analysis",
     )
     p_separate.add_argument(
         "--model-root",
@@ -592,7 +602,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--reconstruction",
         nargs=2,
         metavar=("REFERENCE", "REPLAY"),
-        help="check a two-edition room against these preview paths relative to the page, original first",
+        help="check a two-edition room against these preview paths relative to the page (reference first, replay default)",
     )
     p_aud_verify.set_defaults(func=_cmd_audition_verify)
 

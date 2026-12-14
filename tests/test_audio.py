@@ -116,3 +116,53 @@ def test_gaussian_smooth_keeps_non_negative_envelopes_non_negative() -> None:
     smoothed = gaussian_smooth(env, 2_646.0)
     assert smoothed.min() >= 0.0
     assert np.isfinite(smoothed**0.28).all()
+
+
+def test_measure_loudness_array_matches_file_meter_and_write_master_writes_once(
+    tmp_path, monkeypatch
+) -> None:
+    import soundfile as sf
+
+    import setloom.audio as sa
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    sr = 44_100
+    t = np.arange(sr * 2, dtype=np.float32) / sr
+    tone = (0.35 * np.sin(2 * np.pi * 440.0 * t)).astype(np.float32)
+    stereo = np.column_stack([tone, tone * 0.9])
+    wav = tmp_path / "ref.wav"
+    sf.write(wav, stereo, sr, subtype="PCM_24")
+
+    from_file = sa.measure_loudness(wav)
+    from_arr = sa.measure_loudness_array(stereo, sample_rate=sr)
+    assert from_file["integrated_lufs"] is not None and from_arr["integrated_lufs"] is not None
+    assert abs(from_file["integrated_lufs"] - from_arr["integrated_lufs"]) < 0.05
+    assert sa.measure_loudness_array(np.zeros((0, 2), dtype=np.float32), sample_rate=sr) == {
+        "integrated_lufs": None,
+        "true_peak_dbtp": None,
+        "loudness_range_lu": None,
+    }
+
+    writes: list[str] = []
+    real_write_audio = sa.write_audio
+
+    def _spy_write_audio(path, audio, **kwargs):
+        writes.append(str(path))
+        return real_write_audio(path, audio, **kwargs)
+
+    monkeypatch.setattr(sa, "write_audio", _spy_write_audio)
+    hot = np.random.default_rng(7).uniform(-1.8, 1.8, (sr * 2, 2)).astype(np.float32)
+    master_out = tmp_path / "master.flac"
+    report = sa.write_master(
+        master_out,
+        hot,
+        sample_rate=sr,
+        target_lufs=-11.0,
+        input_gain_db=3.0,
+        ceiling_dbtp=-1.0,
+        lookahead_ms=3.0,
+        release_ms=60.0,
+    )
+    assert len(writes) == 1
+    assert master_out.is_file()
+    assert report["within_peak_ceiling"] is True

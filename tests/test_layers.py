@@ -427,3 +427,11 @@ def test_review_wav_scales_hot_excerpts_and_audition_estimates_cli_matches_mp3_g
     payload = json.loads(page.split('type="application/json">')[1].split("</script>")[0])
     mix_opt = next(o for o in payload["session"]["options"] if o["id"] == "mix")
     assert mix_opt["gain"] == pytest.approx(10 ** (mp3_report["output_gain_db"] / 20), rel=1e-3)
+
+    # 3) --format flac writes lossless headroom-scaled PCM24 FLAC stems.
+    flac_dir = tmp_path / "flac-review"
+    flac_dir.mkdir()
+    src3 = flac_dir / "ref.flac"
+    sf.write(src3, np.column_stack([hot_tone * 0.2] * 2), sr)
+    assert main(["separate", str(src3), "--out", str(flac_dir), "--triage", "--format", "flac"]) == 0
+    assert (flac_dir / "piano.flac").is_file()

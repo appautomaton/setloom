@@ -10,6 +10,7 @@ import math
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from typing import BinaryIO
 
@@ -165,6 +166,29 @@ def file_digest(path: str | Path) -> str:
         return hashlib.file_digest(handle, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
 
 
+def _normalize_pipe_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Validate and coerce 1D or 2D audio into little-endian float32 ``(frames, channels)``."""
+    if not isinstance(sample_rate, int) or sample_rate <= 0:
+        raise ValueError("Sample rate must be a positive integer")
+    y = np.asarray(audio, dtype="<f4")
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.ndim != 2 or y.shape[1] not in (1, 2):
+        raise ValueError("Expected audio shaped (frames,) or (frames, one or two channels)")
+    if not np.isfinite(y).all():
+        raise ValueError("Audio must be finite")
+    return np.ascontiguousarray(y, dtype="<f4")
+
+
+def array_digest(audio: np.ndarray, sample_rate: int = DEFAULT_SAMPLE_RATE) -> str:
+    """Return a BLAKE2b content digest of an in-memory float32 audio buffer and sample rate."""
+    y = _normalize_pipe_audio(audio, sample_rate)
+    hasher = hashlib.blake2b(digest_size=20)
+    hasher.update(f"f32le|{sample_rate}|{y.shape[0]}x{y.shape[1]}|".encode())
+    hasher.update(memoryview(y).cast("B"))
+    return hasher.hexdigest()
+
+
 def cache_dir() -> Path:
     """Machine-local cache root: ``SETLOOM_CACHE_DIR`` or the gitignored ``.cache/setloom``."""
     override = os.environ.get("SETLOOM_CACHE_DIR")
@@ -178,6 +202,44 @@ def _ffmpeg_version() -> str:
 
 
 _LOUDNESS_MEMO: dict[str, dict[str, float | None]] = {}
+
+
+def _parse_loudnorm_stderr(stderr: str) -> dict[str, float | None]:
+    match = re.search(r'\{\s*"input_i".*?\}', stderr, re.DOTALL)
+    if match is None:
+        raise RuntimeError("FFmpeg returned no loudness measurements")
+    raw = json.loads(match.group())
+    fields = {
+        "integrated_lufs": "input_i",
+        "true_peak_dbtp": "input_tp",
+        "loudness_range_lu": "input_lra",
+    }
+    return {
+        name: value if math.isfinite(value := float(raw[key])) else None
+        for name, key in fields.items()
+    }
+
+
+def _cached_loudness(key: str, compute_fn) -> dict[str, float | None]:
+    if key in _LOUDNESS_MEMO:
+        return dict(_LOUDNESS_MEMO[key])
+    stored = cache_dir() / "loudness" / f"{key}.json"
+    if stored.is_file():
+        try:
+            _LOUDNESS_MEMO[key] = json.loads(stored.read_text(encoding="utf-8"))
+            return dict(_LOUDNESS_MEMO[key])
+        except (OSError, ValueError):
+            pass
+    measured = compute_fn()
+    _LOUDNESS_MEMO[key] = measured
+    try:
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        pending = stored.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        pending.write_text(json.dumps(measured), encoding="utf-8")
+        pending.replace(stored)
+    except OSError:
+        pass  # The cache is an optimization; measurement already succeeded.
+    return dict(measured)
 
 
 def measure_loudness(path: str | Path) -> dict[str, float | None]:
@@ -195,25 +257,26 @@ def measure_loudness(path: str | Path) -> dict[str, float | None]:
     key = hashlib.blake2b(
         f"loudnorm-v1|{_ffmpeg_version()}|{file_digest(path)}".encode(), digest_size=20
     ).hexdigest()
-    if key in _LOUDNESS_MEMO:
-        return dict(_LOUDNESS_MEMO[key])
-    stored = cache_dir() / "loudness" / f"{key}.json"
-    if stored.is_file():
-        try:
-            _LOUDNESS_MEMO[key] = json.loads(stored.read_text(encoding="utf-8"))
-            return dict(_LOUDNESS_MEMO[key])
-        except (OSError, ValueError):
-            pass
-    measured = _measure_loudness_ffmpeg(path)
-    _LOUDNESS_MEMO[key] = measured
-    try:
-        stored.parent.mkdir(parents=True, exist_ok=True)
-        pending = stored.with_suffix(f".{os.getpid()}.tmp")
-        pending.write_text(json.dumps(measured), encoding="utf-8")
-        pending.replace(stored)
-    except OSError:
-        pass  # The cache is an optimization; measurement already succeeded.
-    return dict(measured)
+    return _cached_loudness(key, lambda: _measure_loudness_ffmpeg(path))
+
+
+def measure_loudness_array(
+    audio: np.ndarray, *, sample_rate: int = DEFAULT_SAMPLE_RATE
+) -> dict[str, float | None]:
+    """Measure an in-memory audio buffer with FFmpeg's EBU R128 meter via stdin pipe.
+
+    Eliminates temporary WAV/CAF disk writes when checking loudness or true peak on
+    arrays in RAM, while using the exact same FFmpeg 192 kHz ``loudnorm`` meter and
+    persistent content cache as ``measure_loudness``.
+    """
+    y = _normalize_pipe_audio(audio, sample_rate)
+    if len(y) == 0:
+        return {"integrated_lufs": None, "true_peak_dbtp": None, "loudness_range_lu": None}
+    key = hashlib.blake2b(
+        f"loudnorm-arr-v1|{_ffmpeg_version()}|{array_digest(y, sample_rate)}".encode(),
+        digest_size=20,
+    ).hexdigest()
+    return _cached_loudness(key, lambda: _measure_loudness_pipe(y, sample_rate))
 
 
 def _measure_loudness_ffmpeg(path: Path) -> dict[str, float | None]:
@@ -238,19 +301,34 @@ def _measure_loudness_ffmpeg(path: Path) -> dict[str, float | None]:
         capture_output=True,
         text=True,
     )
-    match = re.search(r'\{\s*"input_i".*?\}', result.stderr, re.DOTALL)
-    if match is None:
-        raise RuntimeError("FFmpeg returned no loudness measurements")
-    raw = json.loads(match.group())
-    fields = {
-        "integrated_lufs": "input_i",
-        "true_peak_dbtp": "input_tp",
-        "loudness_range_lu": "input_lra",
-    }
-    return {
-        name: value if math.isfinite(value := float(raw[key])) else None
-        for name, key in fields.items()
-    }
+    return _parse_loudnorm_stderr(result.stderr)
+
+
+def _measure_loudness_pipe(y: np.ndarray, sample_rate: int) -> dict[str, float | None]:
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-f",
+            "f32le",
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            str(y.shape[1]),
+            "-i",
+            "pipe:0",
+            "-af",
+            "loudnorm=print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        input=memoryview(y).cast("B"),
+        check=True,
+        capture_output=True,
+    )
+    return _parse_loudnorm_stderr(result.stderr.decode("utf-8", errors="replace"))
 
 
 def normalize_lufs(
@@ -406,6 +484,13 @@ def limit_peak_lookahead(
     return limited
 
 
+def _quantize_pcm24(audio: np.ndarray) -> np.ndarray:
+    """Match signed 24-bit integer PCM quantization in float32 for pre-write metering."""
+    scale = 8_388_608.0  # 2**23
+    clipped = np.clip(np.asarray(audio, dtype=np.float32), -1.0, (scale - 1.0) / scale)
+    return (np.round(clipped * scale) / scale).astype(np.float32)
+
+
 def write_master(
     path: str | Path,
     audio: np.ndarray,
@@ -421,8 +506,9 @@ def write_master(
     """Write a PCM24 master with explicit processing and measured delivery checks.
 
     The target is a check, not an automatic drive adjustment. Composition, bus
-    balance and other processing remain with the production. The delivered file
-    uses the same FFmpeg meter as reference comparisons.
+    balance and other processing remain with the production. Metering and any
+    inter-sample true-peak trim run in memory on the PCM24-quantized signal so
+    the output file is written to disk exactly once.
     """
     requested = dict(
         target_lufs=target_lufs,
@@ -441,12 +527,11 @@ def write_master(
         lookahead_ms=lookahead_ms,
         release_ms=release_ms,
     )
-    write_audio(Path(path), mixed, sample_rate=sample_rate, subtype="PCM_24")
-    measured = measure_loudness(path)
+    measured = measure_loudness_array(_quantize_pcm24(mixed), sample_rate=sample_rate)
     if measured["true_peak_dbtp"] is not None and measured["true_peak_dbtp"] > ceiling_dbtp:
         mixed = gain_db(mixed, ceiling_dbtp - measured["true_peak_dbtp"] - 0.02)
-        write_audio(Path(path), mixed, sample_rate=sample_rate, subtype="PCM_24")
-        measured = measure_loudness(path)
+        measured = measure_loudness_array(_quantize_pcm24(mixed), sample_rate=sample_rate)
+    write_audio(Path(path), mixed, sample_rate=sample_rate, subtype="PCM_24")
     error = (
         measured["integrated_lufs"] - target_lufs
         if measured["integrated_lufs"] is not None
