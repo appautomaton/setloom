@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build local HTML auditions from prepared music and track-owned presentation."""
 
+from .estimates import build_estimate_page
 from .media import (
     compact_wav_to_flac,
     encode_aac_preview,
     encode_aac_previews_parallel,
+    encode_listening_clip,
     matched_preview_gains,
     prune_estimate_audio,
 )
@@ -30,12 +32,14 @@ __all__ = [
     "PartSpec",
     "PassageSpec",
     "Session",
+    "build_estimate_page",
     "build_page",
     "build_studio_from_spec",
     "build_studio_page",
     "compact_wav_to_flac",
     "encode_aac_preview",
     "encode_aac_previews_parallel",
+    "encode_listening_clip",
     "matched_preview_gains",
     "midi_lane_summary",
     "midi_notes_projection",

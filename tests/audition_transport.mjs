@@ -65,7 +65,7 @@ function setup({ready = true, timeoutMs = 1000} = {}) {
     {id:'excerpt', label:'Excerpt', path:'excerpt.wav', duration:10, offset:40, gain:.5},
   ];
   const transport = new context.SetloomAudition.Transport({options, default:'one'}, new Media(), {timeoutMs});
-  return {transport, media, raf, pageEvents};
+  return {transport, media, raf, pageEvents, context};
 }
 
 test('initialization and paused switching never play; positions survive', async () => {
@@ -349,5 +349,66 @@ test('bindKeyboard keeps single-key shortcuts active when a button has focus', (
   focusedTag = 'SELECT';
   assert.equal(fire('KeyA', 'a'), false);
   assert.equal(flipped, 1);
+  transport.destroy();
+});
+
+test('edition buttons survive playback frames and switch in place while playing', async () => {
+  const {transport, media, context, raf} = setup();
+  const elements = new Map();
+  const element = () => ({
+    children: [], dataset: {}, handlers: {},
+    append(...children) { this.children.push(...children); },
+    classList: {toggle() {}}, style: {setProperty() {}},
+    appendChild(child) { this.children.push(child); },
+    replaceChildren(...children) { this.children = children; },
+    setAttribute(name, value) { this[name] = value; },
+    toggleAttribute() {},
+    addEventListener(name, fn) { this.handlers[name] = fn; },
+    click() { if (!this.disabled) this.handlers.click(); },
+  });
+  const byId = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  context.document = {
+    getElementById: byId, createElement: element, createTextNode: text => text,
+    querySelectorAll: () => [], addEventListener() {},
+  };
+  context.SetloomAudition.Transport = class { constructor() { return transport; } };
+  byId('setloom-audition-data').textContent = JSON.stringify({
+    session: {options: [...transport.options.values()]},
+    presentation: {passages: [
+      {name: 'Call', start: 6, end: 8}, {name: 'Answer', start: 11, end: 13},
+    ], editions: [
+      {id: 'a', label: 'Synth', mixOption: 'one'},
+      {id: 'b', label: 'Reference', mixOption: 'two'},
+    ]},
+  });
+  vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
+  assert.equal(byId('chapter').hidden, true);
+  await transport.play();
+  const buttons = byId('editions');
+  const [synth, reference] = buttons.children;
+  // A normal press spans multiple frames. The release must hit the same button.
+  media[0].currentTime = 7.25;
+  for (const [id, frame] of [...raf]) {
+    raf.delete(id);
+    frame();
+  }
+  assert.equal(buttons.children[1], reference);
+  assert.equal(byId('chapter').textContent, 'Call');
+  for (const [button, option] of [[reference, 'two'], [synth, 'one']]) {
+    button.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(transport.state().option, option);
+    assert.equal(transport.state().playing, true);
+    assert.equal(transport.now(), 7.25);
+    assert.equal(button['aria-pressed'], 'true');
+    assert.equal(buttons.children[0], synth);
+    assert.equal(buttons.children[1], reference);
+  }
+  transport.seek(9);
+  assert.equal(byId('chapter').hidden, true);
+  assert.equal(byId('chapter').textContent, '');
   transport.destroy();
 });

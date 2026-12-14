@@ -19,17 +19,22 @@ def _cmd_separate(args: argparse.Namespace) -> int:
     try:
         from setloom.anatomy.layers import write_separated_estimates
 
-        kwargs: dict[str, object] = {}
-        if getattr(args, "model", "53stem") != "53stem":
-            kwargs["model_preset"] = args.model
-        if getattr(args, "stems", None):
-            kwargs["target_stems"] = [s.strip() for s in args.stems.split(",") if s.strip()]
-        if getattr(args, "triage", False):
-            kwargs["triage"] = True
-        if getattr(args, "report", None):
-            kwargs["report_path"] = Path(args.report)
+        targets = None
+        if args.stems is not None:
+            targets = [s.strip() for s in args.stems.split(",") if s.strip()]
+            if not targets:
+                raise ValueError("--stems requires at least one stem name")
         paths = write_separated_estimates(
-            Path(args.audio), Path(args.out), Path(args.model_root), **kwargs  # type: ignore[arg-type]
+            Path(args.audio),
+            Path(args.out),
+            Path(args.model_root),
+            model_preset=args.model,
+            target_stems=targets,
+            output_format=args.format,
+            triage=args.triage,
+            review=args.review,
+            report_path=args.report,
+            local_dbfs=args.local_dbfs,
         )
     except Exception as exc:
         print(f"separate failed: {exc}", file=sys.stderr)
@@ -98,6 +103,23 @@ def _cmd_play(args: argparse.Namespace) -> int:
     return subprocess.run([player, str(audio)]).returncode
 
 
+def _cmd_audition_clip(args: argparse.Namespace) -> int:
+    import subprocess
+
+    from setloom.audition.media import DEFAULT_CLIP_SECONDS, encode_listening_clip
+
+    duration = DEFAULT_CLIP_SECONDS if args.duration is None else args.duration
+    try:
+        path = encode_listening_clip(
+            args.audio, args.out, start=args.start, duration=duration, mono=args.mono
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"audition clip failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"{args.start:g}–{args.start + duration:g} s · {path.stat().st_size:,} bytes · {path}")
+    return 0
+
+
 def _cmd_audition_build(args: argparse.Namespace) -> int:
     import runpy
 
@@ -131,6 +153,55 @@ def _cmd_audition_build(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"audition build failed: {exc}", file=sys.stderr)
         return 1
+
+
+def _cmd_audition_estimates(args: argparse.Namespace) -> int:
+    import json
+
+    from setloom.audition.estimates import build_estimate_page
+
+    root = Path(args.target).resolve()
+    report_path = (args.report if args.report is not None else root / "triage.json").resolve()
+    try:
+        if not root.is_dir():
+            raise ValueError(f"estimates directory not found: {args.target}")
+        if not report_path.is_file():
+            raise ValueError(f"missing triage report: {report_path}")
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        mix_path = Path(args.mix)
+        if mix_path.is_absolute():
+            mix_rel = mix_path.resolve().relative_to(root).as_posix()
+        else:
+            mix_rel = mix_path.as_posix()
+        routes = None
+        parts = None
+        notes = None
+        if args.routes is not None:
+            raw = json.loads(Path(args.routes).read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("--routes JSON must be an object")
+            if "routes" in raw or "performance_parts" in raw or "notes" in raw:
+                routes = raw.get("routes")
+                parts = raw.get("performance_parts")
+                notes = raw.get("notes")
+            else:
+                routes = raw
+                parts = {part: part for targets in raw.values() for part in targets}
+        out = build_estimate_page(
+            root,
+            title=args.title or f"{root.name} · Source estimates",
+            mix=mix_rel,
+            report=report,
+            routes=routes,
+            performance_parts=parts,
+            notes=notes,
+            mix_gain=args.mix_gain,
+        )
+    except Exception as exc:
+        print(f"audition estimates failed: {exc}", file=sys.stderr)
+        return 1
+    print(out)
+    return 0
 
 
 def _cmd_audition_verify(args: argparse.Namespace) -> int:
@@ -169,6 +240,22 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
         for exp_path in payload.get("exports", {}):
             _local_file(root, exp_path)
         pres = payload.get("presentation", {})
+        if args.reconstruction:
+            editions = pres.get("editions", [])
+            if len(editions) != 2 or len({ed["id"] for ed in editions}) != 2:
+                raise ValueError("expected just two editions, the reference and the replay")
+            pair = [ed["mixOption"] for ed in editions]
+            if payload["session"]["default"] != pair[0]:
+                raise ValueError("the page must open on the original full mix")
+            paths = {opt["id"]: unquote(opt["path"]) for opt in opts}
+            if len(paths) != len(opts) or any(key not in paths for key in pair):
+                raise ValueError("each mix must resolve to a unique audio option")
+            mixes = [_local_file(root, paths[key]) for key in pair]
+            if mixes[0].samefile(mixes[1]):
+                raise ValueError("reference and replay point to the same file")
+            for actual, expected in zip(mixes, args.reconstruction):
+                if not actual.samefile(_local_file(root, expected)):
+                    raise ValueError(f"expected {expected} in place of {actual.name}")
         if isinstance(pres, dict):
             downloads = pres.get("downloads", ())
             if isinstance(downloads, list):
@@ -303,9 +390,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="setloom", description="Setloom audio and MIDI tools")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_separate = sub.add_parser("separate", help="write separated estimates as WAVs")
+    p_separate = sub.add_parser("separate", help="export separated estimates as MP3 or float WAV")
     p_separate.add_argument("audio", help="input audio file")
     p_separate.add_argument("--out", required=True, help="output directory for separated estimates")
+    p_separate.add_argument(
+        "--format",
+        choices=("mp3", "wav"),
+        default="mp3",
+        help="MP3 (default) or float32 WAV for sample-level analysis",
+    )
     p_separate.add_argument(
         "--model-root",
         default=str(_paths.models_dir("roformer")),
@@ -324,11 +417,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_separate.add_argument(
         "--triage",
         action="store_true",
-        help="prune silent heads, phantom cross-bleed, and hierarchical multi-label duplicates; writes triage.json",
+        help="write only selected estimates after checking local activity, bleed and duplicates",
+    )
+    p_separate.add_argument(
+        "--review",
+        action="store_true",
+        help="triage, compare active stems and save six-second MP3 checks of excluded estimates",
+    )
+    p_separate.add_argument(
+        "--local-dbfs",
+        type=float,
+        help="rescue short parts by their loudest one-second RMS (default -40 dBFS, with --triage or --report)",
     )
     p_separate.add_argument(
         "--report",
-        help="optional output path for acoustic triage JSON report (even without --triage)",
+        type=Path,
+        help="JSON report path (default with --triage: OUT/triage.json). Alone it does not filter audio",
     )
     p_separate.set_defaults(func=_cmd_separate)
 
@@ -459,9 +563,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audition = sub.add_parser(
         "audition",
-        help="build or verify self-contained offline HTML listening rooms",
+        help="cut short compressed listening clips or build and verify offline listening rooms",
     )
     aud_sub = p_audition.add_subparsers(dest="audition_command", required=True)
+    clip = aud_sub.add_parser("clip", help="export a short MP3 or M4A listening window")
+    clip.add_argument("audio", type=Path, help="input recording or stem")
+    clip.add_argument("--start", type=float, required=True, help="start in file seconds")
+    clip.add_argument("--duration", type=float, help="seconds (default 3, max 5)")
+    clip.add_argument("--mono", action="store_true", help="64 kb/s mono instead of 96 kb/s stereo")
+    clip.add_argument("--out", type=Path, required=True, help="output .mp3 or .m4a")
+    clip.set_defaults(func=_cmd_audition_clip)
     p_aud_build = aud_sub.add_parser(
         "build",
         help="compile a studio.json manifest or run a track's audition/build_page.py",
@@ -477,7 +588,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="verify an assembled index.html has valid local assets and zero external dependencies",
     )
     p_aud_verify.add_argument("target", help="track directory or assembled index.html")
+    p_aud_verify.add_argument(
+        "--reconstruction",
+        nargs=2,
+        metavar=("REFERENCE", "REPLAY"),
+        help="check a two-edition room against these preview paths relative to the page, original first",
+    )
     p_aud_verify.set_defaults(func=_cmd_audition_verify)
+
+    p_aud_est = aud_sub.add_parser(
+        "estimates",
+        help="build an offline listening index for a `setloom separate --review` directory",
+    )
+    p_aud_est.add_argument(
+        "target", help="directory containing separated estimates and triage.json"
+    )
+    p_aud_est.add_argument(
+        "--mix",
+        required=True,
+        help="reference audio path inside the target directory (relative to target)",
+    )
+    p_aud_est.add_argument(
+        "--report", type=Path, help="triage.json path (default TARGET/triage.json)"
+    )
+    p_aud_est.add_argument("--title", help="page title (default derived from directory name)")
+    p_aud_est.add_argument(
+        "--routes",
+        type=Path,
+        help="optional JSON mapping stem names to performance parts (or {routes, performance_parts, notes})",
+    )
+    p_aud_est.add_argument(
+        "--mix-gain",
+        type=float,
+        help="linear playback gain for Reference (default matches output_gain_db for MP3 runs)",
+    )
+    p_aud_est.set_defaults(func=_cmd_audition_estimates)
 
     return parser
 

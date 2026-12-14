@@ -1,0 +1,19 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title><!-- AUDITION_STYLE --></head>
+<body><main>
+<header><small>SETLOOM &nbsp; / &nbsp; SOURCE ESTIMATES</small><h1>{{TITLE}}</h1>
+<p id="summary"></p>
+<p>Choose a name to hear the same moment, or a time to jump to its loudest window. Model labels can describe the same performance.</p>
+</header>
+<section id="deck">
+<div id="bar"><button id="toggle">Play</button><button id="mix">Reference</button><strong id="solo"></strong><output id="clock"></output></div>
+<input type="range" aria-label="Song position" id="seek" min="0" step=".01" value="0">
+<div id="detail"></div>
+</section>
+<div id="filter"><input id="find" type="search" placeholder="Find a stem or voice" aria-label="Search stems and voices"><nav id="tabs" aria-label="Filter estimates"></nav></div>
+<div id="labels" class="row"><span>Estimate</span><span>Peak</span><span>Activity</span><span>Shared audio</span><span>Replay</span></div>
+<div id="rows"></div>
+<footer>Shared audio counts active windows with similar waveforms at the same time. The menu lists matching windows over active windows. A negative similarity means reversed polarity. The percentage is relative to the selected estimate. A shared passage can contain more than one instrument. Check the exceptions before combining parts.</footer>
+<div hidden><!-- AUDITION_AUDIO --></div></main><!-- AUDITION_PLAYER --></body></html>

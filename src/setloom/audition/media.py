@@ -8,6 +8,7 @@ import hashlib
 import math
 import os
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -16,6 +17,99 @@ import numpy as np
 import soundfile as sf
 
 from setloom.audio import file_digest, measure_loudness
+
+DEFAULT_CLIP_SECONDS = 3.0
+MAX_CLIP_SECONDS = 5.0
+MAX_CLIP_BYTES = 64 * 1024
+
+
+def encode_listening_clip(
+    source: str | Path,
+    target: str | Path,
+    *,
+    start: float,
+    duration: float = DEFAULT_CLIP_SECONDS,
+    mono: bool = False,
+) -> Path:
+    """Export one short listening window, without cover art, metadata or gain changes."""
+    if not math.isfinite(start) or start < 0:
+        raise ValueError("start must be a nonnegative time in seconds")
+    if not 0 < duration <= MAX_CLIP_SECONDS:
+        raise ValueError(f"duration must be positive and at most {MAX_CLIP_SECONDS:g} seconds")
+    src = Path(source).resolve(strict=True)
+    dst = Path(target)
+    suffix = dst.suffix.lower()
+    if suffix not in {".mp3", ".m4a"}:
+        raise ValueError("Choose an .mp3 or .m4a listening clip")
+    if dst.exists() and src.samefile(dst):
+        raise ValueError("Clip target must not overwrite the source")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # Seek close to the cut, then let the decoder warm up. Seeking directly
+    # to a late AAC packet can lose the first samples of an otherwise valid clip.
+    seek = max(0.0, start - 1.0)
+    with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".clip-") as tmp:
+        pending = Path(tmp) / f"excerpt{suffix}"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-ss",
+                f"{seek:.9f}",
+                "-i",
+                str(src),
+                "-ss",
+                f"{start - seek:.9f}",
+                "-t",
+                f"{duration:.9f}",
+                "-map",
+                "0:a:0",
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-vn",
+                "-ar",
+                "24000",
+                "-ac",
+                "1" if mono else "2",
+                "-c:a",
+                "libmp3lame" if suffix == ".mp3" else "aac",
+                "-b:a",
+                "64k" if mono else "96k",
+                str(pending),
+            ],
+            check=True,
+        )
+        # A seek past EOF can exit successfully with a header-only container.
+        if not 0 < pending.stat().st_size <= MAX_CLIP_BYTES:
+            raise ValueError("Empty or oversized listening clip")
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "frame=nb_samples",
+                "-of",
+                "csv=p=0",
+                str(pending),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        # Count decoded samples so MP3 encoder delay cannot hide a short read.
+        # The last AAC frame can contain up to 1023 samples of padding.
+        samples = sum(int(line) for line in probe.stdout.splitlines() if line.strip())
+        if not samples or samples + 1 < duration * 24_000:
+            raise ValueError("Requested window extends beyond the audio")
+        pending.replace(dst)
+    return dst
 
 
 @functools.cache

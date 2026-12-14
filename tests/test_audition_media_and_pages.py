@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import mido
@@ -23,6 +24,7 @@ from setloom.audition import (
     build_studio_page,
     compact_wav_to_flac,
     encode_aac_preview,
+    encode_listening_clip,
     matched_preview_gains,
     midi_lane_summary,
     midi_notes_projection,
@@ -47,6 +49,41 @@ def _sine_stereo(amplitude: float, freq_hz: float = 220.0, duration_s: float = 2
     t = np.arange(int(sr * duration_s), dtype=np.float32) / sr
     wave = (amplitude * np.sin(2.0 * np.pi * freq_hz * t)).astype(np.float32)
     return np.column_stack([wave, wave])
+
+
+def test_reconstruction_verifies_the_intended_pair_without_restricting_other_rooms(tmp_path):
+    audio = tmp_path / "audio"
+    audio.mkdir()
+    paths = ["audio/source take.flac", "audio/replay.flac", "audio/solo.flac"]
+    for i, path in enumerate(paths):
+        sf.write(tmp_path / path, _sine_stereo(0.2, 220.0 * (1 + i), 0.2), 44_100)
+    options = tuple(AudioOption(str(i), path, path) for i, path in enumerate(paths))
+    verify = ["audition", "verify", str(tmp_path)]
+    pair = [*verify, "--reconstruction", *paths[:2]]
+
+    def assemble(mixes, default="0"):
+        editions = [
+            {"id": f"ed{i}", "label": f"Mix {i}", "mixOption": key}
+            for i, key in enumerate(mixes)
+        ]
+        build_page(
+            tmp_path,
+            Session("Comparison", options, default),
+            presentation={"editions": editions},
+        )
+
+    assemble(["0", "1"])
+    assert cli_main(pair) == 0
+    assert cli_main([*verify, "--reconstruction", paths[1], paths[0]]) == 1
+    assemble(["0", "1"], default="1")
+    assert cli_main(pair) == 1
+    assemble(["0", "1", "2"])
+    assert cli_main(verify) == 0
+    assert cli_main(pair) == 1
+    assemble(["0", "2"])
+    assert cli_main(pair) == 1
+    assemble(["0", "0"])
+    assert cli_main([*verify, "--reconstruction", paths[0], paths[0]]) == 1
 
 
 def test_matched_preview_gains_and_aac_encode(tmp_path: Path) -> None:
@@ -361,3 +398,69 @@ def test_previews_and_loudness_are_reused_only_for_identical_inputs(tmp_path: Pa
     assert target.stat().st_mtime_ns == stamp  # identical source, gain and settings: kept
     encode_aac_preview(wav, target, gain_db=-4.0)
     assert target.stat().st_mtime_ns != stamp  # gain changed: re-encoded
+
+
+@pytest.mark.parametrize("suffix,mono", [(".mp3", True), (".m4a", False)])
+def test_listening_clip_is_bounded_and_seeks(tmp_path: Path, capsys, suffix, mono) -> None:
+    src = tmp_path / "source.flac"
+    samples = _sine_stereo(0.4, duration_s=6)
+    samples[:44_100] = 0
+    sf.write(src, samples, 44_100)
+    dst = tmp_path / "clips" / f"check{suffix}"
+    args = ["audition", "clip", str(src), "--start", "1", "--out", str(dst)]
+    if mono:
+        args.append("--mono")
+    assert cli_main(args) == 0
+    output = capsys.readouterr().out
+    assert "1–4 s" in output and str(dst) in output and len(output) < 512
+    assert 0 < dst.stat().st_size <= 64 * 1024
+    assert measure_loudness(dst)["integrated_lufs"] is not None
+
+    details = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=sample_rate,channels",
+            "-of",
+            "csv=p=0",
+            str(dst),
+        ],
+        text=True,
+    )
+    assert details.strip() == ("24000,1" if mono else "24000,2")
+    if mono:
+        audio, rate = sf.read(dst)
+        assert len(audio) == 3 * rate and np.std(audio[: rate // 4]) > 0.2
+    assert cli_main([*args, "--duration", "5"]) == 0
+    assert 0 < dst.stat().st_size <= 64 * 1024
+    before = dst.read_bytes()
+    assert cli_main([*args, "--start", "5.5"]) == 1
+    assert dst.read_bytes() == before and not list(dst.parent.glob(".clip-*"))
+
+
+def test_listening_clip_seeks_inside_aac_before_the_requested_attack(tmp_path: Path) -> None:
+    src = tmp_path / "synth.flac"
+    samples = _sine_stereo(0.3, duration_s=8)
+    samples[: round(4.35 * 44100)] = 0
+    sf.write(src, samples, 44100)
+    preview = tmp_path / "synth.m4a"
+    encode_aac_preview(src, preview)
+    clip = encode_listening_clip(preview, tmp_path / "trial.mp3", start=4.25, duration=2.8)
+    decoded, rate = sf.read(clip)
+    assert len(decoded) == round(2.8 * rate)
+    assert decoded[: round(0.08 * rate)].std() < 0.01
+    assert decoded[round(0.11 * rate) : round(0.14 * rate)].std() > 0.1
+
+
+def test_listening_clip_rejects_unsafe_requests(tmp_path: Path) -> None:
+    src = tmp_path / "source.mp3"
+    src.write_bytes(b"unchanged")
+    for start, duration in [(-1, 2), (float("nan"), 1), (0, 0), (0, 5.1), (0, float("nan"))]:
+        with pytest.raises(ValueError):
+            encode_listening_clip(src, tmp_path / "out.mp3", start=start, duration=duration)
+    for target in [src, tmp_path / "out.wav", tmp_path / "out.flac"]:
+        with pytest.raises(ValueError):
+            encode_listening_clip(src, target, start=0)
+    assert src.read_bytes() == b"unchanged"

@@ -170,22 +170,13 @@
   let stemConsoleMount = null;
   const rowRefs = [];
 
-  const renderEditionsSwitcher = () => {
-    if (!matrix || editions.length <= 1) {
-      $('editions').hidden = true;
-      return;
-    }
+  // Keep the same click target from pointerdown to pointerup across playback frames.
+  const editionButtons = [];
+  if (matrix && editions.length > 1) {
     $('editions').hidden = false;
-    $('editions').replaceChildren();
     editions.forEach((ed, i) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      const canSwitch = matrix.available(ed.id, matrix.solo);
-      btn.disabled = !canSwitch;
-      if (!canSwitch && matrix.solo) {
-        btn.title = `Selected solo has no counterpart in ${ed.label}`;
-      }
-      btn.setAttribute('aria-pressed', String(matrix.edition === ed.id));
       if (i < 9) {
         const key = document.createElement('span');
         key.className = 'ed-key';
@@ -195,7 +186,16 @@
       btn.appendChild(document.createTextNode(ed.label));
       btn.addEventListener('click', () => switchEdition(ed.id));
       $('editions').appendChild(btn);
+      editionButtons.push({ed, btn});
     });
+  }
+
+  const syncEditionsSwitcher = () => {
+    for (const {ed, btn} of editionButtons) {
+      btn.disabled = !matrix.available(ed.id, matrix.solo);
+      btn.title = btn.disabled && matrix.solo ? `Selected solo has no counterpart in ${ed.label}` : '';
+      btn.setAttribute('aria-pressed', String(matrix.edition === ed.id));
+    }
     const anyAlter = editions.some(e => e.id !== matrix.edition && matrix.available(e.id, matrix.solo));
     $('ab-btn').disabled = !anyAlter;
   };
@@ -222,7 +222,7 @@
   };
 
   const syncConsoleState = () => {
-    renderEditionsSwitcher();
+    syncEditionsSwitcher();
     if (!hasConsole || !matrix) return;
 
     const anySolosInSong = parts.some(p => Object.values(p.options || {}).some(Boolean));
@@ -402,7 +402,7 @@
     const dur = totalDuration();
     for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
       const tick = document.createElement('span');
-      tick.textContent = fmt(dur * frac);
+      tick.textContent = fmt(frac === 1 ? Math.round(dur) : dur * frac);
       $('stems-ruler').appendChild(tick);
     }
 
@@ -411,9 +411,6 @@
       getSections: () => passages,
       onHoverTime: showHoverTime,
     });
-    syncConsoleState();
-  } else if (matrix) {
-    renderEditionsSwitcher();
   }
 
   const extraOptions = payload.session.options.filter(opt => !coveredIds.has(opt.id));
@@ -557,8 +554,10 @@
   $('seek').addEventListener('input', e => transport.seek(Number(e.target.value)));
   $('volume').addEventListener('input', e => transport.setVolume(Number(e.target.value)));
 
+  let displayedOption = null;
   transport.subscribe(state => {
-    if (matrix) {
+    if (matrix && state.option !== displayedOption) {
+      displayedOption = state.option;
       matrix.syncFromOption(state.option);
       syncConsoleState();
     }
@@ -571,7 +570,7 @@
     $('seek').value = String(state.position);
     $('volume').value = String(state.volume);
     $('clock').textContent = fmt(state.position, {tenths: true});
-    $('total-clock').textContent = `/ ${fmt(end)}`;
+    $('total-clock').textContent = `/ ${fmt(Math.round(end))}`;
     if (bpm > 0) {
       $('bar-beat').textContent = SetloomAudition.formatBarBeat(state.position, bpm, gridOrigin);
     }
@@ -583,20 +582,17 @@
     $('loop-btn').textContent = state.loop ? 'Looping' : 'Loop';
 
     if (passages.length) {
-      const cur = passages.find(s => state.position >= s.start && state.position < s.end) || passages.at(-1);
-      if (cur) {
-        $('chapter').textContent = cur.name || cur.label;
-        $('chapter').hidden = false;
-        $('passage-focus').textContent = cur.focus || '';
-        for (const item of passageItems) {
-          const isCur = item.sec === cur;
-          item.btn.classList.toggle('is-current', isCur);
-          const span = Math.max(0.01, item.sec.end - item.sec.start);
-          const pct = state.position <= item.sec.start ? 0
-            : state.position >= item.sec.end ? 100
-            : ((state.position - item.sec.start) / span) * 100;
-          item.fill.style.setProperty('--pct', `${pct.toFixed(1)}%`);
-        }
+      const cur = passages.find(s => state.position >= s.start && state.position < s.end);
+      $('chapter').textContent = cur?.name || cur?.label || '';
+      $('chapter').hidden = !cur;
+      $('passage-focus').textContent = cur?.focus || '';
+      for (const item of passageItems) {
+        item.btn.classList.toggle('is-current', item.sec === cur);
+        const span = Math.max(0.01, item.sec.end - item.sec.start);
+        const pct = state.position <= item.sec.start ? 0
+          : state.position >= item.sec.end ? 100
+          : ((state.position - item.sec.start) / span) * 100;
+        item.fill.style.setProperty('--pct', `${pct.toFixed(1)}%`);
       }
     }
 
