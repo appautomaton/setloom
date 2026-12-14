@@ -54,9 +54,13 @@ change. Decide whether the performance works by returning to the original mix.
 
 ## Play and check the score
 
-- Drive instruments with the score. Use the recording to infer how to play
-  each phrase. Never fill a missing part with samples from the recording,
-  a separated stem or a frame-by-frame reconstruction of its sound.
+- Drive instruments with the score. Keep distinct melodic, harmonic, rhythmic,
+  percussive, vocal and spatial-return roles on separate editable tracks and
+  buses so each layer can be auditioned, revised and balanced independently
+  instead of collapsing a multi-layered recording into three or four generic
+  synth or vocal tracks. Use the recording to infer how to play each phrase.
+  Never fill a missing part with samples from the recording, a separated stem
+  or a frame-by-frame reconstruction of its sound.
 - Audition [instruments](../setloom-expressive-arrangement/references/expressive-controls.md#choose-an-instrument)
   on the same phrase at comparable loudness. If a line's source is unclear,
   [edit a note or hit](../../../docs/reconstruction.md#representation-and-provenance)

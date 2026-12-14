@@ -250,3 +250,46 @@ def test_score_windows_can_split_a_sustained_note(tmp_path):
             assert a.beats == 1
             assert b.start_beat == pytest.approx(1.2)
             assert b.beats == pytest.approx(0.8)
+
+
+def test_alignment_anchors_protect_nasal_onset_and_murmur_coda(tmp_path):
+    """Continuously voiced nasal onset and coda stay outside the stretched open-vowel interior."""
+    dur = 0.80
+    n = round(dur * RATE)
+    t = np.arange(n, dtype=np.float64) / RATE
+    # Continuous 150 Hz glottal voicing across [0, 0.80] s:
+    # [0.00, 0.18] nasal /m/ murmur (only F0=150 Hz),
+    # [0.18, 0.60] open vowel (strong 600 + 1050 Hz oral formants),
+    # [0.60, 0.80] murmur coda (only F0=150 Hz).
+    oral_env = (
+        np.clip((t - 0.17) / 0.02, 0.0, 1.0) * np.clip((0.61 - t) / 0.02, 0.0, 1.0)
+    )
+    x = (
+        0.16 * np.sin(2 * np.pi * 150 * t)
+        + oral_env * (0.22 * np.sin(2 * np.pi * 600 * t) + 0.16 * np.sin(2 * np.pi * 1050 * t))
+    )
+    sf.write(tmp_path / "take.wav", x.astype(np.float32), RATE)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "phrases": [
+                    {
+                        "id": "line",
+                        "clip": "take.wav",
+                        "words": [{"word": "more", "start_s": 0.0, "end_s": dur}],
+                    }
+                ]
+            }
+        )
+    )
+    # Stretch 0.80 s speech onto a 1.60 s note (1536 ticks at 480 ticks/beat, 120 BPM).
+    midi = _midi(tmp_path, [(0, 1536, 60, 100)], end=1536)
+    phrase = align_midi(manifest, midi).phrases[0]
+    # Knots are (0, start), (attack, attack_end), (d - release, release_start), (d, end).
+    assert len(phrase.time_map) == 4
+    attack_end_src = phrase.time_map[1][1]
+    release_start_src = phrase.time_map[2][1]
+    assert attack_end_src >= 0.14
+    assert release_start_src <= 0.65
+    assert release_start_src - attack_end_src >= 0.30

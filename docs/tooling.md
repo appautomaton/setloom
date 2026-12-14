@@ -49,9 +49,12 @@ measurements can carry an entire phrase. To check a transcription, [play the
 score](reconstruction.md#representation-and-provenance) with an instrument.
 
 `setloom.formants` segments speech modulators with Schmitt-trigger
-periodicity hysteresis and coarticulated formant warping. `setloom.dls` reads
-RIFF Downloadable Sounds (`.dls`) sample banks such as macOS CoreAudio's
-`gs_instruments.dls` in pure Python; treat system General MIDI waves as a
+periodicity hysteresis, coarticulated formant warping, open-vowel
+stretchability (`open_vowel_stretchability`, `warp_open_vowels`),
+articulation-locked pitch snapping (`snap_pitch_to_articulation`), and
+deterministic pre-audition vocal checks (`audit_vocal_performance`).
+`setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks such as
+macOS CoreAudio's `gs_instruments.dls` in pure Python, which works best as a
 lightweight utility rather than a default orchestral sound.
 
 ## Artwork storage
@@ -227,6 +230,12 @@ For a repeating accent pattern, pass aligned audio arrays to
 `setloom.anatomy.comparison.groove_grid`. It averages power over complete
 bars and reports each slot relative to the loudest slot in its band. Check
 the absolute levels too. A whole band can be too quiet with the right accents.
+
+For stereo reverb air, boxy midrange buildup and dynamic punch against the full
+original mix, pass aligned stereo arrays to
+`setloom.anatomy.comparison.mid_side_balance`. It matches integrated loudness
+and reports band-by-band Mid and Side levels, Side-to-Mid differences, and Mid
+crest factor across low, chest, box, presence and air ranges.
 
 For a missing fill, late attack or lingering tail, use `compare_rhythm_grid`
 on the inspection reports. It keeps the time of the largest difference.

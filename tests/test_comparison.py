@@ -6,6 +6,7 @@ import pytest
 import soundfile as sf
 from setloom.anatomy.comparison import (
     groove_grid,
+    mid_side_balance,
     spectral_gaps,
     stem_overlaps,
     unmapped_estimates,
@@ -127,3 +128,44 @@ def test_groove_grid_flags_missing_sixteenth_accents_and_low_tail():
     assert mid_diff[7] < -10.0 and mid_diff[15] < -10.0
     assert abs(mid_diff[3]) < 1.0 and abs(mid_diff[11]) < 1.0
     assert sub_diff[1] > 6.0 and sub_diff[5] > 6.0
+
+
+def test_mid_side_balance_catches_stripped_side_air_and_boxy_reverb():
+    sr = 44_100
+    n = sr  # 1.0 s (> 0.4 s BS.1770 gate window)
+    t = np.arange(n, dtype=np.float64) / sr
+
+    # Reference: dynamic vocal Mid + clean stereo air halo + restrained midrange reverb.
+    pulse = 0.25 + 0.75 * np.maximum(0.0, np.sin(2.0 * np.pi * 4.0 * t)) ** 4
+    mid_ref = pulse * (
+        0.24 * np.sin(2.0 * np.pi * 240.0 * t)
+        + 0.16 * np.sin(2.0 * np.pi * 1100.0 * t)
+        + 0.08 * np.sin(2.0 * np.pi * 3400.0 * t)
+    )
+    side_ref = (
+        0.015 * np.sin(2.0 * np.pi * 1000.0 * t + 0.4)
+        + 0.09 * np.sin(2.0 * np.pi * 7800.0 * t + 0.9)
+    )
+    ref = np.column_stack([mid_ref + side_ref, mid_ref - side_ref])
+
+    # Replay: over-compressed Mid, boxy 1 kHz Side buildup, and stripped 7.8 kHz Side air,
+    # also attenuated by -6 dB globally to verify integrated-loudness matching.
+    mid_rep = (
+        0.24 * np.sin(2.0 * np.pi * 240.0 * t)
+        + 0.16 * np.sin(2.0 * np.pi * 1100.0 * t)
+        + 0.08 * np.sin(2.0 * np.pi * 3400.0 * t)
+    )
+    side_rep = (
+        0.12 * np.sin(2.0 * np.pi * 1000.0 * t + 0.4)
+        + 0.01 * np.sin(2.0 * np.pi * 7800.0 * t + 0.9)
+    )
+    rep = 0.35 * np.column_stack([mid_rep + side_rep, mid_rep - side_rep])
+
+    report = mid_side_balance(ref, rep, sr)
+    assert report["loudness_offset_lu"] > 3.5
+    assert report["bands"]["box"]["side_diff_db"] > 6.0
+    assert report["bands"]["air"]["side_diff_db"] < -8.0
+    assert report["mid_crest_diff_db"] < -1.5
+
+    with pytest.raises(ValueError, match="stereo"):
+        mid_side_balance(ref[:, 0], rep[:, 0], sr)

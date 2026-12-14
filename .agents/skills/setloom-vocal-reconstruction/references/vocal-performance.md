@@ -52,15 +52,37 @@ the following techniques.
 
 - **Segment phonetic states before smoothing (`setloom.formants`):** use
   autocorrelation harmonicity with Schmitt-trigger hysteresis to separate voiced
-  syllable nuclei from unvoiced consonants, rather than per-frame signal
-  thresholds that chatter across Voice Onset Time (`VOT`) transitions.
+  syllable nuclei from unvoiced consonants instead of per-frame thresholds that
+  chatter across Voice Onset Time (`VOT`) transitions.
+- **Separate open vowels from voiced sonorants (`open_vowel_stretchability`, `warp_open_vowels`):**
+  voiced regions still include nasals (`/m, n, ng/`), liquids (`/l, r/`), glides
+  (`/j, w/`) and voiced fricatives (`/z, v/`) that turn metallic when stretched.
+  Concentrate time stretching onto steady oral-formant open vowels, preserve a
+  closed-vowel floor (around `0.22`) so isolated `/u/` words stretch evenly
+  rather than pinning onto a thin slice, excise dead stop-closure silences
+  first, and keep open vowels above a `~0.48x` duration floor (at most `~2.1x`
+  speedup).
+- **Snap discrete pitch leaps onto articulation boundaries (`snap_pitch_to_articulation`):**
+  keep word-timing edits and MIDI note steps on the same clock. Route large note
+  jumps through preceding unvoiced closures (`~12 ms` cosine ramp) or voiced
+  sonorant dips (`~26 ms`), reserve wider portamento (`~56 ms`) for genuine
+  intra-vowel melismas, and attenuate competing pitch bends across wide leaps
+  (`>= 2.8 st`).
+- **Protect glottal stability in pitch-synchronous waveform synthesis:**
+  repair raw F0 octave errors with a wide median window (`~150 ms`) before
+  shifting, cap downward-shifted grain windows to one native period
+  (`T_native / rate`) so adjacent glottal pulses cannot leak into an octave-up
+  shimmer, normalize overlap-add amplitude with smoothed gain instead of raw
+  pulse-rate weight division, and copy unvoiced consonants at native `1:1` speed
+  without varispeeding fricative noise.
 - **Coarticulate vocal-tract shapes across consonants:** interpolate formant
   trajectories across unvoiced intervals before low-pass smoothing (`~24 Hz`),
-  lock consonant onsets and codas near `1:1` duration while stretching vowel
-  nuclei, and pre-position discrete pitch steps inside silent consonant dips.
+  and lock unvoiced consonant onsets and codas near `1:1` duration.
 - **Keep time-domain resonator paths linear (`setloom.sc_nrt`):** avoid fast
-  upstream sawtooth ducking before high-$Q$ bandpass filters and avoid broadband
-  clipping that creates intermodulation burrs across formants.
+  upstream sawtooth ducking before high-$Q$ bandpass filters, avoid broadband
+  clipping that creates intermodulation burrs across formants, and rely on
+  `render_scsynth_nrt` to free delay and feedback UGens (`DelayC`, `AllpassC`,
+  `LocalIn`) before server teardown.
 
 Choose among available renderers by their response to pitch, phoneme duration,
 transitions and expression; an attractive isolated vowel does not prove
@@ -113,6 +135,15 @@ whole mix. Match listening levels and use the same note and word boundaries.
   and its harmonics before turning short tracker steps into notes. Put passing
   inflections on the bend lane. After a written rest, test that editing the
   previous note leaves the next entrance unchanged.
+- Inspect dry takes for three recurring speech-to-singing hazards before
+  adding reverb. First, stop closures between words often leave `100-250 ms`
+  dead gaps that split a connected sung line if left unshrunk. Second,
+  coalescent `2-5.8 kHz` affricate bursts (such as `/tʃ/` across word edges)
+  hit bright high-shelf EQ and wideband compressors hard enough to duck the
+  following vowel for `80-100 ms`, so tame unvoiced `2-5.8 kHz` bursts before
+  wideband dynamics. Third, unstressed voiced function words (`of`, `the`, `to`)
+  often sit `6-10 dB` below stressed nouns and drop out against the band unless
+  supported with voiced-gated body reinforcement.
 - If the word is clear in solo, bring back the double, returns and band one
   at a time. Check whether the two takes pronounce the consonant at different
   times or an instrument covers the stressed vowel. Recheck the whole line
@@ -145,12 +176,23 @@ voice stops. A late vowel can leave the first consonant exposed, and a
 compressor can lift a fading breath until the edit cuts it off. Put extra
 duration on the open vowel before the mouth closes.
 
-Compare broad frequency bands and side-to-mid energy by section at matched
-loudness. Look at the wet and dry signals separately. A wide double can
-raise side energy while the room stays dry. When an estimate drops a hook
-or its tail, check the original mix and another occurrence before setting
-levels. Keep listening cues and any numerical tolerances with the song.
-Resolve regressions before presenting the next comparison.
+Compare broad frequency bands, Mid crest factor and side-to-mid energy against
+the original full mix at matched loudness using
+`setloom.anatomy.comparison.mid_side_balance`. Check `150-400 Hz` Mid chest
+body and crest factor so the lead stays intimate instead of crushed, scoop
+`400-2200 Hz` Side buildup that makes a room sound boxy, and match `5-12 kHz`
+Side reverb air against the full recording (because source separators remove
+diffuse high-frequency tails from isolated vocal stems). Pair `50-90 ms`
+pre-delays on separate spatial returns with a solid center dry lead so front-to-back
+depth reads cleanly instead of pushing the voice back into haze. Look at the wet
+and dry signals separately, since a wide double can raise side energy while the
+room stays dry. Run `setloom.formants.audit_vocal_performance` across every
+rendered phrase to catch sonorant freezes, crushed vowels, intra-vowel pitch
+chirps, syllable dropouts, affricate blasts and open-vowel pitch errors before
+auditioning. When an estimate drops a hook or its tail, check the original mix
+and another occurrence before setting levels. Keep listening cues and any
+numerical tolerances with the song, and resolve regressions before presenting
+the next comparison.
 
 ## Diagnose the performed difference
 

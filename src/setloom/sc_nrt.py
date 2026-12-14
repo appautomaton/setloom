@@ -76,8 +76,19 @@ def render_scsynth_nrt(
         for ts in sorted(grouped):
             if 0.0 < ts < duration_s:
                 datagrams.append(OscBundle(timestamp=ts, contents=grouped[ts]).to_datagram(realtime=False))
+        # Free active synth nodes inside World_Run before termination so delay/feedback
+        # UGens (DelayC, AllpassC, LocalIn) tear down cleanly before World_Cleanup.
         datagrams.append(
-            OscBundle(timestamp=duration_s + 0.05, contents=[OscMessage("/c_set", 0, 0)]).to_datagram(realtime=False)
+            OscBundle(
+                timestamp=duration_s + 0.04,
+                contents=[OscMessage("/n_free", 1000), OscMessage("/g_freeAll", 0)],
+            ).to_datagram(realtime=False)
+        )
+        datagrams.append(
+            OscBundle(
+                timestamp=duration_s + 0.05,
+                contents=[OscMessage("/c_set", 0, 0)],
+            ).to_datagram(realtime=False)
         )
 
         write_binary_osc_score(datagrams, osc_path)

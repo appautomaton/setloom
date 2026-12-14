@@ -18,6 +18,7 @@ from scipy import ndimage, signal
 
 from setloom.formants import (
     extract_coarticulated_formant_trajectories,
+    open_vowel_stretchability,
     regularize_aligned_words,
     speech_active_bounds,
 )
@@ -159,6 +160,7 @@ def _analyze(path: Path, words: list[dict]) -> list[_Syllable]:
     traj = extract_coarticulated_formant_trajectories(
         x, sr, np.geomspace(120, 9000, 24), target_sr=24000
     )
+    vs = open_vowel_stretchability(x, sr) if sr >= 8_000 else None
     voiced = [
         (s + traj.src_offset_s, e + traj.src_offset_s)
         for s, e in traj.voiced_nuclei_s
@@ -210,6 +212,22 @@ def _analyze(path: Path, words: list[dict]) -> list[_Syllable]:
             release = min(release, spans[-1][1])
         if attack >= release:
             attack, release = left + edge, right - edge
+        if vs is not None:
+            # Tighten [attack, release] onto the open-vowel core so voiced nasals,
+            # liquids and glides stay in the outer margins instead of stretching.
+            dur = right - left
+            in_core = (vs.times_s >= attack) & (vs.times_s <= release)
+            if np.any(in_core):
+                w_loc = vs.vowel_weight[in_core]
+                t_loc = vs.times_s[in_core]
+                peak_w = float(np.max(w_loc))
+                if peak_w > 0.15:
+                    open_idx = np.flatnonzero(w_loc >= max(0.18, 0.28 * peak_w))
+                    if open_idx.size > 0:
+                        v_attack = max(attack, min(left + 0.44 * dur, float(t_loc[open_idx[0]])))
+                        v_release = min(release, max(right - 0.44 * dur, float(t_loc[open_idx[-1]])))
+                        if v_release - v_attack >= max(0.025, 0.18 * dur):
+                            attack, release = v_attack, v_release
         units.append(_Syllable(left, attack, release, right))
     return units
 

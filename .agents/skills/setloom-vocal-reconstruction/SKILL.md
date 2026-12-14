@@ -9,8 +9,10 @@ description: Reconstruct a recorded vocal performance as editable phrasing, arti
 
 Transcribe the sung notes, syllable rhythm, slides and breath gaps. Check
 which parts have words and usable dry takes before choosing a voice.
-Judge each revision against the original full mix. Use the isolated vocal
-to locate a difference, then listen again with the band.
+Judge each revision against the original full mix. Source separators strip
+diffuse stereo reverb air into accompaniment stems, so calibrate vocal tone,
+dynamics and spatial returns to the full mix while using the isolated vocal
+estimate only to locate local differences.
 
 - With recorded or generated takes, map each line to its notes. Check the
   pickup, stressed vowels and release before regenerating any speech.
@@ -33,9 +35,12 @@ time-frequency inspection.
 - Interpret phrase continuity, pitch motion, syllable articulation and breath
   together. A detector fragment, harmonic or released tail need not be a new
   note or another singer.
-- Separate independently moving vocal lines when supported. Reconcile overlapping
-  estimates and effects before adding voices; use the original mix to judge
-  prominence and space.
+- Separate independently moving vocal lines when supported. Keep distinct vocal
+  roles and spatial returns (dry lead, processed hooks, breath layers, early
+  plate or hall, late ambient halo, rhythmic delay) on independent editable
+  lanes rather than collapsing them into one dry-and-wet vocal track. Reconcile
+  overlapping estimates and effects before adding voices, and use the original
+  mix to judge prominence and space.
 - Match representation to behavior: notes for discrete pitch events, continuous
   controls for inflection and tone, articulation for words, effects for returns.
   MIDI alone does not describe a complete vocal performance.
@@ -45,9 +50,14 @@ time-frequency inspection.
 - For a steady room, [check the return through a pause](references/vocal-performance.md#check-the-room).
   Keep its decay continuous. Do not pump it syllable by syllable or fake
   width with short parallel copies of the lead.
+- Before presenting an audition, run
+  `setloom.formants.audit_vocal_performance` across every rendered phrase
+  alongside `setloom inspect` spectrograms so sonorant freezes, crushed vowels,
+  intra-vowel pitch chirps, syllable dropouts, affricate blasts and open-vowel
+  pitch errors are fixed first.
 - Judge phrase identity and timing in ensemble, using solos to locate differences.
   Vowel resemblance does not establish intelligible lyrics or the singer's exact
-  timbre; spectral agreement does not establish listening success.
+  timbre, and spectral agreement does not establish listening success.
 
 Read only what the question needs:
 

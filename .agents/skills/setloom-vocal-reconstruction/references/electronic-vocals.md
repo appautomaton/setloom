@@ -42,11 +42,24 @@ repeats after a rest. Move the affected anchors in the editable score.
 
 ## Arrange the gesture
 
-- When a lyric comes back as a rhythmic hook, check repeat spacing against
-  the beat and listen for alternation between channels. Compare the onset,
-  sustained vowel and decay with the straight lead. Give the hook its own
-  routing when it needs a different carrier, gate or delay. Check the dry
-  trigger and the returns separately, then judge the rhythm over the drums.
+- When a lyric comes back as a rhythmic hook, keep its source time map
+  synchronized with any word-anchor fixes made to the straight lead so shared
+  lyrics stay aligned. Check repeat spacing against the beat and listen for
+  alternation between channels. Compare the onset, sustained vowel and decay
+  with the straight lead. Give the hook its own lane when it needs a different
+  carrier, gate or delay. Check the dry trigger and the returns separately, then
+  judge the rhythm over the drums.
+- Keep vocoder and talkbox pitch contours continuous across voiced vowels.
+  Rounding pitch curves to integer semitones while layering expressive bends
+  creates audible steps. Pair a stereo unison harmonic carrier with
+  `extract_coarticulated_formant_trajectories` in a carrier-forward balance
+  (around `65-80%` pitched carrier) so formant motion carries clear diction
+  while the synth texture holds weight.
+- Avoid chopping lexical syllables with a deep fixed 16th-note amplitude gate or
+  cutting phrase-final tails short. Size rhythmic delay buffers long enough for
+  repeats to decay cleanly below `-35 dB`, and sum the hook and its echoes into
+  the track's shared stereo reverb returns (`+=`) so the hook occupies the same
+  acoustic depth as the lead.
 - If a low call continues beneath a higher answer, listen for the call in an
   exposed repeat. Compare its pulse and register with the overlap. Give each
   part its own syllable rhythm and contour when they move independently.

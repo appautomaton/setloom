@@ -4,11 +4,18 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
+from scipy import signal
 
 from setloom.formants import (
+    audit_vocal_performance,
     build_vowel_locked_pitch_hz,
     extract_coarticulated_formant_trajectories,
+    open_vowel_stretchability,
     regularize_aligned_words,
+    snap_pitch_to_articulation,
+    VowelStretchability,
+    warp_open_vowels,
     warp_phonetic_trajectories,
 )
 
@@ -93,3 +100,251 @@ def test_warp_locks_consonant_onset_and_prepositions_pitch() -> None:
     settled = (t_abs > 10.25) & (t_abs < 10.45) & (warped["voiced_gate"] > 0.5)
     assert np.any(settled)
     assert np.allclose(f0_hz[settled], 392.0, rtol=0.015)
+
+
+def _synth_voice_segment(
+    sr: int,
+    dur_s: float,
+    f0_hz: float,
+    formants: list[tuple[float | tuple[float, float], float, float]],
+    *,
+    amp: float = 0.35,
+    fric_amp: float = 0.0,
+    seed: int = 7,
+) -> np.ndarray:
+    """Synthesize a clean harmonic vocal segment with static or gliding formant envelopes."""
+    n = round(dur_s * sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    y = np.zeros(n, dtype=np.float64)
+    nyq = 0.45 * sr
+    max_k = min(24, int(nyq / max(f0_hz, 40.0)))
+    for k in range(1, max_k + 1):
+        fk = k * f0_hz
+        w = np.zeros(n, dtype=np.float64)
+        for fc, bw, g in formants:
+            if isinstance(fc, tuple):
+                fc_t = np.linspace(fc[0], fc[1], n)
+            else:
+                fc_t = fc
+            w += g * np.exp(-0.5 * ((fk - fc_t) / bw) ** 2)
+        y += (w / max(1.0, k**0.65)) * np.sin(2.0 * np.pi * fk * t)
+    peak = float(np.max(np.abs(y))) + 1e-9
+    y = y * (amp / peak)
+    if fric_amp > 0.0:
+        rng = np.random.default_rng(seed)
+        sos_hi = signal.butter(4, [4200.0, min(8500.0, 0.46 * sr)], btype="bandpass", fs=sr, output="sos")
+        noise = signal.sosfilt(sos_hi, rng.standard_normal(n))
+        noise *= fric_amp / (float(np.std(noise)) + 1e-9)
+        y = y + noise
+    fade = min(n // 8, round(0.012 * sr))
+    if fade > 1:
+        ramp = 0.5 - 0.5 * np.cos(np.pi * np.linspace(0.0, 1.0, fade))
+        y[:fade] *= ramp
+        y[-fade:] *= ramp[::-1]
+    return y
+
+
+def test_open_vowel_stretchability_separates_vowel_sonorants_and_closed_floor() -> None:
+    sr = 24_000
+    nasal = _synth_voice_segment(sr, 0.18, 175.0, [(175.0, 75.0, 1.0)], amp=0.24)
+    open_a = _synth_voice_segment(
+        sr, 0.28, 175.0, [(720.0, 180.0, 1.0), (1320.0, 260.0, 0.85)], amp=0.38
+    )
+    glide = _synth_voice_segment(
+        sr,
+        0.22,
+        175.0,
+        [((500.0, 1400.0), 160.0, 1.0), ((1000.0, 2800.0), 220.0, 0.9)],
+        amp=0.32,
+    )
+    voiced_z = _synth_voice_segment(
+        sr, 0.22, 175.0, [(320.0, 140.0, 0.8)], amp=0.18, fric_amp=0.22
+    )
+    silence = np.zeros(round(0.16 * sr), dtype=np.float64)
+    wav = np.concatenate([nasal, open_a, glide, voiced_z, silence])
+
+    vs = open_vowel_stretchability(wav, sr)
+    assert np.all(np.isfinite(vs.vowel_weight))
+    assert np.all((vs.vowel_weight >= 0.0) & (vs.vowel_weight <= 1.0))
+
+    def _mean_in(arr: np.ndarray, t0: float, t1: float) -> float:
+        m = (vs.times_s >= t0) & (vs.times_s <= t1)
+        return float(np.mean(arr[m]))
+
+    # Steady open /a/ scores high, while nasal murmur, rapid glide, and voiced /z/ stay suppressed.
+    assert _mean_in(vs.vowel_weight, 0.23, 0.40) > 0.60
+    assert _mean_in(vs.voiced_gate, 0.04, 0.14) > 0.75
+    assert _mean_in(vs.vowel_weight, 0.04, 0.14) < 0.25
+    assert _mean_in(vs.vowel_weight, 0.51, 0.63) < 0.35
+    assert _mean_in(vs.vowel_weight, 0.73, 0.85) < 0.20
+    assert _mean_in(vs.dead_gap, 0.94, 1.02) > 0.65
+
+    # Isolated closed vowel /u/ keeps at least closed_vowel_floor so pure /u/ words stretch evenly.
+    closed_u = _synth_voice_segment(
+        sr, 0.30, 175.0, [(240.0, 85.0, 1.0), (680.0, 140.0, 0.28)], amp=0.32
+    )
+    vs_u = open_vowel_stretchability(closed_u, sr, closed_vowel_floor=0.22)
+    u_core = (vs_u.times_s >= 0.08) & (vs_u.times_s <= 0.22)
+    assert float(np.mean(vs_u.vowel_weight[u_core])) >= 0.20
+
+    # Nyquist-safe at 16 kHz.
+    wav_16k = signal.resample_poly(wav, 2, 3)
+    vs_16k = open_vowel_stretchability(wav_16k, 16_000)
+    assert np.all(np.isfinite(vs_16k.vowel_weight))
+    assert float(np.max(vs_16k.vowel_weight)) > 0.55
+
+
+def test_warp_open_vowels_stretches_nuclei_and_protects_compression_floor() -> None:
+    t_grid = np.linspace(0.0, 1.0, 201)
+    v_gate = np.where((t_grid >= 0.55) & (t_grid <= 0.75), 0.0, 1.0)
+    w_vow = np.where(
+        (t_grid >= 0.20) & (t_grid <= 0.55),
+        0.95,
+        np.where(t_grid >= 0.75, 0.90, 0.04),
+    )
+    d_gap = np.where((t_grid >= 0.55) & (t_grid <= 0.75), 1.0, 0.0)
+    vs = VowelStretchability(times_s=t_grid, voiced_gate=v_gate, vowel_weight=w_vow, dead_gap=d_gap)
+
+    # Stretch 1.0 s -> 1.8 s: open vowels absorb stretch, nasal stays ~1:1, dead gap shrinks.
+    t_stretch = np.linspace(0.0, 1.8, 361)
+    s_stretch = warp_open_vowels(t_stretch, [(0.0, 0.0), (1.8, 1.0)], vs)
+    assert np.all(np.diff(s_stretch) >= -1e-9)
+    assert s_stretch[0] == pytest.approx(0.0) and s_stretch[-1] == pytest.approx(1.0)
+
+    def _out_span(t_out: np.ndarray, s_map: np.ndarray, s0: float, s1: float) -> float:
+        return float(np.interp(s1, s_map, t_out) - np.interp(s0, s_map, t_out))
+
+    nasal_dur = _out_span(t_stretch, s_stretch, 0.02, 0.18)
+    vowel_dur = _out_span(t_stretch, s_stretch, 0.22, 0.53)
+    gap_dur = _out_span(t_stretch, s_stretch, 0.57, 0.73)
+    assert nasal_dur / 0.16 < 1.45
+    assert vowel_dur / 0.31 > 1.90
+    assert gap_dur / 0.16 < 0.85
+
+    # Compress 1.0 s -> 0.72 s: dead gap absorbs compression first, open vowel stays >= 0.48x scale.
+    t_comp = np.linspace(0.0, 0.72, 289)
+    s_comp = warp_open_vowels(t_comp, [(0.0, 0.0), (0.72, 1.0)], vs, min_vowel_duration_scale=0.48)
+    comp_gap = _out_span(t_comp, s_comp, 0.57, 0.73)
+    comp_vowel = _out_span(t_comp, s_comp, 0.22, 0.53)
+    assert comp_gap / 0.16 < 0.35
+    assert comp_vowel / 0.31 >= 0.70
+
+
+def test_snap_pitch_to_articulation_handles_all_three_tiers_and_fast_steps() -> None:
+    tt = np.arange(0, 241, dtype=np.float64) * 0.005  # 0.0 .. 1.20 s
+    note_midi = np.full_like(tt, 60.0)
+    note_midi[tt >= 0.31] = 65.0  # +5 st step 50 ms after unvoiced closure
+    note_midi[tt >= 0.66] = 61.0  # -4 st step 50 ms after voiced sonorant dip
+    note_midi[tt >= 0.96] = 64.0  # +3 st pure intra-vowel melisma
+
+    v_gate = np.ones_like(tt)
+    v_gate[(tt >= 0.24) & (tt <= 0.28)] = 0.05  # Unvoiced closure around 0.26 s
+
+    w_vow = np.full_like(tt, 0.85)
+    w_vow[(tt >= 0.24) & (tt <= 0.28)] = 0.0
+    w_vow[(tt >= 0.59) & (tt <= 0.63)] = 0.10  # Voiced sonorant/flap dip around 0.61 s
+
+    # Inject a bend spike right at the +5 st unvoiced pivot to verify bend taming.
+    bends = np.zeros_like(tt)
+    bends[(tt >= 0.25) & (tt <= 0.31)] = 1.6
+
+    snapped = snap_pitch_to_articulation(tt, note_midi, v_gate, w_vow, bend_midi=bends)
+
+    # Tier 1: switched early inside unvoiced closure and tamed the bend overshoot.
+    p_before_step1 = float(np.interp(0.30, tt, snapped))
+    assert abs(p_before_step1 - 65.0) < 0.45
+
+    # Tier 2: switched inside voiced sonorant dip around 0.61 s.
+    p_before_step2 = float(np.interp(0.65, tt, snapped))
+    assert abs(p_before_step2 - 61.0) < 0.50
+
+    # Tier 3: smooth melisma centered on t = 0.96 s (halfway between 61 and 64 = 62.5).
+    p_mid_mel = float(np.interp(0.96, tt, snapped))
+    assert abs(p_mid_mel - 62.5) < 0.30
+    assert float(np.interp(0.92, tt, snapped)) < 61.5
+    assert float(np.interp(1.00, tt, snapped)) > 63.5
+
+    # Fast adjacent steps (80 ms apart) must not clobber the middle note.
+    fast_t = np.arange(0, 101, dtype=np.float64) * 0.005
+    fast_m = np.where(fast_t < 0.20, 60.0, np.where(fast_t < 0.28, 64.0, 60.0))
+    fast_out = snap_pitch_to_articulation(
+        fast_t, fast_m, np.ones_like(fast_t), np.full_like(fast_t, 0.9), dezipper_s=0.004
+    )
+    assert float(np.interp(0.24, fast_t, fast_out)) > 62.5
+
+
+def test_audit_vocal_performance_flags_six_anomalies_and_passes_clean_voice() -> None:
+    sr = 24_000
+    clean = _synth_voice_segment(
+        sr, 0.80, 220.0, [(720.0, 180.0, 1.0), (1320.0, 260.0, 0.85)], amp=0.35
+    )
+    t_clean = np.linspace(0.0, 0.80, 161)
+    vs_clean = open_vowel_stretchability(clean, sr)
+    midi_clean = np.full(161, 57.0)  # A3 = 220 Hz
+    assert (
+        audit_vocal_performance(
+            clean,
+            sr,
+            source_map_s=t_clean,
+            stretchability=vs_clean,
+            target_midi=midi_clean,
+            reference_audio=clean,
+        )
+        == []
+    )
+
+    # 1. SONORANT_FREEZE: slow warp (0.20x) over a voiced non-vowel region.
+    vs_son = VowelStretchability(
+        times_s=t_clean,
+        voiced_gate=np.ones_like(t_clean),
+        vowel_weight=np.full_like(t_clean, 0.08),
+        dead_gap=np.zeros_like(t_clean),
+    )
+    s_freeze = np.linspace(0.0, 0.16, 161)  # 0.20x speed across 0.80 s
+    kinds = {
+        f.kind
+        for f in audit_vocal_performance(clean, sr, source_map_s=s_freeze, stretchability=vs_son)
+    }
+    assert "SONORANT_FREEZE" in kinds
+
+    # 2. VOWEL_CRUSH: fast warp (3.0x) over an open vowel region.
+    s_crush = np.linspace(0.0, 2.40, 161)
+    vs_long = VowelStretchability(
+        times_s=np.linspace(0.0, 2.40, 481),
+        voiced_gate=np.ones(481),
+        vowel_weight=np.full(481, 0.85),
+        dead_gap=np.zeros(481),
+    )
+    kinds = {
+        f.kind
+        for f in audit_vocal_performance(clean, sr, source_map_s=s_crush, stretchability=vs_long)
+    }
+    assert "VOWEL_CRUSH" in kinds
+
+    # 3. VOICED_PITCH_CHIRP: +5 st sweep in 40 ms inside open vowel.
+    midi_chirp = np.where(t_clean < 0.35, 57.0, np.where(t_clean > 0.39, 62.0, 57.0 + 5.0 * (t_clean - 0.35) / 0.04))
+    kinds = {f.kind for f in audit_vocal_performance(clean, sr, target_midi=midi_chirp)}
+    assert "VOICED_PITCH_CHIRP" in kinds
+
+    # 4. SYLLABLE_DROPOUT: mid-phrase energy collapse vs reference and reference-free.
+    dropped = clean.copy()
+    dropped[round(0.30 * sr) : round(0.45 * sr)] *= 0.04
+    kinds_ref = {f.kind for f in audit_vocal_performance(dropped, sr, reference_audio=clean)}
+    assert "SYLLABLE_DROPOUT" in kinds_ref
+
+    # 5. AFFRICATE_BLAST: loud unvoiced 2-5.8 kHz burst exceeding 1.15x vowel RMS.
+    rng = np.random.default_rng(11)
+    sos_aff = signal.butter(4, [2400.0, 5200.0], btype="bandpass", fs=sr, output="sos")
+    burst = signal.sosfilt(sos_aff, rng.standard_normal(round(0.08 * sr)))
+    burst *= 0.45 / (float(np.std(burst)) + 1e-9)
+    blasted = np.concatenate([burst, clean])
+    kinds_aff = {f.kind for f in audit_vocal_performance(blasted, sr)}
+    assert "AFFRICATE_BLAST" in kinds_aff
+
+    # 6. PITCH_MISMATCH: +12 st octave error (440 Hz rendered vs 220 Hz target MIDI 57).
+    octave_err = _synth_voice_segment(
+        sr, 0.80, 440.0, [(720.0, 180.0, 1.0), (1320.0, 260.0, 0.85)], amp=0.35
+    )
+    flags_oct = audit_vocal_performance(octave_err, sr, target_midi=midi_clean)
+    pitch_flags = [f for f in flags_oct if f.kind == "PITCH_MISMATCH"]
+    assert pitch_flags and abs(pitch_flags[0].value - 12.0) < 0.8

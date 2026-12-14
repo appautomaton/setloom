@@ -321,3 +321,138 @@ def groove_grid(
         "bars_averaged": n_bars,
         "bands": band_reports,
     }
+
+
+def mid_side_balance(
+    reference: np.ndarray,
+    replay: np.ndarray,
+    sample_rate: int,
+    *,
+    bands: Sequence | None = None,
+    match_loudness: bool = True,
+) -> dict[str, object]:
+    """Compare stereo Mid/Side energy across bands and Mid crest factor against a full mix.
+
+    Use this on the full original mix rather than a de-reverbed vocal stem, because
+    source separators strip diffuse stereo reverb air into accompaniment tracks.
+    Highlights center-vs-side air deficits, boxy midrange reverb buildup and
+    over-compressed Mid dynamics at matched integrated loudness.
+    """
+    from setloom.audio import db_to_gain, integrated_lufs
+    from setloom.rhythm import FrequencyBand
+
+    if sample_rate <= 0:
+        raise ValueError("Require positive sample_rate")
+    ref_a = np.asarray(reference, dtype=np.float64)
+    rep_a = np.asarray(replay, dtype=np.float64)
+    if ref_a.ndim != 2 or ref_a.shape[1] != 2 or rep_a.ndim != 2 or rep_a.shape[1] != 2:
+        raise ValueError("mid_side_balance requires aligned stereo (frames, 2) arrays")
+    if len(ref_a) != len(rep_a) or len(ref_a) < 32:
+        raise ValueError("Align stereo comparison windows of at least 32 samples first")
+    if not (np.all(np.isfinite(ref_a)) and np.all(np.isfinite(rep_a))):
+        raise ValueError("Audio inputs must be finite")
+
+    loudness_offset_lu = 0.0
+    if match_loudness:
+        matched = False
+        if len(ref_a) >= round(0.4 * sample_rate):
+            ref_lufs = integrated_lufs(ref_a, sample_rate=sample_rate)
+            rep_lufs = integrated_lufs(rep_a, sample_rate=sample_rate)
+            if np.isfinite(ref_lufs) and np.isfinite(rep_lufs):
+                loudness_offset_lu = float(ref_lufs - rep_lufs)
+                rep_a = rep_a * db_to_gain(loudness_offset_lu)
+                matched = True
+        if not matched:
+            ref_rms = float(np.sqrt(np.mean(ref_a * ref_a)))
+            rep_rms = float(np.sqrt(np.mean(rep_a * rep_a)))
+            if ref_rms > 1e-8 and rep_rms > 1e-8:
+                loudness_offset_lu = float(20.0 * np.log10(ref_rms / rep_rms))
+                rep_a = rep_a * (ref_rms / rep_rms)
+
+    ceiling = 0.475 * sample_rate
+    if bands is None:
+        defaults = (
+            ("low", 40.0, 150.0),
+            ("chest", 150.0, 400.0),
+            ("box", 400.0, 2200.0),
+            ("presence", 2200.0, 5200.0),
+            ("air", 5200.0, 12000.0),
+        )
+        obs_bands = tuple(
+            FrequencyBand(name, lo, min(hi, ceiling))
+            for name, lo, hi in defaults
+            if lo < ceiling and min(hi, ceiling) > lo * 1.05
+        )
+    else:
+        obs_bands = tuple(bands)
+    if not obs_bands:
+        raise ValueError("Require at least one frequency band")
+
+    ref_mid = 0.5 * (ref_a[:, 0] + ref_a[:, 1])
+    ref_side = 0.5 * (ref_a[:, 0] - ref_a[:, 1])
+    rep_mid = 0.5 * (rep_a[:, 0] + rep_a[:, 1])
+    rep_side = 0.5 * (rep_a[:, 0] - rep_a[:, 1])
+
+    def _rms_db(x: np.ndarray) -> float:
+        return float(10.0 * np.log10(max(float(np.mean(x * x)), 1e-16)))
+
+    def _crest_db(x: np.ndarray) -> float:
+        rms = float(np.sqrt(max(float(np.mean(x * x)), 1e-16)))
+        if rms <= 1e-7:
+            return 0.0
+        p99 = max(float(np.percentile(np.abs(x), 99.0)), 1e-8)
+        return float(20.0 * np.log10(p99 / rms))
+
+    mid_ref_db = _rms_db(ref_mid)
+    mid_rep_db = _rms_db(rep_mid)
+    side_ref_db = _rms_db(ref_side)
+    side_rep_db = _rms_db(rep_side)
+    s2m_ref = side_ref_db - mid_ref_db
+    s2m_rep = side_rep_db - mid_rep_db
+    crest_ref = _crest_db(ref_mid)
+    crest_rep = _crest_db(rep_mid)
+
+    band_reports: dict[str, dict[str, float]] = {}
+    for band in obs_bands:
+        if not (0 < band.low_hz < band.high_hz < sample_rate / 2):
+            raise ValueError(f"Invalid band bounds for {band.name}: {band.low_hz}-{band.high_hz}")
+        sos = signal.butter(
+            4, [band.low_hz, band.high_hz], btype="bandpass", fs=sample_rate, output="sos"
+        )
+        use_filtfilt = len(ref_mid) > 3 * (2 * sos.shape[0] + 1)
+        flt = signal.sosfiltfilt if use_filtfilt else signal.sosfilt
+
+        bm_ref = _rms_db(flt(sos, ref_mid))
+        bm_rep = _rms_db(flt(sos, rep_mid))
+        bs_ref = _rms_db(flt(sos, ref_side))
+        bs_rep = _rms_db(flt(sos, rep_side))
+        bs2m_ref = bs_ref - bm_ref
+        bs2m_rep = bs_rep - bm_rep
+        band_reports[band.name] = {
+            "low_hz": float(band.low_hz),
+            "high_hz": float(band.high_hz),
+            "mid_ref_dbfs": round(bm_ref, 2),
+            "mid_replay_dbfs": round(bm_rep, 2),
+            "mid_diff_db": round(bm_rep - bm_ref, 2),
+            "side_ref_dbfs": round(bs_ref, 2),
+            "side_replay_dbfs": round(bs_rep, 2),
+            "side_diff_db": round(bs_rep - bs_ref, 2),
+            "side_to_mid_ref_db": round(bs2m_ref, 2),
+            "side_to_mid_replay_db": round(bs2m_rep, 2),
+            "side_to_mid_diff_db": round(bs2m_rep - bs2m_ref, 2),
+        }
+
+    return {
+        "loudness_offset_lu": round(loudness_offset_lu, 2),
+        "mid_ref_dbfs": round(mid_ref_db, 2),
+        "mid_replay_dbfs": round(mid_rep_db, 2),
+        "side_ref_dbfs": round(side_ref_db, 2),
+        "side_replay_dbfs": round(side_rep_db, 2),
+        "side_to_mid_ref_db": round(s2m_ref, 2),
+        "side_to_mid_replay_db": round(s2m_rep, 2),
+        "side_to_mid_diff_db": round(s2m_rep - s2m_ref, 2),
+        "mid_crest_ref_db": round(crest_ref, 2),
+        "mid_crest_replay_db": round(crest_rep, 2),
+        "mid_crest_diff_db": round(crest_rep - crest_ref, 2),
+        "bands": band_reports,
+    }
