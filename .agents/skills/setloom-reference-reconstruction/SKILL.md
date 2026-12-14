@@ -7,33 +7,34 @@ description: Transcribe a recording (扒谱) into an editable score and perform 
 
 # Setloom Reference Reconstruction
 
-Recover what each part plays and perform it from editable score, patches and controls. Treat the original full mix as the sole fidelity reference on every pass. Separated estimates locate candidates and isolate local timing, while timbre, balance, groove and space are judged in the full mix.
+Transcribe a recording into playable multi-track MIDI/scores, patches and controls, and perform them to match the recording. The **original full mix** is the sole fidelity authority on every pass. Separated estimates locate parts and local timing, whereas upper harmonics (`>2 kHz`), pocket balance and spatial air must be calibrated against the full mix.
 
-## 1. Map and separate once
+## 1. Lock the long-span clock and separate once
 
-- Establish pulse, tempo, `grid_origin_s`, form and exposed repeats on the full mix before running models.
-- Reuse compatible stems in `tmp/<track>/`. When separation is needed, run one [`setloom separate --review`](../../../docs/tooling.md#review-separated-parts) GPU pass (`53stem` MP3 default) and build an offline index with `setloom audition estimates`. Use `--stems` with `--format flac` or `--format wav` only when a single head needs lossless phase or weak-partial inspection.
-- Treat 53-stem heads as acoustic buckets. One synthesizer or vocal hook often splits across `synth`, `keys`, `wind`, `brass`, `strings` or `back-vocal`. Check `overlaps`, attack alignment, pitch co-movement, register, harmonic function and stereo placement before grouping heads into one voice or splitting them into separate players. Inspect excluded heads at `strongest_window_s` so short transition fills are never missed.
+- **Long-span clock (`bpm` and `grid_origin_s`)**: fit tempo and beat-zero by regressing kick or downbeat attacks across 100+ bars (`setloom inspect --view rhythm` / `analyze_rhythm` `30-150 Hz` maxima from early and late sections) so sixteenth-note grids hold within `<5 ms` through the outro. Never trust a single bar or a rounded integer BPM estimate without late-bar verification.
+- **Single-pass 53-stem triage**: reuse compatible stems in `tmp/<track>/`. Otherwise run one [`setloom separate --review`](../../../docs/tooling.md#review-separated-parts) GPU pass (`53stem` VBR MP3) and build `setloom audition estimates`. Rescue short fills via `strongest_window_s` / `excerpts`, and use `--stems <head> --format flac` only when lossless phase or faint partials are required.
+- **De-bucket 53-stem heads into musical voices**: treat separator heads as acoustic buckets. One synthesizer lead or pad routinely splits across `synth`, `keys`, `strings`, `wind` and `brass`, while `drums` overlaps `kick`, `snare` and `hh`. Reconcile `triage.json` `overlaps`, rhythm grid, pitch co-movement, register and stereo role into explicit part routes before transcribing so voices are neither doubled nor dropped.
 
-## 2. Score and represent the parts
+## 2. Route transcription engines by part behavior
 
-Choose an editable representation from how the sound behaves across the phrase:
-
-| Source behavior | Editable representation |
+| Musical behavior | Editable representation & primary tool |
 | --- | --- |
-| Independently moving melody, counter-line, harmony or drum role | Distinct MIDI/score track and voice |
-| Detuned oscillators, sub-octaves or harmonics moving as one gesture | Layered patch sharing one performance |
-| Filter sweeps, bends, pulse dynamics or continuous timbre motion | Continuous controls, envelopes or modulation |
-| Sidechain ducking, rhythmic echoes and spatial tails | Bus dynamics, delay and reverb returns |
+| Drums, percussion & ghost hits | Distinct drum lanes via `transcribe --engine muscriptor --bpm <bpm> --grid-origin <t0>` + `analyze_rhythm` band envelopes |
+| Melodic, bass, arp & chord voices | Distinct MIDI tracks via `transcribe --engine basic-pitch` (`--min-note-ms 55` or `predict_activations` when notes `<128 ms`) |
+| Solo or acoustic piano | MIDI + sustain pedal via `transcribe --engine kong` (Python API retains pedal) |
+| Layered oscillators / sub-octaves moving as one | Single MIDI performance driving a layered patch |
+| Filter sweeps, pitch bends & pulse dynamics | Continuous controls, envelopes or modulation curves |
+| Sidechain pumping, dub throws & room tails | Kick-driven bus compression, delay throws and reverb send buses |
 
-- Run `setloom transcribe` (`basic-pitch` for pitched lines and bends, `muscriptor` with `--grid-origin` for drums and multi-instrument hits). Verify octaves, fast sixteenths below Basic Pitch's `127.7 ms` default floor, and held durations against the full mix.
-- Distinguish fresh attacks from bus ducking. When a sustained bass or pad dips on every kick and rings smoothly when the kick drops out, score one held note and drive sidechain compression from the rebuilt kick. Score separate attacks only when the pitch or excitation re-strikes.
-- Keep melodic, harmonic, bass, percussive, vocal and spatial-return roles on separate editable lanes and buses so every layer can be soloed, revised and balanced independently. Never splice recording samples, separated stems or frame-by-frame spectral copies into the performance.
-- When translating a part onto a new instrument, adapt touch, density, sustain, pedal and articulation so the target instrument realizes the musical gesture.
+- **Catch decoder traps**: Basic Pitch's `127.7 ms` default minimum note drops fast 16th-note arps/ostinatos above `~118 BPM`, and strong 2nd/3rd harmonics trigger `+12 st` / `+19 st` ghost notes. Verify fast figures and octave placement against `setloom inspect --view spectrogram --pitch-labels`.
+- **Sidechain vs retrigger**: when a bass or pad dips on every kick and sustains smoothly when the kick drops out, score one held note and sidechain-duck the bus from the rebuilt kick rather than writing fake eighth-note re-attacks.
+- **Multi-track studio architecture**: keep independent melodic, harmonic, bass, drum, vocal and spatial-return roles on separate editable lanes and buses (`20-40` lanes on layered productions) so every part can be soloed, revised and balanced. Never splice recording samples, separated stems or spectral frames into the replay. Route vocals to [`setloom-vocal-reconstruction`](../setloom-vocal-reconstruction/SKILL.md).
 
-## 3. Verify causality, compare and iterate cleanly
+## 3. Phased verification and zero-bloat iteration
 
-- **Causality check**: when ownership is uncertain, move or mute a note in a scratch render and confirm the attack, pitched body and effect sends follow the edit.
-- **Time-frequency and groove comparison**: compare the original full mix and the replay at matched loudness across complete phrases (including pickup and release tail). Visually read aligned [`setloom inspect`](../../../docs/tooling.md#visual-audio-inspection) views (`spectrogram --pitch-labels`, `rhythm`, `spectrum`, `stereo`) alongside auditory checks (`setloom audition clip`). Use [`groove_grid`, `mid_side_balance`, `compare_rhythm_grid`, `spectral_gaps` and `spectral_residual_audit`](../../../docs/tooling.md#compare-rhythmic-and-spectral-differences) to pinpoint off-beat pocket errors, missing fills, stereo width gaps and frequency holes.
-- **Low-write-amplification iteration**: rebuild only the changed phrase or section and its dependent buses during inner loops. Pipe in-memory audio straight to VBR previews (`encode_preview_array`), persist resynthesis trajectories with `resynthesis.save_controls`, remove transient float32 `.caf`/`.wav` scratch stems immediately after mixdown, and clean superseded separation audio with `prune_estimate_audio`.
-- Deliver the full requested scope through [`setloom-audition`](../setloom-audition/SKILL.md) with `Replay` selected by default alongside `Reference`. For vocals, follow [`setloom-vocal-reconstruction`](../setloom-vocal-reconstruction/SKILL.md).
+1. **Groove & low-end pocket**: lock kick, sub, mid-bass and percussion subdivisions first using [`groove_grid` and `compare_rhythm_grid`](../../../docs/tooling.md#compare-rhythmic-and-spectral-differences) alongside `setloom inspect --view rhythm`.
+2. **Harmonic coverage & causality**: check [`spectral_gaps` and `spectral_residual_audit`](../../../docs/tooling.md#compare-rhythmic-and-spectral-differences) for missing inner voices or fills. When a sound's source is ambiguous, mutate or mute a note in scratch and verify the attack, body and sends follow.
+3. **Full-mix HF & Mid/Side calibration**: separators strip `>2 kHz` harmonics and diffuse stereo tails from isolated stems. Balance each stem's active pocket with `scale_window_lufs` over dense ensemble bars and verify tonal tilt, Mid crest factor and Side air against the original full mix with `mid_side_balance` + auditory clips (`setloom audition clip`).
+4. **Single-directory incremental workspace**: work in one studio directory per song, hardlinking unchanged backing previews, caching vocal phrases via `setloom.vocal_tuning.IncrementalVocalRenderer`, piping RAM mixes straight to VBR previews (`encode_preview_array`), persisting resynthesis envelopes via `resynthesis.save_controls`, deleting any temporary float32 `.caf`/`.wav` scratch immediately, and delivering [`setloom-audition`](../setloom-audition/SKILL.md) opening on `Replay` (`default_edition="play"`).
+
+Reference: [Detailed transcription procedure and failure modes](references/transcription-procedure.md).

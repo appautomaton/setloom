@@ -61,6 +61,16 @@ snapping with asymmetric leap bend scaling, post-unvoiced vocal-fold settle
 tails and continuous passing-note arches (`snap_pitch_to_articulation`), and
 eight-class deterministic pre-audition vocal checks
 (`audit_vocal_performance`).
+`setloom.vocal_tuning` pairs with `setloom.formants` for full-rate `44.1 kHz`
+waveform-domain vocal performance: octave-repaired F0 and heterodyne glottal
+pulse analysis (`analyze_vocal_take`), single-period TD-PSOLA with coupled
+downward formant/window relaxation and `1:1` unvoiced consonant preservation
+(`render_psola_phrase`), zero-DC syllabic micro-inflection
+(`extract_syllabic_micro_inflection`), floor-only voiced prosody riding
+(`apply_floor_prosody_rider`), formant-coupled open-glottis aspiration air
+(`add_formant_coupled_aspiration`), and content-addressed per-phrase caching
+that assembles full-song RAM timelines without full-stem disk rewrites
+(`IncrementalVocalRenderer`, `PhraseRenderSpec`).
 `setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks such as
 macOS CoreAudio's `gs_instruments.dls` in pure Python, which works best as a
 lightweight utility rather than a default orchestral sound.
@@ -207,7 +217,7 @@ Interpretation limits:
 
 ### Compare rhythmic and spectral differences
 
-- **`setloom.anatomy.comparison.groove_grid(reference, replay, sample_rate, bpm=..., grid_origin_s=...)`**:
+- **`setloom.anatomy.comparison.groove_grid(reference, replay, sample_rate, *, bpm=..., grid_origin_s=0.0, start_s=0.0)`**:
   averages bar-folded subdivision power across bands (relative to each band's peak
   slot) to diagnose off-beat pocket deficits, sub decay spilling into rest slots
   and dry mid-high gaps.
@@ -215,7 +225,7 @@ Interpretation limits:
   loudness-matches aligned stereo arrays and reports Mid/Side band levels,
   Side-to-Mid width differences and Mid crest factor across `low`, `chest`, `box`,
   `presence` and `air`.
-- **`setloom.rhythm.compare_rhythm_grid(original, replay, cycle_steps=16, field="tail_rms_dbfs")`**:
+- **`setloom.rhythm.compare_rhythm_grid(reference, replay, *, cycle_steps=16, field="attack_rms_dbfs")`**:
   compares paired `analyze_rhythm` JSON evidence (`attack_rms_dbfs` or
   `tail_rms_dbfs` across `16` or `32` steps), returning median differences and the
   timestamp of the largest signed discrepancy (positive = louder in replay).
