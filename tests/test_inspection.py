@@ -11,6 +11,22 @@ from setloom.audio import write_audio
 from setloom.cli import main
 
 
+def test_compact_comparison_leaves_space_for_both_titles():
+    inspection.load_plotting_backend()
+    fig, axes = inspection.make_figure(2, 1200, 820, 160)
+    try:
+        inspection.set_figure_title(fig, "synth.flac vs synth.mp3 | 0.00-7.70s | spectrogram")
+        for i, ax in enumerate(axes, 1):
+            inspection.set_panel_title(ax, i, "Spectrogram")
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        title = fig.texts[0].get_window_extent(renderer)
+        top, bottom = (ax.get_tightbbox(renderer) for ax in axes)
+        assert title.y0 > top.y1 and top.y0 > bottom.y1
+    finally:
+        inspection.plt.close(fig)
+
+
 def test_cli_inspect_writes_wave_plot(tmp_path) -> None:
     sr = 44_100
     t = np.arange(sr // 20, dtype=np.float32) / sr

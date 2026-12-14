@@ -248,20 +248,7 @@ def add_time_grid(
 
 
 def make_figure(rows: int, width_px: int, height_px: int | None, dpi: int) -> tuple[plt.Figure, list[plt.Axes]]:
-    width_px = max(1200, int(width_px))
-    resolved_height_px = max(700, int(height_px or DEFAULT_HEIGHT_BY_ROWS[rows]))
-    fig = plt.figure(
-        figsize=(width_px / dpi, resolved_height_px / dpi),
-        dpi=dpi,
-        facecolor=BG,
-        constrained_layout=False,
-    )
-    top = {1: 0.78, 2: 0.86, 3: 0.88, 4: 0.91}[rows]
-    gs = fig.add_gridspec(rows, 1, hspace=0.34, top=top, bottom=0.08, left=0.085, right=0.92)
-    axes = [fig.add_subplot(gs[i]) for i in range(rows)]
-    for ax in axes:
-        apply_style(ax)
-    return fig, axes
+    return make_grid(rows, 1, width_px, height_px, dpi)
 
 
 def make_grid(
@@ -277,10 +264,9 @@ def make_grid(
         figsize=(width_px / dpi, resolved_height_px / dpi),
         dpi=dpi,
         facecolor=BG,
-        constrained_layout=False,
+        layout="constrained",
     )
-    top = 0.78 if rows == 1 else 0.89
-    gs = fig.add_gridspec(rows, cols, hspace=0.30, wspace=0.32, top=top, bottom=0.09, left=0.085, right=0.92)
+    gs = fig.add_gridspec(rows, cols)
     axes = [fig.add_subplot(gs[r, c]) for r in range(rows) for c in range(cols)]
     for ax in axes:
         apply_style(ax)
@@ -432,10 +418,10 @@ def set_panel_title(ax: plt.Axes, index: int, text: str) -> None:
 
 def set_figure_title(fig: plt.Figure, title: str) -> None:
     name, separator, detail = title.partition(" | ")
-    lines = [name, detail] if separator else [name]
+    lines = [name, detail] if separator else name.splitlines()
     available_points = fig.get_figwidth() * 72 * 0.85
     font_size = min(TITLE_SIZE, available_points / (0.54 * max(map(len, lines))))
-    fig.suptitle("\n".join(lines), x=0.085, y=0.985, ha="left", fontsize=font_size, color=FG)
+    fig.suptitle("\n".join(lines), x=0.05, ha="left", fontsize=font_size, color=FG)
 
 
 def stereo_metrics(y: np.ndarray, sr: int, start_s: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

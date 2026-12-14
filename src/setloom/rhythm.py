@@ -220,3 +220,66 @@ def analyze_rhythm(
             "grid_measurements": measurements,
         })
     return report
+
+
+def compare_rhythm_grid(
+    reference: dict,
+    replay: dict,
+    *,
+    cycle_steps: int,
+    field: str = "attack_rms_dbfs",
+) -> list[dict]:
+    """Group paired level differences by subdivision within a repeating pattern.
+
+    Pass level-matched analyze_rhythm reports on the same song clock. A positive
+    delta means the replay is louder. Keep the largest deviation and its time
+    alongside the median so a single lost fill remains visible. The caller
+    chooses the cycle (e.g. 16 sixteenths for one 4/4 bar). Missing edge
+    measurements do not contribute. No matching time means no comparison.
+    """
+    if not isinstance(cycle_steps, int) or cycle_steps < 1:
+        raise ValueError("cycle_steps must be a positive integer")
+    if field not in (
+        "pre_rms_dbfs",
+        "attack_rms_dbfs",
+        "tail_rms_dbfs",
+        "attack_vs_pre_db",
+        "tail_vs_attack_db",
+    ):
+        raise ValueError("choose a grid level or level difference in dB")
+    if not reference["grid"] or reference["grid"] != replay["grid"]:
+        raise ValueError("use the same tempo, origin and subdivision grid")
+    if reference["method"]["grid_windows_ms"] != replay["method"]["grid_windows_ms"]:
+        raise ValueError("use matching grid windows")
+
+    def bands(report):
+        return {
+            (b["name"], b["low_hz"], b["high_hz"]): b["grid_measurements"] for b in report["bands"]
+        }
+
+    left, right = bands(reference), bands(replay)
+    if left.keys() != right.keys():
+        raise ValueError("use matching frequency bands")
+    rows = []
+    for band, samples in left.items():
+        other = {m["grid_index"]: m[field] for m in right[band]}
+        groups = {}
+        for m in samples:
+            index = m["grid_index"]
+            value = other.get(index)
+            if value is None or m[field] is None:
+                continue
+            groups.setdefault(index % cycle_steps, []).append((value - m[field], m["grid_seconds"]))
+        for slot, pairs in sorted(groups.items()):
+            largest, when = max(pairs, key=lambda pair: abs(pair[0]))
+            rows.append(
+                {
+                    "band": band[0],
+                    "slot": slot,
+                    "count": len(pairs),
+                    "median_delta_db": float(np.median([delta for delta, _ in pairs])),
+                    "largest_delta_db": largest,
+                    "largest_delta_seconds": when,
+                }
+            )
+    return rows

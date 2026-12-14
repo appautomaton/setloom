@@ -160,3 +160,32 @@ def test_cli_rhythm_writes_labelled_comparison_and_finite_json(tmp_path, layout)
     ]
     assert report["sources"][0]["evidence"]["grid"]["origin_seconds"] == 0.034
     assert out.stat().st_size > 0
+
+
+def test_compare_rhythm_grid_pairs_absolute_times_and_keeps_a_single_fill(tmp_path):
+    from setloom.rhythm import compare_rhythm_grid
+
+    sr = 8000
+    t = np.arange(sr * 5) / sr
+    x = 0.1 * np.sin(2 * np.pi * 700 * t)
+    y = x * np.where((t >= 2.25) & (t < 2.32), 0.125, 1)
+    a, b = tmp_path / "a.flac", tmp_path / "b.flac"
+    for path, audio in [(a, x), (b, y)]:
+        sf.write(path, audio, sr)
+    ref = analyze_rhythm(a, bpm=120, bands=BAND)
+    replay = analyze_rhythm(b, start=0.17, end=4.26, bpm=120, bands=BAND)
+    rows = compare_rhythm_grid(ref, replay, cycle_steps=8)
+    slot = next(r for r in rows if r["slot"] == 2)
+    assert slot["count"] == 4  # exclude the truncated attack at 4.25
+    assert abs(slot["median_delta_db"]) < 0.01
+    assert slot["largest_delta_db"] < -12
+    assert slot["largest_delta_seconds"] == 2.25
+    assert not compare_rhythm_grid(ref, ref, cycle_steps=8, field="tail_rms_dbfs")[0][
+        "median_delta_db"
+    ]
+    with pytest.raises(ValueError, match="grid"):
+        compare_rhythm_grid(ref, dict(replay, grid=None), cycle_steps=8)
+    with pytest.raises(ValueError, match="bands"):
+        compare_rhythm_grid(ref, dict(replay, bands=[]), cycle_steps=8)
+    with pytest.raises(ValueError, match="positive"):
+        compare_rhythm_grid(ref, replay, cycle_steps=0)
