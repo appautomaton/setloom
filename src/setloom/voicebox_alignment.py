@@ -242,7 +242,36 @@ def _partition(weights, durations, rests):
     return [0, *reversed(cuts)]
 
 
-def _knots(units: list[_Syllable], notes: list[_Note]):
+def _word_lengths(take: dict, units: list[_Syllable], notes: list[_Note]) -> list[float]:
+    """Project reviewed word onsets onto the clock that advances only during MIDI notes."""
+    words, targets = take["words"], take["score_words"]
+    if not words or len(targets) != len(words):
+        raise ValueError(f"Expected one score word per source word for {take['id']}")
+    starts = np.array([float(n["start_s"]) for n in targets])
+    if not (np.isfinite(starts).all() and np.all(np.diff(starts) > 0)
+            and take["score_start"] <= starts[0] and starts[-1] < take["score_end"]):
+        raise ValueError(f"Score word onsets must increase inside {take['id']}")
+    for word, target in zip(words, targets, strict=True):
+        if word["word"].casefold() != target["word"].casefold():
+            raise ValueError(f"Score words differ from the dry take for {take['id']}")
+    # The outer edges belong to the melody. An onset inside a rest
+    # resolves to the next sung frame, never to audio in the gap.
+    edges = [0.0]
+    for t in starts[1:]:
+        edges.append(sum(max(0.0, min(t, n.end) - n.start) for n in notes))
+    edges.append(sum(n.end - n.start for n in notes))
+    lengths = []
+    for word, span in zip(words, np.diff(edges), strict=True):
+        if span < 0.005:
+            raise ValueError(f"No sung time for {word['word']!r} in {take['id']}")
+        count = word.get("syllables") or _syllables(word["word"])
+        group = units[len(lengths):len(lengths) + count]
+        weights = np.array([(u.end - u.start)**0.45 for u in group])
+        lengths.extend(span * weights / weights.sum())
+    return lengths
+
+
+def _knots(units: list[_Syllable], notes: list[_Note], take: dict | None = None):
     """Work in sung time. Rests split the output later without advancing speech."""
     durations = np.array([n.end - n.start for n in notes])
     weights = np.array([(u.end - u.start) ** 0.45 for u in units])
@@ -251,7 +280,9 @@ def _knots(units: list[_Syllable], notes: list[_Note]):
     if weights[-1] >= 0.88 * np.median(weights):
         weights[-1] *= 1 + 0.5 * min(2, max(0, len(notes) - len(units)))
     rest = [min(0.65, 3 * (b.start - a.end)) for a, b in zip(notes, notes[1:])]
-    if len(notes) >= len(units):
+    if take is not None and "score_words" in take:
+        lengths = _word_lengths(take, units, notes)
+    elif len(notes) >= len(units):
         cuts = _partition(weights, durations, rest)
         lengths = [durations[a:b].sum() for a, b in zip(cuts, cuts[1:])]
     else:
@@ -275,8 +306,8 @@ def _knots(units: list[_Syllable], notes: list[_Note]):
     return np.array(knots).T
 
 
-def _phrases(path, units, notes, beat):
-    dst, src = _knots(units, notes)
+def _phrases(path, units, notes, beat, take=None):
+    dst, src = _knots(units, notes, take)
     offset = 0.0
     first = 0
     for i, n in enumerate(notes):
@@ -357,7 +388,8 @@ def align_midi(
     lines = []
     for name, group in zip(ids, groups, strict=True):
         path, units = analyzed[name]
-        lines.extend(_phrases(path, units, group, beat))
+        take = by_id[name] if use_score_times else None
+        lines.extend(_phrases(path, units, group, beat, take))
     return VoiceScore(bpm=60 / beat, duration_beats=total / beat, phrases=lines)
 
 
