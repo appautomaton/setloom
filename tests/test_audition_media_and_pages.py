@@ -719,3 +719,32 @@ def test_encode_preview_array_hardlink_cache_caf_cleanup_and_noop_html_skip(
     assert flac_out.is_file() and err <= 1.3e-7
     removed = prune_estimate_audio(caf.parent)
     assert sorted(p.name for p in removed) == ["lead-dry.caf", "lead-dry.flac"]
+
+
+def test_build_studio_page_merges_dual_polarity_token_dicts(tmp_path: Path) -> None:
+    from setloom.audition.studio import EditionSpec, build_studio_page
+
+    sr = 44_100
+    encode_preview_array(_sine_stereo(0.25, duration_s=0.6), sr, tmp_path / "audio/ref.m4a")
+    encode_preview_array(_sine_stereo(0.25, duration_s=0.6), sr, tmp_path / "audio/play.m4a")
+    page = build_studio_page(
+        tmp_path,
+        title="Dual Polarity Token Test",
+        editions=[
+            EditionSpec("ref", "Reference", "audio/ref.m4a"),
+            EditionSpec("play", "Replay", "audio/play.m4a"),
+        ],
+        default_edition="play",
+        preset="obsidian-club",
+        tokens={
+            "dark": {"paper": "#080b10", "accent": "#7fd8f5"},
+            "light": {"paper": "#f9fafa", "accent": "#1d6f93"},
+        },
+    )
+    html_text = page.read_text()
+    assert "--audition-dark:" not in html_text
+    assert "--audition-light:" not in html_text
+    assert "--audition-paper: #080b10;" in html_text
+    assert "--audition-accent: #7fd8f5;" in html_text
+    assert "--audition-paper: #f9fafa;" in html_text
+    assert "--audition-accent: #1d6f93;" in html_text

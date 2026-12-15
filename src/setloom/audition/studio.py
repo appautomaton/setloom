@@ -359,7 +359,7 @@ def _css_block(selector: str, mapping: Mapping[str, str]) -> str:
 
 
 def _format_theme_css(
-    tokens: dict[str, str] | str,
+    tokens: Mapping[str, Any] | str,
     *,
     preset: str | None = None,
     default_theme: str | None = None,
@@ -369,12 +369,16 @@ def _format_theme_css(
         raise ValueError(f"Unknown studio preset {preset!r}; choose from {sorted(STUDIO_PRESETS)}")
 
     raw_css = tokens if isinstance(tokens, str) else ""
-    token_dict = tokens if isinstance(tokens, dict) else {}
+    token_dict: Mapping[str, Any] = tokens if isinstance(tokens, Mapping) else {}
+    dark_sub = token_dict.get("dark") if isinstance(token_dict.get("dark"), Mapping) else None
+    light_sub = token_dict.get("light") if isinstance(token_dict.get("light"), Mapping) else None
 
     inferred_theme: str | None = default_theme
+    if inferred_theme is None and isinstance(token_dict.get("default_theme"), str):
+        inferred_theme = str(token_dict["default_theme"])
     if inferred_theme is None:
         paper_val = token_dict.get("paper") or token_dict.get("--audition-paper")
-        if paper_val:
+        if isinstance(paper_val, str) and paper_val:
             is_dark = _hex_is_dark(paper_val)
             if is_dark is not None:
                 inferred_theme = "dark" if is_dark else "light"
@@ -390,8 +394,16 @@ def _format_theme_css(
     if token_dict:
         target = dark_vars if resolved_theme == "dark" else light_vars
         for key, val in token_dict.items():
-            clean_key = key.removeprefix("--audition-")
-            target[clean_key] = val
+            if key in ("dark", "light", "default_theme") or isinstance(val, Mapping):
+                continue
+            clean_key = str(key).removeprefix("--audition-")
+            target[clean_key] = str(val)
+        if dark_sub is not None:
+            for key, val in dark_sub.items():
+                dark_vars[str(key).removeprefix("--audition-")] = str(val)
+        if light_sub is not None:
+            for key, val in light_sub.items():
+                light_vars[str(key).removeprefix("--audition-")] = str(val)
 
     blocks = [
         _css_block(":root", dark_vars if resolved_theme == "dark" else light_vars),
