@@ -321,8 +321,8 @@ def layer_pass(
 ) -> list[str]:
     """Separate a track, write kept stems + manifest + a kept-layers dossier.
 
-    Returns status tokens for the CLI report. Note extraction is a separate pass
-    (``setloom.anatomy.transcribe``), reached via ``--transcribe``.
+    Returns status tokens for the CLI report. Note extraction uses
+    ``setloom transcribe`` directly per part.
     """
     layer_dir = layer_stems_dir / track
     layers_yml = out_dir / f"{track}.layers.yml"

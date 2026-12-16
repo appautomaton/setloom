@@ -22,8 +22,11 @@ Current user instructions take precedence over historical task contracts.
 - Automation gathers evidence and executes understood operations. Examine
   passages for content the current explanation misses; revise failed explanations.
   Pipeline completion does not establish musical quality.
-- Reference reconstruction stays with the primary agent. Do not delegate source
-  comparison, musical inference or fidelity review to subagents.
+- The primary agent owns musical diagnosis, arrangement decisions and fidelity
+  verdicts. Isolate multi-clip audio listening (`audio-inspect`) and multi-image
+  spectrogram or UI review (`visual-inspect`) into disposable read-only
+  subagents that return concise text findings and are terminated immediately,
+  keeping raw media out of the main conversation context.
 - Keep composition, voice grouping, articulation and sound design in per-track
   source. Shared code supplies MIDI, DSP, analysis and rendering primitives.
 - Render and visually read waveform, spectrogram, spectrum, rhythm and stereo

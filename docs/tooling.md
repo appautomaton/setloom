@@ -27,7 +27,9 @@ track's own source. For sample-rate trajectory synthesis (such as multi-band
 channel vocoders or continuous formant modulation), `setloom.sc_nrt.render_scsynth_nrt`
 streams a float32 CAF control matrix and timed OSC events through headless
 `scsynth -N`, with optional `active_window_s` or `gate_channels` trimming and
-`cache=True` memoization across mix passes.
+`cache=True` memoization across mix passes. For polyphonic note events reading
+shared control/audio buffers, `setloom.sc_nrt.render_scsynth_events` writes
+NRT-epoch (`realtime=False`) OSC bundles and tears down active nodes cleanly.
 
 For multi-sampled acoustic and electric instruments, `setloom.sampler` parses
 open gzipped XML Ableton presets (`.adg` / `.adv`) into melodic chains
@@ -45,12 +47,11 @@ For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
 
-For acoustic studies, `setloom.resynthesis` recreates percussion and textures
-from measured band energies, stereo coherence and modal frequencies. Persist
-control dictionaries with `save_controls` and `load_controls`, which pack
-uniform time grids, zero sub-floor mantissa dust, quantize bounded envelopes to
-`float16` in compressed `.npz` archives, and refuse raw complex STFT dumps.
-To check a transcription, [play the score](../.agents/skills/setloom-reference-reconstruction/SKILL.md)
+Persist continuous synthesis control dictionaries with
+`setloom.resynthesis.save_controls` and `load_controls`, which pack uniform time
+grids, zero sub-floor mantissa dust, quantize bounded envelopes to `float16` in
+compressed `.npz` archives, and refuse raw complex STFT dumps. To check a
+transcription, [play the score](../.agents/skills/setloom-reference-reconstruction/SKILL.md)
 with an instrument.
 
 `setloom.formants` segments speech modulators with Schmitt-trigger
@@ -71,9 +72,6 @@ downward formant/window relaxation and `1:1` unvoiced consonant preservation
 (`add_formant_coupled_aspiration`), and content-addressed per-phrase caching
 that assembles full-song RAM timelines without full-stem disk rewrites
 (`IncrementalVocalRenderer`, `PhraseRenderSpec`).
-`setloom.dls` reads RIFF Downloadable Sounds (`.dls`) sample banks such as
-macOS CoreAudio's `gs_instruments.dls` in pure Python, which works best as a
-lightweight utility rather than a default orchestral sound.
 
 ## Artwork storage
 
@@ -233,6 +231,11 @@ Interpretation limits:
   flags time windows where the replay lacks broadband or band energy (channel-power
   averaged; inspect shorter windows for transient fills and check Mid/Side width
   separately).
+- **`setloom.anatomy.comparison.micro_slice_audit(reference, replay, sample_rate, *, window_s=0.5)`**:
+  computes sub-second bucket total/Mid-Side/6-band (`sub`, `low`, `mid`, `hi_mid`,
+  `presence`, `air`) diffs with outlier flags and `1–6 kHz` peak-to-valley diffuseness
+  (`p95 - p10` dB) to expose localized drop/onset defects, upper-band tilts and
+  synthetic laser-line harmonics masked by long-window averages.
 - **`setloom.anatomy.comparison.spectral_gaps(reference, replay, sample_rate)`**:
   compares phase-invariant local pitch-bin power on aligned, level-matched arrays
   (`nearby_s` distinguishes slight onset/envelope offsets from missing notes or

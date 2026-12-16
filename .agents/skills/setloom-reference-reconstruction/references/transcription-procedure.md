@@ -31,3 +31,12 @@ After `setloom separate ref.mp3 --review --out tmp/<track>/stems`:
 
 - **High-frequency restoration**: mask-based separators roll off `2-14 kHz` transients and stereo air on synth, drum and vocal stems to suppress bleed. Matching a synth or vocal patch solely to its isolated stem produces a dull, muffled mix. Always A/B `2-14 kHz` spectrum and `mid_side_balance` against exposed bars of the **original full mix**.
 - **Window-matched stem pockets**: sparse stems (crash, vocal hook, brass answer) have low whole-song integrated LUFS even when loud at entrance. Use `setloom.audio.scale_window_lufs(stem, start_s, end_s, target_lufs)` over the specific bars where that part plays in ensemble.
+
+## 5. Sub-second texture, bleed and onset checks
+
+Long-window LUFS averages hide acute local errors (`±10 dB` half-second dips, separator-bleed drum tracks, slow attack ramps, and synthetic comb/laser harmonics).
+
+- **Separator-bleed guard**: before converting a quiet `hh` or `percussion` estimate into drum MIDI, cross-check the same timestamps on the original full mix (`spectrogram --pitch-labels` and `analyze_rhythm`). Bright synth harmonics often bleed into drum heads at `-55..-45 dBFS`; if the full mix has no matching transient impulse, drop the phantom drum lane.
+- **16th-step flatness vs real arpeggios**: fold `250–2000 Hz` energy across 16 steps per bar (`groove_grid`). If every step sits within `~±1 dB`, the movement comes from unison beating, chorus LFOs or reverb diffusion rather than discrete 16th-note re-attacks.
+- **Harmonic diffuseness & filter slope**: inspect `micro_slice_audit` `texture_diffuseness` (`1–6 kHz` `p95 - p10` spread) and 2-second zoomed spectrograms. Razor-sharp horizontal partial lines separated by dark valleys (`spread` `>8–12 dB` higher than Reference) indicate narrow detune or overly dry oscillators; widen unison spread, add subtle pre-filter analog breath and modulate the wet reverb tail. For sustained resonant basses, measure `H1–H6` amplitudes every `0.5 s` to distinguish a `12 dB/oct` 2-pole filter from a `24 dB/oct` brickwall ladder.
+- **Causal onset hygiene**: avoid zero-phase `sosfiltfilt` across exposed silence-to-attack entrances (such as track start `t0` or a drop); use causal `sosfilt` or clean onset gating so filter pre-ring does not smear silent pockets.

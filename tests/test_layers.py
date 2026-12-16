@@ -284,7 +284,7 @@ def test_keep_threshold_on_stats() -> None:
 
 def test_layer_pass_writes_keeps_and_caches(tmp_path, monkeypatch) -> None:
     # layer_pass is separation-only now: kept stems + manifest + kept-layers dossier.
-    # Note extraction lives in the transcribe pass (see tests/test_transcribe.py).
+    # Note extraction runs via `setloom transcribe` directly per part.
     sr = 44100
     synth = np.stack([_sine(440, 3.0, sr), _sine(440, 3.0, sr)])
     keys = np.stack([_sine(660, 3.0, sr), _sine(660, 3.0, sr)])

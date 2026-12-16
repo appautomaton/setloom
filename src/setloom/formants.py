@@ -1229,10 +1229,12 @@ def audit_vocal_performance(
     reference_audio: np.ndarray | None = None,
     phrase_start_s: float = 0.0,
     max_vowel_stretch: float = 2.8,
+    min_ref_dropout_s: float = 0.110,
+    max_timing_lag_ms: float = 45.0,
 ) -> list[VocalAuditFlag]:
     """Deterministically flag structural vocal synthesis flaws before human audition.
 
-    Pure NumPy/SciPy (no external F0 trackers required). Checks up to eight anomaly classes:
+    Pure NumPy/SciPy (no external F0 trackers required). Checks up to nine anomaly classes:
       - ``SONORANT_FREEZE``: stretched ``> 2.8x`` on voiced non-vowel sonorants for ``>= 100 ms``
       - ``VOWEL_OVERSTRETCH``: stretched ``> max_vowel_stretch`` (default ``2.8x``) on open vowels
         (``vowel_weight > 0.35``) for ``>= 100 ms``
@@ -1240,7 +1242,10 @@ def audit_vocal_performance(
       - ``VOICED_PITCH_CHIRP``: ``>= 2.5 st`` pitch sweep within ``60 ms`` inside an open vowel
       - ``VOICED_STEP_STAIRCASE``: flat ``60-245 ms`` passing pitch shelf bounded on both sides
         by ``>= 1.25 st`` jumps inside uninterrupted high-SNR voicing
-      - ``SYLLABLE_DROPOUT``: mid-phrase vocal energy collapse vs reference or local phrase arch
+      - ``SYLLABLE_DROPOUT``: mid-phrase vocal energy collapse vs reference (``>= min_ref_dropout_s``,
+        default ``110 ms`` to ignore brief dry stop-closures against wet references) or local phrase arch
+      - ``PHRASE_TIMING_LAG``: phrase-level P-center RMS envelope offset ``> max_timing_lag_ms``
+        (default ``45 ms``) vs ``reference_audio``
       - ``AFFRICATE_BLAST``: unvoiced ``2-5.8 kHz`` burst exceeding ``1.15x`` local vowel RMS
       - ``PITCH_MISMATCH``: rendered open-vowel F0 deviating ``> 1.1 st`` from target/reference
     """
@@ -1405,7 +1410,7 @@ def audit_vocal_performance(
                     )
                 )
 
-    # 4. SYLLABLE_DROPOUT (vs reference audio or local phrase voiced arch)
+    # 4. SYLLABLE_DROPOUT & 4b. PHRASE_TIMING_LAG (vs reference audio or local phrase voiced arch)
 
     if reference_audio is not None:
         r_arr = np.asarray(reference_audio, dtype=np.float64)
@@ -1416,8 +1421,9 @@ def audit_vocal_performance(
         er_n = er / (float(np.percentile(er, 90.0)) + 1e-9)
         es_n = es / (float(np.percentile(es, 90.0)) + 1e-9)
         drop = (er_n > 0.50) & (es_n < 0.16)
+        min_drop_samples = max(1, round(max(0.035, min_ref_dropout_s) * sr))
         for a_i, b_i in _runs(drop):
-            if (b_i - a_i) >= round(0.068 * sr):
+            if (b_i - a_i) >= min_drop_samples:
                 flags.append(
                     VocalAuditFlag(
                         "SYLLABLE_DROPOUT",
@@ -1427,6 +1433,57 @@ def audit_vocal_performance(
                         "rendered vocal dropped out while reference was active",
                     )
                 )
+
+        # 4b. PHRASE_TIMING_LAG: detect global P-center envelope lag/rush vs reference_audio.
+        if max_timing_lag_ms > 0.0 and m_len >= round(0.45 * sr):
+            lag_hop = max(1, round(0.010 * sr))
+            n_lag_f = m_len // lag_hop
+            if n_lag_f >= 40:
+                e_ref = np.sqrt(
+                    np.mean(ref[: n_lag_f * lag_hop].reshape(n_lag_f, lag_hop) ** 2, axis=1) + 1e-12
+                )
+                e_ren = np.sqrt(
+                    np.mean(y[: n_lag_f * lag_hop].reshape(n_lag_f, lag_hop) ** 2, axis=1) + 1e-12
+                )
+                e_ref = ndimage.gaussian_filter1d(e_ref, 2.0)
+                e_ren = ndimage.gaussian_filter1d(e_ren, 2.0)
+                cv_ref = float(np.std(e_ref) / (np.mean(e_ref) + 1e-9))
+                cv_ren = float(np.std(e_ren) / (np.mean(e_ren) + 1e-9))
+                if cv_ref >= 0.12 and cv_ren >= 0.12:
+                    er0 = e_ref - float(np.mean(e_ref))
+                    ey0 = e_ren - float(np.mean(e_ren))
+                    max_shift = min(16, n_lag_f // 4)
+                    best_shift = 0
+                    best_corr = -1e9
+                    zero_corr = float(
+                        np.dot(er0, ey0) / (np.linalg.norm(er0) * np.linalg.norm(ey0) + 1e-12)
+                    )
+                    for shift in range(-max_shift, max_shift + 1):
+                        if shift >= 0:
+                            a_e, b_e = er0[: n_lag_f - shift], ey0[shift:]
+                        else:
+                            a_e, b_e = er0[-shift:], ey0[: n_lag_f + shift]
+                        c_val = float(
+                            np.dot(a_e, b_e) / (np.linalg.norm(a_e) * np.linalg.norm(b_e) + 1e-12)
+                        )
+                        if c_val > best_corr:
+                            best_corr = c_val
+                            best_shift = shift
+                    lag_ms = best_shift * (lag_hop / sr) * 1000.0
+                    if (
+                        abs(lag_ms) > max_timing_lag_ms
+                        and best_corr >= 0.45
+                        and (best_corr - zero_corr) >= 0.06
+                    ):
+                        flags.append(
+                            VocalAuditFlag(
+                                "PHRASE_TIMING_LAG",
+                                round(phrase_start_s, 4),
+                                round(phrase_start_s + m_len / sr, 4),
+                                round(lag_ms, 1),
+                                f"phrase envelope offset {lag_ms:+.0f} ms vs reference (r={best_corr:.2f})",
+                            )
+                        )
     else:
         nyq = 0.46 * sr
         sos_body = signal.butter(2, [140.0, min(1500.0, nyq)], btype="bandpass", fs=sr, output="sos")

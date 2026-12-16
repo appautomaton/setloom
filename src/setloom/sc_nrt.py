@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -303,3 +303,107 @@ def _place_rendered_window(
     if copy_len > 0:
         out[start_frame : start_frame + copy_len] = sub_rendered[:copy_len]
     return out
+
+
+def render_scsynth_events(
+    synthdefs_bytes: Sequence[bytes],
+    events: Sequence[tuple[float, str, Mapping[str, object]]],
+    duration_s: float,
+    *,
+    buffers: Mapping[int, tuple[np.ndarray, int]] | None = None,
+    scratch_dir: str | Path | None = None,
+    dtype: str = "float32",
+    sample_rate: int = 44_100,
+    num_outputs: int = 2,
+    wire_bufs: int = 1024,
+    mem_size_kb: int = 262_144,
+    timeout_s: float = 120.0,
+) -> np.ndarray:
+    """Render polyphonic timed ``/s_new`` events with optional control/audio buffers via ``scsynth -N``.
+
+    Encodes every OSC bundle with ``realtime=False`` (NRT epoch) and tears down active nodes
+    cleanly before termination, avoiding silent-render NTP timestamp traps in track scripts.
+    """
+    from supriya.osc import OscBundle, OscMessage
+
+    out_dtype = np.dtype(dtype)
+    n_target = round(duration_s * sample_rate)
+    if n_target <= 0:
+        return np.zeros((0, num_outputs), dtype=out_dtype)
+
+    scsynth_bin = find_scsynth()
+    resolved_scratch = scratch_dir or os.environ.get("SETLOOM_SCRATCH_DIR") or None
+    with tempfile.TemporaryDirectory(dir=resolved_scratch) as td:
+        td_p = Path(td)
+        init_msgs: list[OscMessage] = [OscMessage("/d_recv", sd) for sd in synthdefs_bytes]
+        for bid, (arr, buf_sr) in sorted((buffers or {}).items()):
+            bp = td_p / f"buf_{int(bid)}.wav"
+            sf.write(bp, np.asarray(arr, dtype=np.float32), int(buf_sr), subtype="FLOAT")
+            init_msgs.append(OscMessage("/b_allocRead", int(bid), str(bp), 0, 0))
+
+        grouped: dict[float, list[OscMessage]] = {}
+        node_id = 1000
+        for start_s, synth_name, params in sorted(events, key=lambda item: float(item[0])):
+            ts = max(0.0, float(start_s))
+            if ts >= duration_s:
+                continue
+            flat: list[object] = []
+            for k, v in params.items():
+                flat.extend([str(k), int(v) if isinstance(v, (int, np.integer)) and not isinstance(v, bool) else float(v)])
+            grouped.setdefault(round(ts, 5), []).append(
+                OscMessage("/s_new", str(synth_name), node_id, 1, 0, *flat)
+            )
+            node_id += 1
+
+        if 0.0 in grouped:
+            init_msgs.extend(grouped.pop(0.0))
+
+        datagrams: list[bytes] = []
+        if init_msgs:
+            datagrams.append(OscBundle(timestamp=0.0, contents=init_msgs).to_datagram(realtime=False))
+        for ts in sorted(grouped):
+            datagrams.append(OscBundle(timestamp=ts, contents=grouped[ts]).to_datagram(realtime=False))
+        datagrams.append(
+            OscBundle(timestamp=duration_s + 0.04, contents=[OscMessage("/g_freeAll", 0)]).to_datagram(realtime=False)
+        )
+        datagrams.append(
+            OscBundle(timestamp=duration_s + 0.05, contents=[OscMessage("/c_set", 0, 0)]).to_datagram(realtime=False)
+        )
+
+        osc_path = td_p / "score.osc"
+        out_path = td_p / "out.caf"
+        write_binary_osc_score(datagrams, osc_path)
+        subprocess.run(
+            [
+                scsynth_bin,
+                "-N",
+                str(osc_path),
+                "_",
+                str(out_path),
+                str(sample_rate),
+                "CAF",
+                "float",
+                "-o",
+                str(num_outputs),
+                "-i",
+                "0",
+                "-w",
+                str(wire_bufs),
+                "-m",
+                str(mem_size_kb),
+                "-D",
+                "0",
+                "-V",
+                "0",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=timeout_s,
+        )
+        y, sr = sf.read(out_path, dtype=str(out_dtype), always_2d=True)
+        assert sr == sample_rate
+
+    if len(y) < n_target:
+        y = np.vstack([y, np.zeros((n_target - len(y), num_outputs), dtype=out_dtype)])
+    return y[:n_target, :num_outputs].astype(out_dtype, copy=False)

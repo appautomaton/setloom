@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from setloom.sc_nrt import find_scsynth, render_scsynth_nrt
+from setloom.sc_nrt import find_scsynth, render_scsynth_events, render_scsynth_nrt
 
 supriya = pytest.importorskip("supriya")
 
@@ -210,3 +210,32 @@ def test_nrt_gate_channels_trims_silent_timeline_and_caches(monkeypatch, tmp_pat
     assert ("/n_set", (1000, "cutoff", 1900.0, "res", 0.25)) in zero_addrs
     assert len(captured_window_bundles) == 4  # init@0.0, in-window@0.2, teardown@0.54, end@0.55
     assert captured_window_bundles[1].timestamp - b0.timestamp == pytest.approx(0.2, abs=1e-4)
+
+
+def test_render_scsynth_events_writes_nrt_epoch_bundles_and_buffers(monkeypatch):
+    captured = []
+
+    def _fake_run(cmd, **kwargs):
+        osc_path = Path(cmd[2])
+        out_path = Path(cmd[4])
+        sr = int(cmd[5])
+        captured.extend(_parse_osc_score(osc_path))
+        sf.write(out_path, np.zeros((round(1.0 * sr), 2), dtype=np.float32), sr, format="CAF", subtype="FLOAT")
+
+    monkeypatch.setattr("setloom.sc_nrt.find_scsynth", lambda: "/usr/bin/true")
+    monkeypatch.setattr("setloom.sc_nrt.subprocess.run", _fake_run)
+
+    y = render_scsynth_events(
+        [b"SCgf"],
+        [(0.2, "pad_voice", {"freq": 311.13, "buf_id": 0}), (0.6, "pad_voice", {"freq": 369.99, "buf_id": 0})],
+        duration_s=1.0,
+        buffers={0: (np.linspace(600.0, 1800.0, 100, dtype=np.float32), 100)},
+    )
+    assert y.shape == (44_100, 2)
+    assert len(captured) == 5  # init@0, note@0.2, note@0.6, g_freeAll@1.04, c_set@1.05
+    # Verify NRT epoch (realtime=False): timestamps near 0..1.05s, not 1970+ NTP epoch.
+    assert captured[0].timestamp < 10.0
+    assert captured[1].timestamp - captured[0].timestamp == pytest.approx(0.2, abs=1e-4)
+    assert captured[2].timestamp - captured[0].timestamp == pytest.approx(0.6, abs=1e-4)
+    init_addrs = [m.address for m in captured[0].contents]
+    assert "/d_recv" in init_addrs and "/b_allocRead" in init_addrs

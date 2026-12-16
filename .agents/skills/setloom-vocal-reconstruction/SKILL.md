@@ -13,7 +13,7 @@ Transcribe sung notes, syllable timing, slides and breath gaps, then perform the
 - When lyrics or takes are unavailable, place a [wordless guide](references/electronic-vocals.md#decide-where-the-words-come-from) on its own mutable channel to verify melody against the band.
 - Keep distinct vocal roles and spatial returns (dry lead, dub/electronic hooks, breath layer, early plate or micro-chamber, late cathedral/air halo, rhythmic delay) on independent editable lanes and buses.
 - Match representation to acoustic behavior: notes for pitch targets, continuous curves for micro-inflection, scoops and vibrato, time-warped modulation for vowel/consonant pacing, and send buses for continuous room decay. Keep room decay smooth across rests without syllable-by-syllable pumping or mono-comb short parallel copies on the Mid channel.
-- Before presenting any audition, run `setloom.formants.audit_vocal_performance` across every rendered phrase alongside pitch-labeled `setloom inspect` spectrograms and auditory checks (`setloom audition clip`), fixing all eight defect classes (sonorant freezes, overstretched or crushed vowels, intra-vowel chirps, voiced pitch staircases, syllable dropouts, affricate blasts, open-vowel pitch drift).
+- Before presenting any audition, run `setloom.formants.audit_vocal_performance` across every rendered phrase alongside pitch-labeled `setloom inspect` spectrograms and auditory checks (`setloom audition clip`), fixing all nine defect classes (sonorant freezes, overstretched or crushed vowels, intra-vowel chirps, voiced pitch staircases, syllable dropouts, affricate blasts, open-vowel pitch drift and phrase P-center timing lag).
 
 References:
 

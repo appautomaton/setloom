@@ -456,3 +456,151 @@ def mid_side_balance(
         "mid_crest_diff_db": round(crest_rep - crest_ref, 2),
         "bands": band_reports,
     }
+
+
+def micro_slice_audit(
+    reference: np.ndarray,
+    replay: np.ndarray,
+    sample_rate: int,
+    *,
+    window_s: float = 0.5,
+    start_s: float = 0.0,
+    bands: Sequence | None = None,
+    texture_band_hz: tuple[float, float] = (1000.0, 6000.0),
+    floor_dbfs: float = -62.0,
+    max_tot_db: float = 2.0,
+    max_band_db: float = 4.0,
+    max_s2m_db: float = 2.5,
+) -> dict[str, object]:
+    """Audit sub-second bucket balance and upper-mid spectral diffuseness vs Reference.
+
+    Surfaces localized defects that long-window LUFS/RMS averages mask:
+    - Fixed ``window_s`` (default 0.5 s) total, Mid/Side, and 6-band
+      (``sub``, ``low``, ``mid``, ``hi_mid``, ``presence``, ``air``) dB diffs with outlier flags.
+    - ``texture_band_hz`` (default 1–6 kHz) peak-to-valley spread (``p95 - p10`` dB) to distinguish
+      diffuse analog clouds from sharp discrete-harmonic laser lines with dark inter-harmonic valleys.
+    """
+    from setloom.rhythm import FrequencyBand
+
+    if sample_rate <= 0 or not np.isfinite(window_s) or window_s <= 0:
+        raise ValueError("Require positive sample_rate and window_s")
+    ref_a = np.asarray(reference, dtype=np.float64)
+    rep_a = np.asarray(replay, dtype=np.float64)
+    if ref_a.ndim != 2 or ref_a.shape[1] != 2 or rep_a.ndim != 2 or rep_a.shape[1] != 2:
+        raise ValueError("micro_slice_audit requires aligned stereo (frames, 2) arrays")
+    if len(ref_a) != len(rep_a) or len(ref_a) < 64:
+        raise ValueError("Align stereo comparison windows first")
+    if not (np.all(np.isfinite(ref_a)) and np.all(np.isfinite(rep_a))):
+        raise ValueError("Audio inputs must be finite")
+
+    ceiling = 0.475 * sample_rate
+    if bands is None:
+        defaults = (
+            ("sub", 30.0, 85.0),
+            ("low", 85.0, 250.0),
+            ("mid", 250.0, 900.0),
+            ("hi_mid", 900.0, 2800.0),
+            ("presence", 2800.0, 6000.0),
+            ("air", 6000.0, 14000.0),
+        )
+        obs_bands = tuple(
+            FrequencyBand(name, lo, min(hi, ceiling))
+            for name, lo, hi in defaults
+            if lo < ceiling and min(hi, ceiling) > lo * 1.05
+        )
+    else:
+        obs_bands = tuple(bands)
+    if not obs_bands:
+        raise ValueError("Require at least one frequency band")
+
+    def _rms_db(x: np.ndarray) -> float:
+        return float(10.0 * np.log10(max(float(np.mean(x * x)), 1e-16)))
+
+    # Filter once across the full slice causally (preserves exact onset timing without pre-ring).
+    band_ref: dict[str, np.ndarray] = {}
+    band_rep: dict[str, np.ndarray] = {}
+    for band in obs_bands:
+        if not (0 < band.low_hz < band.high_hz < sample_rate / 2):
+            raise ValueError(f"Invalid band bounds for {band.name}: {band.low_hz}-{band.high_hz}")
+        sos = signal.butter(
+            4, [band.low_hz, band.high_hz], btype="bandpass", fs=sample_rate, output="sos"
+        )
+        band_ref[band.name] = signal.sosfilt(sos, ref_a, axis=0)
+        band_rep[band.name] = signal.sosfilt(sos, rep_a, axis=0)
+
+    step = max(32, round(window_s * sample_rate))
+    buckets: list[dict[str, object]] = []
+    flagged_windows: list[dict[str, object]] = []
+    for i0 in range(0, len(ref_a), step):
+        i1 = min(len(ref_a), i0 + step)
+        if i1 - i0 < max(32, step // 4):
+            break
+        r = ref_a[i0:i1]
+        m = rep_a[i0:i1]
+        r_tot, m_tot = _rms_db(r), _rms_db(m)
+        r_s2m = _rms_db(0.5 * (r[:, 0] - r[:, 1])) - _rms_db(0.5 * (r[:, 0] + r[:, 1]))
+        m_s2m = _rms_db(0.5 * (m[:, 0] - m[:, 1])) - _rms_db(0.5 * (m[:, 0] + m[:, 1]))
+        tot_d = m_tot - r_tot
+        s2m_d = m_s2m - r_s2m
+        b_diffs: dict[str, float] = {}
+        active_band_outlier = False
+        for band in obs_bands:
+            rb = _rms_db(band_ref[band.name][i0:i1])
+            mb = _rms_db(band_rep[band.name][i0:i1])
+            diff = mb - rb
+            b_diffs[band.name] = round(diff, 2)
+            if max(rb, mb) >= floor_dbfs and abs(diff) > max_band_db:
+                active_band_outlier = True
+        active = max(r_tot, m_tot) >= floor_dbfs
+        flagged = bool(
+            active
+            and (abs(tot_d) > max_tot_db or abs(s2m_d) > max_s2m_db or active_band_outlier)
+        )
+        row = {
+            "start_s": round(start_s + i0 / sample_rate, 3),
+            "end_s": round(start_s + i1 / sample_rate, 3),
+            "ref_dbfs": round(r_tot, 2),
+            "tot_diff_db": round(tot_d, 2),
+            "s2m_diff_db": round(s2m_d, 2),
+            "band_diffs_db": b_diffs,
+            "flagged": flagged,
+        }
+        buckets.append(row)
+        if flagged:
+            flagged_windows.append(row)
+
+    lo_tx, hi_tx = texture_band_hz
+    if not (0 < lo_tx < hi_tx < sample_rate / 2):
+        raise ValueError(f"Invalid texture_band_hz: {texture_band_hz}")
+    nperseg = min(4096, len(ref_a))
+    freqs, p_ref_lr = signal.welch(ref_a, fs=sample_rate, nperseg=nperseg, axis=0)
+    _, p_rep_lr = signal.welch(rep_a, fs=sample_rate, nperseg=nperseg, axis=0)
+    p_ref = np.mean(p_ref_lr, axis=1)
+    p_rep = np.mean(p_rep_lr, axis=1)
+    sel = (freqs >= lo_tx) & (freqs <= hi_tx)
+    ref_tx = 10.0 * np.log10(np.maximum(p_ref[sel], 1e-16))
+    rep_tx = 10.0 * np.log10(np.maximum(p_rep[sel], 1e-16))
+    r_p95, r_p50, r_p10 = (float(v) for v in np.percentile(ref_tx, [95, 50, 10]))
+    m_p95, m_p50, m_p10 = (float(v) for v in np.percentile(rep_tx, [95, 50, 10]))
+    ref_spread = r_p95 - r_p10
+    rep_spread = m_p95 - m_p10
+
+    return {
+        "window_s": float(window_s),
+        "n_buckets": len(buckets),
+        "flagged_count": len(flagged_windows),
+        "buckets": buckets,
+        "flagged_windows": flagged_windows,
+        "texture_diffuseness": {
+            "band_hz": [float(lo_tx), float(hi_tx)],
+            "ref_p95_db": round(r_p95, 2),
+            "ref_p50_db": round(r_p50, 2),
+            "ref_p10_db": round(r_p10, 2),
+            "ref_spread_db": round(ref_spread, 2),
+            "replay_p95_db": round(m_p95, 2),
+            "replay_p50_db": round(m_p50, 2),
+            "replay_p10_db": round(m_p10, 2),
+            "replay_spread_db": round(rep_spread, 2),
+            "spread_diff_db": round(rep_spread - ref_spread, 2),
+        },
+    }

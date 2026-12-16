@@ -326,11 +326,37 @@ def test_audit_vocal_performance_flags_six_anomalies_and_passes_clean_voice() ->
     kinds = {f.kind for f in audit_vocal_performance(clean, sr, target_midi=midi_chirp)}
     assert "VOICED_PITCH_CHIRP" in kinds
 
-    # 4. SYLLABLE_DROPOUT: mid-phrase energy collapse vs reference and reference-free.
+    # 4. SYLLABLE_DROPOUT: mid-phrase energy collapse (150 ms) flags, while a brief 75 ms stop closure does not.
     dropped = clean.copy()
     dropped[round(0.30 * sr) : round(0.45 * sr)] *= 0.04
     kinds_ref = {f.kind for f in audit_vocal_performance(dropped, sr, reference_audio=clean)}
     assert "SYLLABLE_DROPOUT" in kinds_ref
+
+    brief_stop = clean.copy()
+    brief_stop[round(0.35 * sr) : round(0.425 * sr)] *= 0.04  # 75 ms dry stop-closure gap
+    assert "SYLLABLE_DROPOUT" not in {
+        f.kind for f in audit_vocal_performance(brief_stop, sr, reference_audio=clean)
+    }
+
+    # 4b. PHRASE_TIMING_LAG: 90 ms delayed phrase flags +90 ms lag; aligned phrase passes cleanly.
+    syl = _synth_voice_segment(
+        sr, 0.22, 220.0, [(720.0, 180.0, 1.0), (1320.0, 260.0, 0.85)], amp=0.35
+    )
+    ref_phr = np.zeros(round(1.20 * sr), dtype=np.float64)
+    for pos_s in (0.18, 0.54, 0.86):
+        i0 = round(pos_s * sr)
+        ref_phr[i0 : i0 + len(syl)] += syl
+    lag_samples = round(0.090 * sr)
+    late_phr = np.concatenate([np.zeros(lag_samples), ref_phr[:-lag_samples]])
+    assert "PHRASE_TIMING_LAG" not in {
+        f.kind for f in audit_vocal_performance(ref_phr, sr, reference_audio=ref_phr)
+    }
+    lag_flags = [
+        f
+        for f in audit_vocal_performance(late_phr, sr, reference_audio=ref_phr)
+        if f.kind == "PHRASE_TIMING_LAG"
+    ]
+    assert lag_flags and 75.0 <= lag_flags[0].value <= 105.0
 
     # 5. AFFRICATE_BLAST: loud unvoiced 2-5.8 kHz burst exceeding 1.15x vowel RMS.
     rng = np.random.default_rng(11)

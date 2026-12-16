@@ -189,22 +189,9 @@ def run(
     layers: bool = False,
     layer_stems_dir: Path = Path("tmp/anatomy/reference-stems"),
     models_dir: Path = _paths.models_dir("roformer"),
-    transcribe: bool = False,
-    transcribe_overrides: dict[str, str] | None = None,
-    emit_events: bool = False,
-    bp_model_root: Path = _paths.models_dir("basic-pitch-mlx", "icassp_2022"),
     summary: bool = True,
 ) -> dict:
-    """Run the pipeline over a file or directory. Returns a per-track status map.
-
-    ``transcribe`` turns the kept layer stems into per-stem + combined MIDI; it reads
-    the stems on disk, so it requires (and the CLI implies) ``layers``.
-    """
-    if transcribe:
-        # The layer lens may initialize MLX before the Basic Pitch model is loaded.
-        from setloom.transcription.basic_pitch_mlx import _configure_fp32_precision
-
-        _configure_fp32_precision()
+    """Run the pipeline over a file or directory. Returns a per-track status map."""
     out_dir.mkdir(parents=True, exist_ok=True)
     statuses: dict[str, list[str]] = {}
     rows = []
@@ -226,17 +213,6 @@ def run(
             from setloom.anatomy import layers as layer_lens
 
             status += layer_lens.layer_pass(audio, track, out_dir, layer_stems_dir, models_dir)
-
-        if transcribe:
-            # Lazy import: transcription pulls Basic Pitch (MLX) and torchfcpe.
-            from setloom.anatomy import transcribe as tx
-
-            grid_t = Grid(quick["bpm_estimate"], quick["first_beat_s"], quick["bars_estimated"])
-            status += tx.transcribe_pass(
-                audio, track, Path(layer_stems_dir) / track, grid_t, out_dir,
-                cli_overrides=transcribe_overrides, emit_events=emit_events,
-                bp_model_root=bp_model_root,
-            )
 
         _write_yaml_if_changed(quick_path, quick)
         rows.append(co.quick_row(track, quick))

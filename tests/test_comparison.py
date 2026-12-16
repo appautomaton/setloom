@@ -3,9 +3,11 @@
 
 import numpy as np
 import pytest
+from scipy import signal
 import soundfile as sf
 from setloom.anatomy.comparison import (
     groove_grid,
+    micro_slice_audit,
     mid_side_balance,
     spectral_gaps,
     stem_overlaps,
@@ -169,3 +171,57 @@ def test_mid_side_balance_catches_stripped_side_air_and_boxy_reverb():
 
     with pytest.raises(ValueError, match="stereo"):
         mid_side_balance(ref[:, 0], rep[:, 0], sr)
+
+
+def test_micro_slice_audit_flags_localized_half_second_drop_and_laser_spread():
+    sr = 44_100
+    dur = 2.0
+    t = np.arange(int(sr * dur)) / sr
+    rng = np.random.default_rng(7)
+
+    # Diffuse wideband reference cloud in 1-6 kHz + steady low/mid body.
+    noise_l = rng.standard_normal(len(t))
+    noise_r = rng.standard_normal(len(t))
+    sos_tx = signal.butter(3, [1200.0, 5200.0], btype="bandpass", fs=sr, output="sos")
+    cloud = np.column_stack([signal.sosfilt(sos_tx, noise_l), signal.sosfilt(sos_tx, noise_r)]) * 0.12
+    body = 0.20 * np.sin(2.0 * np.pi * 311.0 * t)
+    ref = np.column_stack([body, body]) + cloud
+
+    # Replay matches first second closely, drops low/mid in [1.0, 1.5s], and replaces diffuse
+    # 1-6 kHz cloud with 2 discrete sine spikes (much larger p95-p10 spread!).
+    spikes = 0.08 * (np.sin(2.0 * np.pi * 1600.0 * t) + np.sin(2.0 * np.pi * 3200.0 * t))
+    rep = np.column_stack([body + spikes, body + spikes])
+    rep[int(1.0 * sr) : int(1.5 * sr)] *= 0.25
+
+    report = micro_slice_audit(ref, rep, sr, window_s=0.5)
+    assert report["n_buckets"] == 4
+    assert report["flagged_count"] >= 1
+    assert any(w["start_s"] == 1.0 and w["tot_diff_db"] < -6.0 for w in report["flagged_windows"])
+    assert set(report["buckets"][0]["band_diffs_db"]) == {
+        "sub",
+        "low",
+        "mid",
+        "hi_mid",
+        "presence",
+        "air",
+    }
+    tx = report["texture_diffuseness"]
+    assert tx["replay_spread_db"] > tx["ref_spread_db"] + 8.0
+
+
+def test_micro_slice_audit_separates_presence_excess_from_air_deficit():
+    sr = 44_100
+    t = np.arange(sr) / sr
+    body = 0.2 * np.sin(2.0 * np.pi * 220.0 * t)
+    # Reference has gentle 4 kHz presence + bright 9 kHz air; replay has hot 4 kHz presence + missing 9 kHz air.
+    ref_m = body + 0.04 * np.sin(2.0 * np.pi * 4000.0 * t) + 0.08 * np.sin(2.0 * np.pi * 9000.0 * t)
+    rep_m = body + 0.14 * np.sin(2.0 * np.pi * 4000.0 * t) + 0.01 * np.sin(2.0 * np.pi * 9000.0 * t)
+    report = micro_slice_audit(
+        np.column_stack([ref_m, ref_m]),
+        np.column_stack([rep_m, rep_m]),
+        sr,
+        window_s=0.5,
+    )
+    diffs = report["buckets"][0]["band_diffs_db"]
+    assert diffs["presence"] > 8.0
+    assert diffs["air"] < -12.0
