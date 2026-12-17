@@ -15,6 +15,7 @@ write Setloom-friendly MIDI/JSON artifacts.
 from __future__ import annotations
 
 import json
+import math
 from collections import defaultdict
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
@@ -76,11 +77,14 @@ class TranscribedNote:
 class TranscriptionRequest:
     """Self-contained request for one audio-to-MIDI transcription pass."""
 
-    audio: str | Path
+    audio: str | Path | np.ndarray
     out_midi: str | Path
     out_events: str | Path | None = None
     model_path: str | Path | None = None
     model_root: str | Path = DEFAULT_MODEL_ROOT
+    sample_rate: int | None = None
+    start_s: float = 0.0
+    end_s: float | None = None
     onset_threshold: float = DEFAULT_ONSET_THRESHOLD
     frame_threshold: float = DEFAULT_FRAME_THRESHOLD
     minimum_note_length_ms: float = DEFAULT_MINIMUM_NOTE_LENGTH_MS
@@ -167,7 +171,7 @@ def default_model_path(model_root: str | Path = DEFAULT_MODEL_ROOT) -> Path:
 
 
 def _request_from_audio(
-    audio: str | Path | TranscriptionRequest,
+    audio: str | Path | np.ndarray | TranscriptionRequest,
     **overrides: Any,
 ) -> TranscriptionRequest:
     if isinstance(audio, TranscriptionRequest):
@@ -182,8 +186,56 @@ def _request_from_audio(
     return TranscriptionRequest(audio=audio, **overrides)
 
 
-def _read_audio_windows(audio_path: Path) -> tuple[list[np.ndarray], int]:
-    audio, _ = librosa.load(str(audio_path), sr=AUDIO_SAMPLE_RATE, mono=True)
+def _validate_time_bounds(start_s: float, end_s: float | None) -> None:
+    if not math.isfinite(start_s) or start_s < 0.0:
+        raise ValueError(f"start_s must be finite and >= 0, got {start_s!r}")
+    if end_s is not None and (not math.isfinite(end_s) or end_s <= start_s):
+        raise ValueError(f"end_s must be finite and > start_s ({start_s}), got {end_s!r}")
+
+
+def _load_mono_22k(
+    audio_source: Path | np.ndarray,
+    *,
+    sample_rate: int | None = None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+) -> np.ndarray:
+    _validate_time_bounds(start_s, end_s)
+    if isinstance(audio_source, np.ndarray):
+        if sample_rate is None or sample_rate <= 0:
+            raise ValueError("sample_rate > 0 is required when audio is a numpy array")
+        arr = np.asarray(audio_source, dtype=np.float32)
+        if arr.ndim == 2:
+            arr = np.mean(arr, axis=1, dtype=np.float32)
+        elif arr.ndim != 1:
+            raise ValueError(f"audio array must be 1D or 2D, got shape {arr.shape}")
+        i0 = int(round(start_s * sample_rate))
+        i1 = len(arr) if end_s is None else min(len(arr), int(round(end_s * sample_rate)))
+        arr = arr[i0:i1]
+        if sample_rate != AUDIO_SAMPLE_RATE and len(arr) > 0:
+            arr = librosa.resample(arr, orig_sr=sample_rate, target_sr=AUDIO_SAMPLE_RATE)
+        return arr.astype(np.float32)
+    duration = None if end_s is None else float(end_s - start_s)
+    loaded, _ = librosa.load(
+        str(audio_source),
+        sr=AUDIO_SAMPLE_RATE,
+        mono=True,
+        offset=float(start_s),
+        duration=duration,
+    )
+    return loaded.astype(np.float32)
+
+
+def _read_audio_windows(
+    audio_source: Path | np.ndarray,
+    *,
+    sample_rate: int | None = None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+) -> tuple[list[np.ndarray], int]:
+    audio = _load_mono_22k(
+        audio_source, sample_rate=sample_rate, start_s=start_s, end_s=end_s
+    )
     original_length = int(audio.shape[0])
     overlap_len = DEFAULT_OVERLAPPING_FRAMES * FFT_HOP
     hop_size = AUDIO_N_SAMPLES - overlap_len
@@ -213,8 +265,24 @@ def _unwrap_model_output(output: np.ndarray, audio_length: int) -> np.ndarray:
     return unwrapped[: int(expected_windows * frames_per_window), :]
 
 
-def _run_model(audio_path: Path, model: BasicPitchModel) -> dict[str, np.ndarray]:
-    windows, audio_length = _read_audio_windows(audio_path)
+def _run_model(
+    audio_source: Path | np.ndarray,
+    model: BasicPitchModel,
+    *,
+    sample_rate: int | None = None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+) -> dict[str, np.ndarray]:
+    windows, audio_length = _read_audio_windows(
+        audio_source, sample_rate=sample_rate, start_s=start_s, end_s=end_s
+    )
+    if not windows:
+        empty = np.zeros((0, MAX_FREQ_IDX + 1), dtype=np.float32)
+        return {
+            "note": empty,
+            "onset": empty,
+            "contour": np.zeros((0, N_FREQ_BINS_CONTOURS), dtype=np.float32),
+        }
     output: dict[str, list[np.ndarray]] = {"note": [], "onset": [], "contour": []}
     for window in windows:
         prediction = model.predict(window)
@@ -276,33 +344,48 @@ def _frame_times(n_frames: int) -> np.ndarray:
 
 @uses_gpu("basic-pitch activations")
 def predict_activations(
-    audio: str | Path,
+    audio: str | Path | np.ndarray,
     *,
     model: BasicPitchModel | None = None,
     model_path: str | Path | None = None,
     model_root: str | Path = DEFAULT_MODEL_ROOT,
+    sample_rate: int | None = None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
 ) -> BasicPitchActivations:
     """Run Basic Pitch once and return immutable raw tensors with model timestamps.
 
-    Passing a pre-loaded ``model`` reuses native MLX weights across bounded
-    analysis windows. Tests and callers may also supply a compatible model runner;
-    a supplied runner is never reloaded or reconfigured.
+    Accepts either an audio file path (including compressed ``.mp3`` estimates sliced
+    directly via ``start_s`` / ``end_s``) or an in-memory ``np.ndarray`` paired with
+    ``sample_rate``, so filtered inner voices never need intermediate ``.wav`` files.
     """
-    audio_path = Path(audio)
-    if not audio_path.is_file():
-        raise FileNotFoundError(f"audio file not found: {audio_path}")
+    _validate_time_bounds(start_s, end_s)
+    if isinstance(audio, np.ndarray):
+        if sample_rate is None or sample_rate <= 0:
+            raise ValueError("sample_rate > 0 is required when audio is a numpy array")
+        source: Path | np.ndarray = audio
+    else:
+        audio_path = Path(audio)
+        if not audio_path.is_file():
+            raise FileNotFoundError(f"audio file not found: {audio_path}")
+        source = audio_path
     if model is None:
         resolved_model_path = (
             Path(model_path) if model_path is not None else default_model_path(model_root)
         )
         model = BasicPitchModel(resolved_model_path)
 
-    model_output = _run_model(audio_path, model)
+    if not isinstance(source, np.ndarray) and start_s == 0.0 and end_s is None:
+        model_output = _run_model(source, model)
+    else:
+        model_output = _run_model(
+            source, model, sample_rate=sample_rate, start_s=start_s, end_s=end_s
+        )
     return BasicPitchActivations(
         note=model_output["note"],
         onset=model_output["onset"],
         contour=model_output["contour"],
-        frame_times=_frame_times(model_output["note"].shape[0]),
+        frame_times=_frame_times(model_output["note"].shape[0]) + float(start_s),
     )
 
 
@@ -401,10 +484,11 @@ def _decode_notes(
     else:
         notes_with_bends = [(start, end, pitch, conf, None) for start, end, pitch, conf in raw_notes]
 
+    offset_s = float(request.start_s)
     notes = [
         TranscribedNote(
-            start_s=max(0.0, float(times[start])),
-            end_s=max(float(times[start]), float(times[end])),
+            start_s=max(0.0, float(times[start])) + offset_s,
+            end_s=max(float(times[start]), float(times[end])) + offset_s,
             pitch=int(pitch),
             velocity=int(np.clip(round(127 * confidence), 1, 127)),
             confidence=float(confidence),
@@ -618,21 +702,28 @@ def write_note_events_json(
 
 @uses_gpu("basic-pitch transcription")
 def transcribe_audio(
-    audio: str | Path | TranscriptionRequest,
+    audio: str | Path | np.ndarray | TranscriptionRequest,
     *,
     model: "BasicPitchModel | None" = None,
     **overrides: Any,
 ) -> TranscriptionResult:
-    """Transcribe an audio file into MIDI and optional note-event JSON.
+    """Transcribe an audio file or in-memory array into MIDI and optional note-event JSON.
 
     Pass a pre-loaded ``model`` to reuse native MLX weights across several calls
     (the per-stem pass does this); otherwise the converted model directory is
     loaded from the request paths. Compatible supplied runners remain supported.
     """
     request = _request_from_audio(audio, **overrides)
-    audio_path = Path(request.audio)
-    if not audio_path.is_file():
-        raise FileNotFoundError(f"audio file not found: {audio_path}")
+    _validate_time_bounds(request.start_s, request.end_s)
+    if isinstance(request.audio, np.ndarray):
+        if request.sample_rate is None or request.sample_rate <= 0:
+            raise ValueError("sample_rate > 0 is required when audio is a numpy array")
+        source: Path | np.ndarray = request.audio
+    else:
+        audio_path = Path(request.audio)
+        if not audio_path.is_file():
+            raise FileNotFoundError(f"audio file not found: {audio_path}")
+        source = audio_path
     if model is None:
         model_path = (
             Path(request.model_path)
@@ -640,7 +731,16 @@ def transcribe_audio(
             else default_model_path(request.model_root)
         )
         model = BasicPitchModel(model_path)
-    model_output = _run_model(audio_path, model)
+    if not isinstance(source, np.ndarray) and request.start_s == 0.0 and request.end_s is None:
+        model_output = _run_model(source, model)
+    else:
+        model_output = _run_model(
+            source,
+            model,
+            sample_rate=request.sample_rate,
+            start_s=request.start_s,
+            end_s=request.end_s,
+        )
     notes = _decode_notes(model_output, request)
     midi_path = write_transcription_midi(
         notes,
@@ -656,7 +756,7 @@ def transcribe_audio(
 
 
 def transcribe_audio_to_midi(
-    audio: str | Path,
+    audio: str | Path | np.ndarray,
     out_midi: str | Path,
     **overrides: Any,
 ) -> TranscriptionResult:

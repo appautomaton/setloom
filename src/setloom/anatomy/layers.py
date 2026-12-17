@@ -248,18 +248,7 @@ def write_separated_estimates(
             elif path.suffix == ".flac":
                 write_audio(pending, audio * scale, sample_rate=44100, subtype="PCM_24")
             else:
-                with sf.SoundFile(
-                    pending,
-                    "w",
-                    44100,
-                    audio.shape[1],
-                    format="MP3",
-                    subtype="MPEG_LAYER_III",
-                    bitrate_mode="VARIABLE",
-                    compression_level=0.2,
-                ) as stream:
-                    for start in range(0, len(audio), 65536):
-                        stream.write(audio[start : start + 65536] * scale)
+                _write_mp3_stream(pending, audio, sample_rate=44100, scale=scale)
             pending.replace(path)
     if report is not None:
         report.parent.mkdir(parents=True, exist_ok=True)
@@ -285,8 +274,38 @@ def write_separated_estimates(
     return paths
 
 
-def extract_layers(audio_path: Path, layer_dir: Path, models_dir: Path = DEFAULT_MODELS) -> dict:
-    """Separate, write kept stems + manifest. Cached when manifest exists."""
+def _write_mp3_stream(
+    path: Path,
+    audio: np.ndarray,
+    *,
+    sample_rate: int = 44100,
+    scale: float = 1.0,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sf.SoundFile(
+        path,
+        "w",
+        sample_rate,
+        audio.shape[1],
+        format="MP3",
+        subtype="MPEG_LAYER_III",
+        bitrate_mode="VARIABLE",
+        compression_level=0.2,
+    ) as stream:
+        for start in range(0, len(audio), 65536):
+            stream.write(audio[start : start + 65536] * scale)
+
+
+def extract_layers(
+    audio_path: Path,
+    layer_dir: Path,
+    models_dir: Path = DEFAULT_MODELS,
+    *,
+    output_format: str = "mp3",
+) -> dict:
+    """Separate, write kept stems (VBR MP3 by default) + manifest. Cached when manifest exists."""
+    if output_format not in ("mp3", "flac", "wav"):
+        raise ValueError("Choose mp3, flac or wav for extracted layers")
     manifest_path = layer_dir / "manifest.yml"
     if manifest_path.is_file():
         import yaml
@@ -297,15 +316,32 @@ def extract_layers(audio_path: Path, layer_dir: Path, models_dir: Path = DEFAULT
     layer_dir.mkdir(parents=True, exist_ok=True)
     sr_model = 44100
     entries = []
+    kept_names: list[str] = []
     for name, x in stems.items():
         rms_db, active = _stem_stats(x, sr_model)
         kept = _keep(rms_db)
         entries.append({"layer": name, "rms_dbfs": rms_db, "active": active, "kept": kept})
         if kept:
-            write_audio(layer_dir / f"{name}.wav", x.T, sample_rate=sr_model, subtype="PCM_16")
+            kept_names.append(name)
+    ceiling = 10 ** (-1 / 20)
+    scale = 1.0
+    if output_format in ("mp3", "flac") and kept_names:
+        peak = max(float(np.max(np.abs(stems[name]))) for name in kept_names)
+        if peak > ceiling:
+            scale = ceiling / peak
+    for name in kept_names:
+        out_path = layer_dir / f"{name}.{output_format}"
+        audio = stems[name].T
+        if output_format == "wav":
+            write_audio(out_path, audio, sample_rate=sr_model, subtype="PCM_16")
+        elif output_format == "flac":
+            write_audio(out_path, audio * scale, sample_rate=sr_model, subtype="PCM_24")
+        else:
+            _write_mp3_stream(out_path, audio, sample_rate=sr_model, scale=scale)
     manifest = {
         "model": MODEL_NAME,
         "keep_rms_dbfs": KEEP_RMS_DBFS,
+        "format": output_format,
         "stems": sorted(entries, key=lambda e: -e["rms_dbfs"]),
     }
     _write_yaml_if_changed(manifest_path, manifest)

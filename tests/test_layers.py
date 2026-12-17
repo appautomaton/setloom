@@ -301,8 +301,9 @@ def test_layer_pass_writes_keeps_and_caches(tmp_path, monkeypatch) -> None:
     status = ll.layer_pass(audio, "fake", out_dir, tmp_path / "stems53", tmp_path / "models")
     assert status == ["layers:analyzed"]
     layer_dir = tmp_path / "stems53" / "fake"
-    assert (layer_dir / "synth.wav").is_file() and (layer_dir / "keys.wav").is_file()
-    assert not (layer_dir / "clarinet.wav").exists()  # below the keep threshold
+    assert (layer_dir / "synth.mp3").is_file() and (layer_dir / "keys.mp3").is_file()
+    assert not (layer_dir / "clarinet.mp3").exists()  # below the keep threshold
+    assert not list(layer_dir.glob("*.wav"))
 
     manifest = yaml.safe_load((layer_dir / "manifest.yml").read_text(encoding="utf-8"))
     flags = {e["layer"]: e["kept"] for e in manifest["stems"]}

@@ -99,14 +99,15 @@ actually requires another format.
 
 ## Audio files and write amplification
 
-Use `setloom.audio.write_audio(path, audio, sample_rate=sr)` (`PCM_24` default)
-or `.flac` for sub-0-dBFS working and delivery stems. Reserve `subtype="FLOAT"`
-WAV for signals that genuinely exceed `0 dBFS` before bus limiting, and never
-persist multi-hundred-MB float32 `.caf` or `.wav` scratch stems alongside final
-mixes or previews. WAV writes automatically leave exact zero-byte regions sparse
-where the filesystem supports it. When encoding compressed audition previews
-from arrays already in RAM, call `setloom.audition.encode_preview_array` to pipe
-`f32le` directly into FFmpeg without writing temporary lossless files to disk.
+Use `PCM_24` `.flac` (`setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="PCM_24")`)
+for lossless full-song masters and retained stems, and call `setloom.audition.encode_preview_array`
+to pipe `f32le` arrays in RAM directly into FFmpeg `.mp3` or `.m4a` previews without
+writing intermediate `.wav` files to disk. Never unpack compressed `estimates/*.mp3`
+into full-length `.wav` folders, and never dump 20 to 40 uncompressed full-length
+`.wav` stems to disk just to mix or transcode audition previews. Wrap any short-lived
+diagnostic probe that requires a filesystem audio path in `tempfile.TemporaryDirectory()`
+so scratch files disappear automatically. Reserve `subtype="FLOAT"` WAV strictly for
+transient signals exceeding `0 dBFS` when an external tool cannot accept `.flac` or in-memory arrays.
 
 Check allocated disk use with `du -sh` (`_SparseWavIO` holes do not shrink logical
 byte size, and plain file copies can expand holes). Keep one working set per track
@@ -284,20 +285,20 @@ offer these separate paths in the shared `uv` environment:
 
 | Path | Dependency groups | Output and limits |
 | --- | --- | --- |
-| `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon; no sustain pedal. |
+| `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon (`--start`/`--end` windowing directly on `.mp3` files, plus in-memory `np.ndarray` + `sample_rate` in Python). No sustain pedal. |
 | `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
 | `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only. T7 calls Kong directly to retain pedal. |
 | `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
 | `separate audio --out directory` | `anatomy` | Native MLX separation with `53stem` (default) or `6stem`. Writes MP3 directly from memory. |
 
-For a broad search or full-arrangement transcription, run `--review` so triage,
-overlap analysis and six-second checks of excluded heads finish in one GPU pass.
-For a specific re-extraction (such as float WAV on one head), decode only the
-relevant heads with `--stems`.
+For a broad search or full-arrangement transcription, run `--review` (default
+`--format mp3`) so triage, overlap analysis and six-second checks of excluded
+heads finish in one GPU pass. For a targeted re-extraction of one or two heads,
+decode only those heads with `--stems`.
 
 ```bash
 uv run --no-sync setloom separate reference.mp3 --review --out tmp/track/stems
-uv run --no-sync setloom separate reference.mp3 --stems bass,kick --format wav --out tmp/track/stems
+uv run --no-sync setloom separate reference.mp3 --stems bass,kick --out tmp/track/stems
 ```
 
 - `--stems` skips unused heads. Check names against the selected model.
@@ -315,10 +316,13 @@ uv run --no-sync setloom separate reference.mp3 --stems bass,kick --format wav -
   a duplicate. Inspect disputed windows against the original. If necessary,
   recover just that head with `--stems` and omit `--triage`.
 - MP3 exports use 44.1 kHz stereo variable bitrate. When peaks need headroom,
-  the encoder applies the same attenuation to the selected stems. The report
-  records `output_gain_db`. For phase, fine transients or weak partials that
-  compression obscures, use `--format wav` on the relevant heads to preserve
-  float32 samples. Keep both formats local.
+  the encoder applies the same attenuation to the selected stems and records
+  `output_gain_db` in the report. Keep estimates in `.mp3` for lossy inputs
+  (converting an `.mp3` source or neural estimate to `.wav` recovers no extra
+  signal precision and inflates storage roughly 80x), and inspect sub-millisecond
+  beater transients directly on the original full mix rather than separated drum
+  stems. Reserve `--format flac` or `--format wav` on `--stems` for lossless
+  inputs requiring unscaled float analysis.
 
 The separation model reuses converted MLX weights. The legacy diagnostic
 pipeline caches some results separately. Use the CLI for production work.
@@ -379,12 +383,15 @@ the same file lock (`~/.cache/skiaphon/model.lock`, overridable with
 waits instead of competing for unified memory. Parallelize CPU work only, such as
 sampler parts, DSP and encoders.
 
-Basic Pitch exposes raw activations through Python. Its default 127.7 ms minimum
-note duration exceeds a 100 ms sixteenth at 150 BPM; inspect raw evidence when
-decoded MIDI appears incomplete and choose settings for the actual material.
-Fusion's duration, velocity, timing and octave heuristics can also remove valid
-events. Use local source evidence to resolve candidates; changing a threshold
-does not validate the resulting score.
+Basic Pitch exposes raw activations through Python (`predict_activations` and
+`transcribe_audio` accept either file paths with `start_s`/`end_s` or in-memory
+`np.ndarray` buffers with `sample_rate`, so band-filtered inner voices never need
+intermediate `.wav` files). Its default 127.7 ms minimum
+note duration exceeds a 100 ms sixteenth at 150 BPM, so inspect raw evidence when
+decoded MIDI appears incomplete and pass `--min-note-ms 55` for fast 16th-note
+lines. Fusion's duration, velocity, timing and octave heuristics can also remove valid
+events. Use local source evidence to resolve candidates, since changing a threshold
+alone does not validate the resulting score.
 
 `supercollider` and `ableton-mcp` support specific local experiments or
 integrations. Enable them only when the corresponding source needs them. Basic

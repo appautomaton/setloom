@@ -378,6 +378,8 @@ def _run_basic_pitch(args: argparse.Namespace):
             out_events=args.events,
             model_path=args.model_path,
             model_root=args.model_root,
+            start_s=args.start,
+            end_s=args.end,
             onset_threshold=args.onset_threshold,
             frame_threshold=args.frame_threshold,
             minimum_note_length_ms=args.min_note_ms,
@@ -508,13 +510,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--start",
         type=float,
         default=0.0,
-        help="bounded start time in file seconds for muscriptor (default 0.0)",
+        help="bounded start time in file seconds for basic-pitch or muscriptor (default 0.0)",
     )
     p_transcribe.add_argument(
         "--end",
         type=float,
         default=None,
-        help="bounded end time in file seconds for muscriptor",
+        help="bounded end time in file seconds for basic-pitch or muscriptor",
     )
     p_transcribe.add_argument(
         "--grid-origin",

@@ -247,3 +247,40 @@ def test_retired_coreml_policy_is_rejected_instead_of_ignored(tmp_path):
     for name, value in (("compute_units", "all"), ("temp_root", tmp_path)):
         with pytest.raises(TypeError, match=name):
             basic_pitch.BasicPitchModel(tmp_path / "missing-assets", **{name: value})
+
+
+def test_in_memory_array_and_time_window_offset_without_temp_wav(tmp_path):
+    class FakeRunner:
+        def predict(self, window):
+            n_frames = basic_pitch.ANNOTATION_FRAMES
+            note = np.zeros((1, n_frames, 88), dtype=np.float32)
+            onset = np.zeros((1, n_frames, 88), dtype=np.float32)
+            contour = np.zeros((1, n_frames, 264), dtype=np.float32)
+            note[:, 20:55, 39] = 0.85
+            onset[:, 20, 39] = 0.92
+            return {"note": note, "onset": onset, "contour": contour}
+
+    sr = 44100
+    stereo = np.zeros((16 * sr, 2), dtype=np.float32)
+    t = np.arange(16 * sr, dtype=np.float32) / sr
+    stereo[:, 0] = 0.3 * np.sin(2.0 * np.pi * 261.63 * t)
+    stereo[:, 1] = stereo[:, 0]
+
+    act = predict_activations(
+        stereo, model=FakeRunner(), sample_rate=sr, start_s=12.0, end_s=14.0
+    )
+    assert len(act.frame_times) > 0
+    assert act.frame_times[0] == pytest.approx(12.0)
+    res = basic_pitch.transcribe_audio(
+        stereo,
+        out_midi=tmp_path / "slice.mid",
+        model=FakeRunner(),
+        sample_rate=sr,
+        start_s=12.0,
+        end_s=14.0,
+    )
+    assert len(res.notes) >= 1
+    assert all(n.start_s >= 12.0 for n in res.notes)
+    assert not list(tmp_path.glob("*.wav"))
+    with pytest.raises(ValueError, match="sample_rate"):
+        predict_activations(stereo, model=FakeRunner())
