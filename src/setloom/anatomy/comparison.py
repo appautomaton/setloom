@@ -604,3 +604,226 @@ def micro_slice_audit(
             "spread_diff_db": round(rep_spread - ref_spread, 2),
         },
     }
+
+
+def harmonic_comb_profile(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    f0_hz: float,
+    max_harmonics: int = 24,
+    search_hz: float = 6.0,
+    notch_drop_db: float = 10.0,
+) -> dict[str, object]:
+    """Measure harmonic amplitudes, HNR, odd-even balance, and periodic comb notches at ``f0_hz``.
+
+    Use on an isolated note or dry separated synth/bass stem to identify oscillator geometry
+    before choosing a patch:
+    - High ``hnr_db`` (> 20 dB) indicates clean harmonic synthesis rather than broadband fuzz.
+    - ``odd_minus_even_db`` > +6 dB indicates symmetric square/hollow odd-harmonic dominance.
+    - ``notched_harmonics`` (e.g. ``[8, 16, 24]``) reveals narrow-pulse PWM duty-cycle zeros
+      (``duty ≈ 1 / first_notch``) or phaser/comb cancellations.
+    """
+    if sample_rate <= 0 or not np.isfinite(f0_hz) or f0_hz <= 20.0:
+        raise ValueError("Require positive sample_rate and f0_hz > 20 Hz")
+    if max_harmonics < 4 or search_hz <= 0 or notch_drop_db <= 0:
+        raise ValueError("Invalid harmonic profile parameters")
+
+    x_ch = _to_frames_by_channels(audio)
+    if len(x_ch) < 64 or not np.all(np.isfinite(x_ch)):
+        raise ValueError("Require at least 64 finite audio frames")
+    mid = np.mean(x_ch.astype(np.float64), axis=1)
+    if float(np.max(np.abs(mid))) < 1e-8:
+        raise ValueError("Audio window is silent")
+
+    # Ensure FFT bin resolution is fine enough to separate harmonics and inter-harmonic valleys.
+    min_nfft = max(16_384, int(2 ** np.ceil(np.log2(max(len(mid) * 2, sample_rate * 8.0 / f0_hz)))))
+    win = signal.windows.hann(len(mid), sym=False)
+    spec = np.abs(rfft(mid * win, n=min_nfft))
+    freqs = np.fft.rfftfreq(min_nfft, 1.0 / sample_rate)
+
+    nyq_guard = 0.49 * sample_rate
+    r_hz = min(float(search_hz), 0.22 * f0_hz)
+    h_dbs: list[float] = []
+    between_dbs: list[float] = []
+    for h in range(1, max_harmonics + 1):
+        fc = h * f0_hz
+        fb = (h + 0.5) * f0_hz
+        if fb + r_hz >= nyq_guard:
+            break
+        m_h = (freqs >= fc - r_hz) & (freqs <= fc + r_hz)
+        m_b = (freqs >= fb - r_hz) & (freqs <= fb + r_hz)
+        if not (np.any(m_h) and np.any(m_b)):
+            break
+        h_dbs.append(float(20.0 * np.log10(max(float(np.max(spec[m_h])), 1e-12))))
+        between_dbs.append(float(20.0 * np.log10(max(float(np.median(spec[m_b])), 1e-12))))
+
+    if len(h_dbs) < 4:
+        raise ValueError("f0_hz too high relative to Nyquist for harmonic comb analysis")
+
+    peak_db = max(h_dbs)
+    rel_db = [round(v - peak_db, 2) for v in h_dbs]
+    upper_end = min(len(h_dbs), 12)
+    hnr = float(np.mean(np.array(h_dbs[1:upper_end]) - np.array(between_dbs[1:upper_end])))
+
+    odds = [h_dbs[i] for i in range(0, min(len(h_dbs), 10), 2)]
+    evens = [h_dbs[i] for i in range(1, min(len(h_dbs), 10), 2)]
+    odd_even = float(np.mean(odds) - np.mean(evens)) if evens else 0.0
+
+    notches: list[int] = []
+    for idx in range(1, len(h_dbs) - 1):
+        neighbor_avg = 0.5 * (h_dbs[idx - 1] + h_dbs[idx + 1])
+        if neighbor_avg - h_dbs[idx] >= notch_drop_db:
+            notches.append(idx + 1)
+
+    return {
+        "f0_hz": round(float(f0_hz), 2),
+        "harmonics_measured": len(h_dbs),
+        "harmonics_rel_db": rel_db,
+        "hnr_db": round(hnr, 2),
+        "odd_minus_even_db": round(odd_even, 2),
+        "notched_harmonics": notches,
+    }
+
+
+def bar_step_dynamics(
+    reference: np.ndarray,
+    replay: np.ndarray,
+    sample_rate: int,
+    *,
+    bpm: float,
+    grid_origin_s: float = 0.0,
+    start_s: float = 0.0,
+    band_hz: tuple[float, float] = (250.0, 5500.0),
+    beats_per_bar: int = 4,
+    subdivisions: int = 4,
+    floor_dbfs: float = -50.0,
+    max_bar_diff_db: float = 2.0,
+    max_step_diff_db: float = 3.0,
+) -> dict[str, object]:
+    """Audit unfolded bar-by-bar and per-step dynamic envelopes without bar-averaging.
+
+    Complements ``groove_grid`` (which folds bars together) by exposing non-periodic
+    phrase dynamics:
+    - Multi-bar crescendo slopes and section-transition cliffs (e.g. post-reverb gate cuts).
+    - Fourth-bar turnaround spikes or wet-tail stacking on phrase endings.
+    - ``backwards_swells``: adjacent steps where Reference decays naturally after an attack
+      while Replay swells upward (typical of over-deep slow sidechain ducking).
+    """
+    if sample_rate <= 0 or not np.isfinite(bpm) or bpm <= 0:
+        raise ValueError("Require positive sample_rate and finite bpm")
+    if not (np.isfinite(grid_origin_s) and np.isfinite(start_s)):
+        raise ValueError("grid_origin_s and start_s must be finite")
+    if beats_per_bar < 1 or subdivisions < 1:
+        raise ValueError("beats_per_bar and subdivisions must be >= 1")
+    lo_hz, hi_hz = band_hz
+    if not (0.0 < lo_hz < hi_hz < 0.49 * sample_rate):
+        raise ValueError(f"Invalid band_hz for sample_rate={sample_rate}: {band_hz}")
+
+    ref_a = _to_frames_by_channels(reference).astype(np.float64)
+    rep_a = _to_frames_by_channels(replay).astype(np.float64)
+    if len(ref_a) != len(rep_a) or len(ref_a) < 64:
+        raise ValueError("Align comparison windows of at least 64 frames first")
+    if not (np.all(np.isfinite(ref_a)) and np.all(np.isfinite(rep_a))):
+        raise ValueError("Audio inputs must be finite")
+
+    sos = signal.butter(4, [lo_hz, hi_hz], btype="bandpass", fs=sample_rate, output="sos")
+    ref_b = signal.sosfiltfilt(sos, ref_a, axis=0)
+    rep_b = signal.sosfiltfilt(sos, rep_a, axis=0)
+
+    def _rms_db(x: np.ndarray) -> float:
+        return float(10.0 * np.log10(max(float(np.mean(x * x)), 1e-16)))
+
+    slots = beats_per_bar * subdivisions
+    bar_s = beats_per_bar * 60.0 / bpm
+    slot_s = bar_s / slots
+    end_s = start_s + len(ref_a) / sample_rate
+    first_bar = int(np.ceil((start_s - grid_origin_s) / bar_s - 1e-9))
+    last_bar = int(np.floor((end_s - grid_origin_s) / bar_s + 1e-9))
+    if last_bar - first_bar < 1:
+        raise ValueError("Window must span at least one complete bar on the supplied grid")
+
+    bars_out: list[dict[str, object]] = []
+    flagged_bars: list[int] = []
+    flagged_steps: list[dict[str, object]] = []
+    backwards_swells: list[dict[str, object]] = []
+
+    for b_idx in range(first_bar, last_bar):
+        bar_num = b_idx + 1
+        b_t0 = grid_origin_s + b_idx * bar_s
+        bi0 = max(0, round((b_t0 - start_s) * sample_rate))
+        bi1 = min(len(ref_a), round((b_t0 + bar_s - start_s) * sample_rate))
+        if bi1 - bi0 < 32:
+            continue
+
+        tot_ref = _rms_db(ref_a[bi0:bi1])
+        tot_rep = _rms_db(rep_a[bi0:bi1])
+        bnd_ref = _rms_db(ref_b[bi0:bi1])
+        bnd_rep = _rms_db(rep_b[bi0:bi1])
+        tot_diff = tot_rep - tot_ref
+        bnd_diff = bnd_rep - bnd_ref
+
+        s_ref_list: list[float] = []
+        s_rep_list: list[float] = []
+        s_diff_list: list[float] = []
+        for s_idx in range(slots):
+            si0 = max(0, round((b_t0 + s_idx * slot_s - start_s) * sample_rate))
+            si1 = min(len(ref_a), round((b_t0 + (s_idx + 0.95) * slot_s - start_s) * sample_rate))
+            sr_db = _rms_db(ref_b[si0:si1]) if si1 > si0 else -160.0
+            sp_db = _rms_db(rep_b[si0:si1]) if si1 > si0 else -160.0
+            sd = sp_db - sr_db
+            s_ref_list.append(round(sr_db, 2))
+            s_rep_list.append(round(sp_db, 2))
+            s_diff_list.append(round(sd, 2))
+            if max(sr_db, sp_db) >= floor_dbfs and abs(sd) > max_step_diff_db:
+                flagged_steps.append(
+                    {"bar": bar_num, "step": s_idx + 1, "ref_dbfs": round(sr_db, 2), "diff_db": round(sd, 2)}
+                )
+
+        for s_idx in range(slots - 1):
+            r0, r1 = s_ref_list[s_idx], s_ref_list[s_idx + 1]
+            p0, p1 = s_rep_list[s_idx], s_rep_list[s_idx + 1]
+            if min(r0, r1, p0, p1) >= floor_dbfs and (r1 - r0) <= -0.5 and (p1 - p0) >= 1.5:
+                backwards_swells.append(
+                    {
+                        "bar": bar_num,
+                        "from_step": s_idx + 1,
+                        "to_step": s_idx + 2,
+                        "ref_delta_db": round(r1 - r0, 2),
+                        "replay_delta_db": round(p1 - p0, 2),
+                    }
+                )
+
+        active = max(tot_ref, tot_rep, bnd_ref, bnd_rep) >= floor_dbfs
+        bar_flagged = bool(
+            active and (abs(tot_diff) > max_bar_diff_db or abs(bnd_diff) > max_bar_diff_db)
+        )
+        if bar_flagged:
+            flagged_bars.append(bar_num)
+
+        bars_out.append(
+            {
+                "bar": bar_num,
+                "start_s": round(b_t0, 3),
+                "tot_ref_dbfs": round(tot_ref, 2),
+                "tot_replay_dbfs": round(tot_rep, 2),
+                "tot_diff_db": round(tot_diff, 2),
+                "band_ref_dbfs": round(bnd_ref, 2),
+                "band_replay_dbfs": round(bnd_rep, 2),
+                "band_diff_db": round(bnd_diff, 2),
+                "step_band_ref_dbfs": s_ref_list,
+                "step_band_replay_dbfs": s_rep_list,
+                "step_band_diff_db": s_diff_list,
+                "flagged": bar_flagged,
+            }
+        )
+
+    return {
+        "bpm": float(bpm),
+        "band_hz": [float(lo_hz), float(hi_hz)],
+        "bars_audited": len(bars_out),
+        "flagged_bars": flagged_bars,
+        "flagged_steps": flagged_steps,
+        "backwards_swells": backwards_swells,
+        "bars": bars_out,
+    }

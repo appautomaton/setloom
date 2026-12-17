@@ -47,6 +47,18 @@ the intended notes. Access to its samples alone does not reproduce a rack's
 modulation or effects. When offline scripted synthesis lacks analog life, prefer
 real installed DAW instruments or plug-ins over flat hand-coded oscillators.
 
+For local headless Surge XT VST3 rendering (`models/plugins/surge-xt/`), `setloom.surge`
+sandboxes `CFFIXED_USER_HOME` and `SURGE_DATA_HOME` inside repo-local paths so macOS
+user folders stay untouched, wraps `.fxp` patches into VST3 preset containers
+(`wrap_fxp_as_vstpreset`, `load_surge_patch`), snaps quantized physical-unit strings
+across `ms` and `s` without range collisions (`set_surge_param`), self-heals
+Pedalboard's cached parameter map when oscillator types change across patches, mirrors
+`Stereo`/`Wide` dual filters and `Dual` scenes, probes actual pitch and 50%-peak attack
+time (`probe_surge_patch`), distinguishes `bypass_time_fx` from `bypass_all_fx`
+(disabling internal `Distortion` and `Waveshaper` FX slots), and renders windowed or
+gap-segmented MIDI with block-rate parameter automation and 14-bit pitch bend
+(`render_surge_window`, `render_surge_segments`).
+
 For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
@@ -250,6 +262,15 @@ Interpretation limits:
   compares phase-invariant local pitch-bin power on aligned, level-matched arrays
   (`nearby_s` distinguishes slight onset/envelope offsets from missing notes or
   harmonics).
+- **`setloom.anatomy.comparison.harmonic_comb_profile(audio, sample_rate, *, f0_hz, max_harmonics=24)`**:
+  measures relative harmonic levels (`H1..H_N`), harmonic-to-noise ratio (`hnr_db`
+  against inter-harmonic valleys), odd-minus-even balance, and periodic comb notches
+  (`notched_harmonics`, such as narrow-pulse PWM duty-cycle zeros) on an isolated note
+  or separated synth stem before patch selection.
+- **`setloom.anatomy.comparison.bar_step_dynamics(reference, replay, sample_rate, *, bpm, grid_origin_s=0.0, start_s=0.0, band_hz=(250.0, 5500.0))`**:
+  audits unfolded bar-by-bar and 16th-step RMS envelopes without bar-folding, exposing
+  multi-bar crescendo errors, fourth-bar turnaround spikes, transition cliffs, and
+  `backwards_swells` caused by over-deep slow sidechain ducking.
 
 ## Reference surfaces
 

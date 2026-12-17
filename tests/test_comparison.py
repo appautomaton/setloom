@@ -6,7 +6,9 @@ import pytest
 from scipy import signal
 import soundfile as sf
 from setloom.anatomy.comparison import (
+    bar_step_dynamics,
     groove_grid,
+    harmonic_comb_profile,
     micro_slice_audit,
     mid_side_balance,
     spectral_gaps,
@@ -225,3 +227,57 @@ def test_micro_slice_audit_separates_presence_excess_from_air_deficit():
     diffs = report["buckets"][0]["band_diffs_db"]
     assert diffs["presence"] > 8.0
     assert diffs["air"] < -12.0
+
+
+def test_harmonic_comb_profile_detects_narrow_pulse_notches_and_clean_hnr():
+    sr = 48_000
+    f0 = 100.0
+    t = np.arange(int(0.5 * sr), dtype=np.float64) / sr
+    # Exact 12.5% duty-cycle band-limited pulse: sin(pi * h * 0.125) == 0 at h = 8, 16, 24!
+    pulse = np.zeros_like(t)
+    for h in range(1, 25):
+        amp = abs(np.sin(np.pi * h * 0.125)) / (h ** 0.7)
+        pulse += amp * np.sin(2.0 * np.pi * h * f0 * t)
+    clean_prof = harmonic_comb_profile(np.column_stack([pulse, pulse]), sr, f0_hz=f0, max_harmonics=20)
+    assert clean_prof["hnr_db"] > 25.0
+    assert 8 in clean_prof["notched_harmonics"] and 16 in clean_prof["notched_harmonics"]
+
+    rng = np.random.default_rng(42)
+    fuzzy = np.tanh(3.5 * pulse + 1.2 * rng.standard_normal(len(t)))
+    fuzz_prof = harmonic_comb_profile(np.column_stack([fuzzy, fuzzy]), sr, f0_hz=f0, max_harmonics=20)
+    assert fuzz_prof["hnr_db"] < clean_prof["hnr_db"] - 15.0
+
+
+def test_bar_step_dynamics_catches_backwards_sidechain_swell_and_bar4_spike():
+    sr = 16_000
+    bpm = 120.0
+    bar_s = 2.0
+    step_s = bar_s / 16.0
+    n = int(4 * bar_s * sr)
+    t = np.arange(n, dtype=np.float64) / sr
+    carrier = np.sin(2.0 * np.pi * 800.0 * t)
+
+    ref_env = np.full(n, 0.20, dtype=np.float64)
+    rep_env = np.full(n, 0.20, dtype=np.float64)
+    for b in range(4):
+        b0 = b * bar_s
+        s2_0, s2_1 = int((b0 + 1 * step_s) * sr), int((b0 + 2 * step_s) * sr)
+        s3_0, s3_1 = int((b0 + 2 * step_s) * sr), int((b0 + 3 * step_s) * sr)
+        # Reference attacks strongly on step 2 (0.35) and decays naturally on step 3 (0.24).
+        ref_env[s2_0:s2_1] = 0.35
+        ref_env[s3_0:s3_1] = 0.24
+        # Replay is over-ducked on step 2 (0.18) and swells backwards on step 3 (0.36).
+        rep_env[s2_0:s2_1] = 0.18
+        rep_env[s3_0:s3_1] = 0.36
+
+    # Bar 4 turnaround (steps 13..16) stacks +6 dB hot in Replay.
+    rep_env[int((3 * bar_s + 12 * step_s) * sr) : int(4 * bar_s * sr)] *= 2.0
+
+    ref = np.column_stack([carrier * ref_env] * 2)
+    rep = np.column_stack([carrier * rep_env] * 2)
+    audit = bar_step_dynamics(ref, rep, sr, bpm=bpm, band_hz=(300.0, 3000.0))
+    assert audit["bars_audited"] == 4
+    assert 4 in audit["flagged_bars"]
+    assert len(audit["backwards_swells"]) == 4
+    assert audit["backwards_swells"][0]["from_step"] == 2 and audit["backwards_swells"][0]["to_step"] == 3
+    assert any(fs["bar"] == 4 and fs["step"] >= 13 and fs["diff_db"] > 5.0 for fs in audit["flagged_steps"])
