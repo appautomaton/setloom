@@ -1,6 +1,6 @@
 ---
 name: ableton-production
-description: Plan, produce, or revise music in Ableton Live. Use for Live-specific arrangement, instrument and device choices, performance, and mixing; pair with ableton-mcp for actual Set inspection and control.
+description: Plan, produce, or revise music in Ableton Live. Use for Live-specific arrangement, instrument and device choices, performance, and mixing, paired with ableton-mcp for actual Set inspection and control.
 ---
 
 # Ableton Production
@@ -18,7 +18,11 @@ reference-based instrument change, use
 When working in Live, inspect the actual tracks, clips, devices, and available
 instruments. Use `$ableton-mcp` for current tool schemas and backend limits. If a
 needed control is unavailable, inspect other authorized methods before handing
-studio operations back to the user.
+studio operations back to the user. Treat Live's native synths (`Wavetable`,
+`Analog`, `Drift`, `Operator`, Drum Racks) and installed plug-ins as first-class
+performance engines whenever offline scripted synthesis sounds flat or sterile.
+Keep every distinct timbre on its own MIDI lane and soloable audio stem, even
+when individual kit pieces draw from a shared Drum Rack.
 
 Read only the relevant detail:
 
@@ -26,4 +30,4 @@ Read only the relevant detail:
   musical roles, instrument character, motion and space.
 - `references/workflows.md`: arrangement, performance, mix, and export decisions.
 - `references/core-concepts.md`: Live object identity, timing and control units.
-- `references/source-grounding.md`: integration provenance; not current capabilities.
+- `references/source-grounding.md`: integration provenance rather than current capabilities.

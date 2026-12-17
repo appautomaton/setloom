@@ -15,7 +15,7 @@ Core Python tools:
 | --- | --- |
 | `soundfile` | Read and write audio as NumPy arrays. |
 | `scipy.signal` | Deterministic DSP: filters, resampling, envelopes, convolution. |
-| `pedalboard` | Scriptable effects chains, and optional plug-in hosting. |
+| `pedalboard` | Scriptable effects chains, plus headless AU/VST3 effects and MIDI instrument rendering via `pedalboard.load_plugin` (`plugin(midi_messages, duration=..., sample_rate=...)`). |
 | `pyloudnorm` | LUFS measurement and loudness normalization. |
 | `librosa` | Analysis: tempo, onset, chroma, spectral features. |
 | `mido` | MIDI read and write for every part. |
@@ -39,9 +39,13 @@ with 4-point Hermite constant and time-varying pitch resampling (`repitch`,
 `local/samplers/`; proprietary samples never enter Git. Where installed, the
 optional offline catalog in `local/samplers/ableton.py` can search Factory Packs,
 Core Library and Combined sample regions without starting Live. See the local
-sampler README for indexing and clip export. Check key and velocity zones and
-audition the instrument with the intended notes. Access to its samples alone
-does not reproduce a rack's modulation or effects.
+sampler README for indexing and clip export. Always inspect chains first via `[c.name for c in load_ableton_preset(p).chains]`
+and select only the intended articulation with `MultiSampler(p, use=..., xfade=...)`
+so multi-articulation racks (`Legato`, `Mute`, `Sforzando`, `Staccato`) do not
+fire simultaneously by mistake, then audition the instrument dry and solo with
+the intended notes. Access to its samples alone does not reproduce a rack's
+modulation or effects. When offline scripted synthesis lacks analog life, prefer
+real installed DAW instruments or plug-ins over flat hand-coded oscillators.
 
 For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
@@ -60,7 +64,7 @@ stretchability with optional water-filled strict stretch caps
 (`open_vowel_stretchability`, `warp_open_vowels`), articulation-locked pitch
 snapping with asymmetric leap bend scaling, post-unvoiced vocal-fold settle
 tails and continuous passing-note arches (`snap_pitch_to_articulation`), and
-eight-class deterministic pre-audition vocal checks
+nine-class deterministic pre-audition vocal checks
 (`audit_vocal_performance`).
 `setloom.vocal_tuning` pairs with `setloom.formants` for full-rate `44.1 kHz`
 waveform-domain vocal performance: octave-repaired F0 and heterodyne glottal
@@ -155,7 +159,13 @@ Spectrum and spectrogram levels are window-normalized, one-sided **bin amplitude
 in dBFS**, not LUFS or a power spectral density. A bin-centered sine of peak 0.1
 reads -20 dBFS. Noise floors and off-bin peaks still depend on resolution. A/B
 spectrograms share their color scale; individual plots autoscale, so compare
-colorbar values rather than colors across separately generated images.
+colorbar values rather than colors across separately generated images. For
+`--compare` on spectrograms, pass `--compare-layout stack`, `side`, or `diff`
+(`diff` plots compare minus primary in dB without automatic loudness matching,
+while `overlay` applies only to wave, spectrum, and rhythm). `--pitch-labels`
+draws every semitone when the `--min-freq`..`--max-freq` span is 16 semitones or
+narrower (`max_freq / min_freq <= 2.5`), minor thirds up to 48 semitones, and
+octaves above 48 semitones.
 
 Time labels are absolute file seconds. No tempo is assumed: grids need an
 explicit `--bpm`. Set `--grid-origin` to the known beat-zero time in seconds;

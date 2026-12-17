@@ -19,9 +19,11 @@ Current user instructions take precedence over historical task contracts.
   uncertainty; ask when missing direction or authorization changes the outcome,
   while continuing independent work. Genre and past choices are examples,
   not musical defaults.
-- Automation gathers evidence and executes understood operations. Examine
-  passages for content the current explanation misses; revise failed explanations.
-  Pipeline completion does not establish musical quality.
+- Use automation to gather evidence and execute understood operations, never to
+  excuse sacrificing sound quality, real instruments, or complete notes for
+  offline script convenience. Examine passages for content the current
+  explanation misses and revise failed explanations. Pipeline completion does
+  not establish musical quality.
 - The primary agent owns musical diagnosis, arrangement decisions and fidelity
   verdicts. Isolate multi-clip audio listening (`audio-inspect`) and multi-image
   spectrogram or UI review (`visual-inspect`) into disposable read-only
@@ -29,11 +31,14 @@ Current user instructions take precedence over historical task contracts.
   keeping raw media out of the main conversation context.
 - Keep composition, voice grouping, articulation and sound design in per-track
   source. Shared code supplies MIDI, DSP, analysis and rendering primitives.
-- Render and visually read waveform, spectrogram, spectrum, rhythm and stereo
-  plots (`setloom inspect`), and use auditory perception when available.
-  Viewing plots or playback does not establish hearing, and coarse auditory
-  perception cannot substitute for visual inspection of time-frequency plots.
-  Honor playback preferences; no autoplay without authorization.
+- Use each modality where it is exact. Read pitches, onsets, durations,
+  rhythmic subdivisions, dropped voices, and harmonic partials visually from
+  adjustable-resolution time-frequency plots (`setloom inspect`, zoomed to the
+  exact bar and register), and reserve auditory perception (`audio-inspect`)
+  for what requires hearing: sample realism, synth timbre, articulation, groove
+  feel, and spatial depth. Viewing plots never replaces hearing timbre, and
+  listening through reverb cannot replace zoomed visual score inspection.
+  Honor playback preferences with no autoplay without authorization.
 - The human directs and listens. Correct demonstrated flaws before auditions;
   do not require the user to operate the studio or inspect MIDI and charts.
 
