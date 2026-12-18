@@ -533,6 +533,25 @@ positive integer `syllables` to override its count. Acoustic dips suggest
 internal boundaries. These estimates do not encode the songwriter's intended
 stress or slurs.
 
+For authored arrangements where the composer chooses exact melismas and pickups,
+bind syllables to notes explicitly in either of two ways:
+
+- Add standard MIDI `lyrics` meta events on the selected melodic track (one
+  entry per syllable, or one per whole word when unhyphenated). Following notes
+  without a new lyric, or marked with `_`, `+`, `-`, `~`, or `*`, extend the
+  current syllable as a melisma.
+- Add `"notes": <count>` on a word entry in the speech manifest (or
+  `"note_counts": [<c1>, <c2>, ...]` with one positive integer per syllable) to
+  assign exact consecutive MIDI note counts. Unannotated words in an annotated
+  phrase default to one note per syllable.
+
+Pass `--p-center` (`align_midi(..., p_center=True)`) to align each syllable's
+vowel onset (`P-center`) to its MIDI note onset instead of its consonant start.
+Phrase-initial consonants pre-roll into the preceding rest (up to 120 ms,
+clamped so phrases stay non-overlapping and never start before beat 0), and
+internal consonants borrow smoothly from the preceding syllable's tail without
+crossing rests.
+
 For a long arrangement with known line positions, pass `--use-score-times`.
 Each selected take then needs `score_start` and `score_end` in seconds from
 the start of this MIDI file. These windows must be ordered and non-overlapping.

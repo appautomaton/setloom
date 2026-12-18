@@ -55,9 +55,16 @@ def _cmd_voicebox(args: argparse.Namespace) -> int:
 
     try:
         if args.midi is None:
-            if args.track is not None or args.phrase or args.save_score or args.use_score_times:
+            if (
+                args.track is not None
+                or args.phrase
+                or args.save_score
+                or args.use_score_times
+                or args.p_center
+            ):
                 raise ValueError(
-                    "--track, --phrase, --save-score and --use-score-times require --midi"
+                    "--track, --phrase, --save-score, --use-score-times and --p-center "
+                    "require --midi"
                 )
             count, takes, trim = render_file(args.score, args.out, args.stems)
         else:
@@ -69,6 +76,7 @@ def _cmd_voicebox(args: argparse.Namespace) -> int:
                 track=args.track,
                 phrase_ids=args.phrase,
                 use_score_times=args.use_score_times,
+                p_center=args.p_center,
             )
             if args.save_score:
                 target = args.save_score.resolve()
@@ -446,6 +454,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--use-score-times",
         action="store_true",
         help="use each take's score_start and score_end in seconds on this MIDI timeline",
+    )
+    p_voice.add_argument(
+        "--p-center",
+        action="store_true",
+        help="align vowel nuclei to MIDI note onsets by pre-rolling consonant attacks",
     )
     p_voice.add_argument("--save-score", type=Path, help="save the editable aligned JSON score")
     p_voice.add_argument("--out", required=True, type=Path, help="stereo WAV mix")
