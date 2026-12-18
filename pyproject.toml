@@ -17,7 +17,7 @@ setloom = "setloom.cli:run"
 
 [dependency-groups]
 ableton-mcp = ["mcp[cli]>=1.3.0", "supabase>=2.0.0"]
-anatomy = ["essentia==2.1b6.dev1389", "mlx>=0.31.0", "mlx-spectro>=0.2.4", "torch>=2.12.0", "torchfcpe>=0.0.4"]
+anatomy = ["mlx>=0.31.0", "mlx-spectro>=0.2.4", "torch>=2.12.0"]
 dev = ["pytest>=8.0", "ruff>=0.4"]
 # Kong (ByteDance) piano transcription for `transcribe --engine kong|fusion`. Kept out of
 # `transcription` so the default Basic Pitch path stays MLX-based and torch-free.
