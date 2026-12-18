@@ -23,7 +23,8 @@ import numpy as np
 import soundfile as sf
 
 from setloom import paths as _paths
-from setloom.anatomy.pipeline import _write_yaml_if_changed
+from setloom.anatomy import write_yaml_if_changed
+from setloom.anatomy.comparison import stem_overlaps
 from setloom.anatomy.roformer import separate as separation
 from setloom.anatomy.triage import DEFAULT_LOCAL_DBFS, triage_stems, triage_summary_dict
 from setloom.audio import write_audio
@@ -261,8 +262,6 @@ def write_separated_estimates(
             **triage_summary_dict(entries),
         }
         if review:
-            from setloom.anatomy.comparison import stem_overlaps
-
             if output_format == "wav" and excerpt_gain < 1.0:
                 summary["excerpt_gain_db"] = float(20 * np.log10(excerpt_gain))
             summary["excerpts"] = checks
@@ -346,7 +345,7 @@ def extract_layers(
         "format": output_format,
         "stems": sorted(entries, key=lambda e: -e["rms_dbfs"]),
     }
-    _write_yaml_if_changed(manifest_path, manifest)
+    write_yaml_if_changed(manifest_path, manifest)
     return manifest
 
 
@@ -376,5 +375,5 @@ def layer_pass(
         "do not use layer stems for energy accounting",
         "kept_layers": kept,
     }
-    _write_yaml_if_changed(layers_yml, dossier)
+    write_yaml_if_changed(layers_yml, dossier)
     return ["layers:analyzed"]

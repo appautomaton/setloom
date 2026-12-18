@@ -3,7 +3,7 @@
 
 Owns all audio I/O and librosa feature extraction; the math lives in
 `analysis` and `corpus`. The 53-stem layer lens is imported lazily so
-analysis-only runs never load torch.
+analysis-only runs never load MLX.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import yaml
 from setloom import paths as _paths
 from setloom.anatomy import analysis as an
 from setloom.anatomy import corpus as co
+from setloom.anatomy import write_yaml_if_changed
 
 SR = 22050
 HOP = 512
@@ -166,21 +167,13 @@ def collect_audio(target: Path) -> list[Path]:
     )
 
 
-def _write_yaml_if_changed(path: Path, data: dict) -> bool:
-    text = yaml.safe_dump(data, sort_keys=False, width=100, allow_unicode=True)
-    if path.is_file() and path.read_text(encoding="utf-8") == text:
-        return False
-    path.write_text(text, encoding="utf-8")
-    return True
-
-
 def _write_summary(out_dir: Path, rows: list[dict]) -> bool:
     """Merge this run's rows into the corpus summary and write if changed."""
     path = out_dir / "corpus-summary.yml"
     if path.is_file():
         existing = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         rows = co.merge_rows(existing.get("tracks") or [], rows)
-    return _write_yaml_if_changed(path, {"tracks": rows, "corpus": co.corpus_stats(rows)})
+    return write_yaml_if_changed(path, {"tracks": rows, "corpus": co.corpus_stats(rows)})
 
 
 def run(
@@ -214,7 +207,7 @@ def run(
 
             status += layer_lens.layer_pass(audio, track, out_dir, layer_stems_dir, models_dir)
 
-        _write_yaml_if_changed(quick_path, quick)
+        write_yaml_if_changed(quick_path, quick)
         rows.append(co.quick_row(track, quick))
         statuses[track] = status
 

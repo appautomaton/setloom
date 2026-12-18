@@ -26,10 +26,10 @@ import numpy as np
 from scipy import ndimage, signal
 
 from setloom.audio import DEFAULT_SAMPLE_RATE
-from setloom.formants import (
+from setloom.vocal_acoustics import (
     VowelStretchability,
-    _autocorr_f0_hz,
-    _runs,
+    autocorr_f0_hz,
+    mask_runs,
     open_vowel_stretchability,
 )
 
@@ -158,7 +158,7 @@ def analyze_vocal_take(
             f_track = np.zeros_like(t)
         f_conf = np.where(f_track >= f0_min_hz, 1.0, 0.0)
     else:
-        f_track, f_conf = _autocorr_f0_hz(
+        f_track, f_conf = autocorr_f0_hz(
             x, sample_rate, hop, n_frames, f0_min_hz=f0_min_hz, f0_max_hz=f0_max_hz
         )
 
@@ -443,7 +443,7 @@ def extract_syllabic_micro_inflection(
     sig_fast = max(0.5, fast_smooth_s / max(dt, 1e-4))
     sig_slow = max(1.5, slow_baseline_s / max(dt, 1e-4))
 
-    for a, b in _runs(valid):
+    for a, b in mask_runs(valid):
         if b - a < 3:
             continue
         w = vmask[a:b]

@@ -109,8 +109,8 @@ def test_shared_resource_is_probed_once_and_gain_is_explicit(root, monkeypatch):
     from setloom.audition import page
 
     calls = []
-    probe = page._duration
-    monkeypatch.setattr(page, "_duration", lambda path: (calls.append(path), probe(path))[1])
+    probe = page.probe_duration
+    monkeypatch.setattr(page, "probe_duration", lambda path: (calls.append(path), probe(path))[1])
     data = payload(
         build_page(
             root,
@@ -193,3 +193,13 @@ def test_transport_failure_sequences():
         text=True,
         timeout=20,
     )
+
+
+def test_local_file_resolves_symlinked_and_relative_roots(root, tmp_path, monkeypatch):
+    from setloom.audition.page import local_file
+
+    link = tmp_path / "root-link"
+    link.symlink_to(root)
+    assert local_file(link, "audio/one.wav") == (root / "audio/one.wav").resolve()
+    monkeypatch.chdir(tmp_path)
+    assert local_file(Path("root-link"), "audio/one.wav") == (root / "audio/one.wav").resolve()

@@ -12,6 +12,9 @@ import soundfile as sf
 from scipy import ndimage, signal
 from scipy.fft import rfft
 
+from setloom.audio import db_to_gain, integrated_lufs
+from setloom.rhythm import FrequencyBand, default_bands
+
 
 def _to_frames_by_channels(arr: np.ndarray) -> np.ndarray:
     x = np.asarray(arr, dtype=np.float32)
@@ -240,8 +243,6 @@ def groove_grid(
     strongest slot. Use it alongside ``spectral_gaps`` when percussion accents,
     low-end decay clearance or low-level texture floors diverge despite matching notes.
     """
-    from setloom.rhythm import default_bands
-
     if sample_rate <= 0 or not np.isfinite(bpm) or bpm <= 0:
         raise ValueError("Require positive sample_rate and finite bpm")
     if not (np.isfinite(grid_origin_s) and np.isfinite(start_s)):
@@ -340,9 +341,6 @@ def mid_side_balance(
     Highlights center-vs-side air deficits, boxy midrange reverb buildup and
     over-compressed Mid dynamics at matched integrated loudness.
     """
-    from setloom.audio import db_to_gain, integrated_lufs
-    from setloom.rhythm import FrequencyBand
-
     if sample_rate <= 0:
         raise ValueError("Require positive sample_rate")
     ref_a = np.asarray(reference, dtype=np.float64)
@@ -482,8 +480,6 @@ def micro_slice_audit(
     - ``texture_band_hz`` (default 1–6 kHz) peak-to-valley spread (``p95 - p10`` dB) to distinguish
       diffuse analog clouds from sharp discrete-harmonic laser lines with dark inter-harmonic valleys.
     """
-    from setloom.rhythm import FrequencyBand
-
     if sample_rate <= 0 or not np.isfinite(window_s) or window_s <= 0:
         raise ValueError("Require positive sample_rate and window_s")
     ref_a = np.asarray(reference, dtype=np.float64)

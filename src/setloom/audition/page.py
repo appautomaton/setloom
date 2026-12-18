@@ -43,17 +43,20 @@ class Session:
     default: str
 
 
-def _local_file(root: Path, relative: str) -> Path:
+def local_file(root: Path, relative: str) -> Path:
+    """Resolve a relative asset path confined to ``root`` and verify it exists."""
+    root_resolved = root.resolve()
     path = Path(relative)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"Asset must be a child of the audition root: {relative}")
-    resolved = (root / path).resolve()
-    if not resolved.is_relative_to(root) or not resolved.is_file():
+    resolved = (root_resolved / path).resolve()
+    if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
         raise ValueError(f"Missing or out-of-root asset: {relative}")
     return resolved
 
 
-def _duration(path: Path) -> float:
+def probe_duration(path: Path) -> float:
+    """Return the validated audio stream duration in seconds via ``ffprobe``."""
     result = subprocess.run(
         [
             "ffprobe",
@@ -81,7 +84,7 @@ def _duration(path: Path) -> float:
     return duration
 
 
-class _LocalPage(HTMLParser):
+class LocalPage(HTMLParser):
     """Check assembled references without executing the track's JavaScript."""
 
     def __init__(self, root: Path):
@@ -103,7 +106,7 @@ class _LocalPage(HTMLParser):
                 if tag == "a" and url.scheme in ("http", "https"):
                     continue  # Optional research links are not runtime dependencies.
                 raise ValueError(f"External page dependency: {value}")
-            _local_file(self.root, unquote(url.path))
+            local_file(self.root, unquote(url.path))
 
 
 def build_page(
@@ -142,9 +145,9 @@ def build_page(
             raise ValueError(f"Invalid session offset: {option.id}")
         if not math.isfinite(option.gain) or not 0 < option.gain <= 1:
             raise ValueError(f"Playback gain must be in (0, 1]: {option.id}")
-        path = _local_file(root, option.path)
+        path = local_file(root, option.path)
         if path not in durations:
-            durations[path] = _duration(path)
+            durations[path] = probe_duration(path)
         options.append(
             dict(
                 id=option.id,
@@ -159,7 +162,7 @@ def build_page(
         raise ValueError(f"Default option is unavailable: {session.default}")
     download_data = {}
     for relative in dict.fromkeys(exports):
-        path = _local_file(root, relative)
+        path = local_file(root, relative)
         if path.suffix not in (".mid", ".json"):
             raise ValueError(f"Only MIDI and JSON are embedded exports: {relative}")
         download_data[relative] = dict(
@@ -205,7 +208,7 @@ def build_page(
         if template.count(marker) != 1:
             raise ValueError(f"Template needs exactly one {marker}")
         template = template.replace(marker, replacement)
-    checker = _LocalPage(root)
+    checker = LocalPage(root)
     checker.feed(template)
     checker.close()
     target = root / "index.html"

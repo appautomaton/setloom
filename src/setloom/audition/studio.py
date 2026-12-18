@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from setloom.audio import cache_dir
 
-from .page import AudioOption, Session, _duration, _local_file, build_page
+from .page import AudioOption, Session, build_page, local_file, probe_duration
 from .projections import (
     midi_lane_summary,
     midi_notes_projection,
@@ -511,14 +511,14 @@ def build_studio_page(
         raise ValueError(f"default_edition {primary_ed_id!r} not in editions")
 
     if artwork:
-        _local_file(root_path, artwork)
+        local_file(root_path, artwork)
     if estimates_href:
         parsed_est = urlsplit(estimates_href)
         if not parsed_est.scheme and not parsed_est.netloc and parsed_est.path:
-            _local_file(root_path, parsed_est.path)
+            local_file(root_path, parsed_est.path)
 
-    primary_mix_file = _local_file(root_path, primary_ed.mix_path)
-    resolved_duration = float(duration_s) if duration_s is not None else _duration(primary_mix_file)
+    primary_mix_file = local_file(root_path, primary_ed.mix_path)
+    resolved_duration = float(duration_s) if duration_s is not None else probe_duration(primary_mix_file)
 
     options: list[AudioOption] = []
     editions_ui: list[dict] = []
@@ -561,7 +561,7 @@ def build_studio_page(
     for ed in editions_list:
         opt_id = ed.option_id or f"{ed.id}:full"
         opt_label = ed.option_label or ed.label
-        mix_file = _local_file(root_path, ed.mix_path)
+        mix_file = local_file(root_path, ed.mix_path)
         options.append(
             AudioOption(opt_id, opt_label, ed.mix_path, offset=ed.offset, gain=ed.gain)
         )
@@ -583,7 +583,7 @@ def build_studio_page(
     exports: list[str] = []
 
     def _maybe_export(rel_path: str) -> None:
-        fp = _local_file(root_path, rel_path)
+        fp = local_file(root_path, rel_path)
         if fp.suffix in (".mid", ".json") and fp.stat().st_size <= max_inline_bytes:
             exports.append(rel_path)
 
@@ -595,7 +595,7 @@ def build_studio_page(
             stem_rel = part.stems.get(ed.id)
             if not stem_rel:
                 continue
-            stem_file = _local_file(root_path, stem_rel)
+            stem_file = local_file(root_path, stem_rel)
             oid = f"{ed.id}:{part.id}"
             sgain = float(part.stem_gains.get(ed.id, 1.0))
             options.append(AudioOption(oid, f"{ed.label} · {part.name}", stem_rel, gain=sgain))
@@ -604,7 +604,7 @@ def build_studio_page(
 
         notes = None
         if part.midi:
-            midi_file = _local_file(root_path, part.midi)
+            midi_file = local_file(root_path, part.midi)
             _maybe_export(part.midi)
             notes = midi_notes_projection(midi_file, grid_origin_s=midi_offset_s)
             score_entry: dict[str, Any] = {
@@ -644,7 +644,7 @@ def build_studio_page(
             continue
         filtered_downloads.append(dict(dl))
         if dl.get("path"):
-            p = _local_file(root_path, dl["path"])
+            p = local_file(root_path, dl["path"])
             if p.suffix in (".mid", ".json") and p.stat().st_size <= max_inline_bytes:
                 exports.append(dl["path"])
     for rel in extra_exports:
@@ -800,7 +800,7 @@ def build_studio_from_spec(spec_path: Path | str, *, root: Path | str | None = N
         text = str(raw.get(inline_key) or "")
         rel = raw.get(path_key)
         if rel:
-            file_text = _local_file(resolved_root, str(rel)).read_text(encoding="utf-8")
+            file_text = local_file(resolved_root, str(rel)).read_text(encoding="utf-8")
             text = f"{text}\n{file_text}".strip() if text else file_text
         return text
 

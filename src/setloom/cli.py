@@ -223,7 +223,7 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
     import re
     from urllib.parse import unquote, urlsplit
 
-    from setloom.audition.page import CONTROLLER_VERSION, _local_file, _LocalPage
+    from setloom.audition.page import CONTROLLER_VERSION, LocalPage, local_file
 
     target = Path(args.target).resolve()
     page = target / "index.html" if target.is_dir() else target
@@ -233,7 +233,7 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
     root = page.parent
     try:
         content = page.read_text(encoding="utf-8")
-        checker = _LocalPage(root)
+        checker = LocalPage(root)
         checker.feed(content)
         checker.close()
         match = re.search(
@@ -250,9 +250,9 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
         if not opts:
             raise ValueError("session has no audio options")
         for opt in opts:
-            _local_file(root, unquote(opt["path"]))
+            local_file(root, unquote(opt["path"]))
         for exp_path in payload.get("exports", {}):
-            _local_file(root, exp_path)
+            local_file(root, exp_path)
         pres = payload.get("presentation", {})
         if args.reconstruction:
             editions = pres.get("editions", [])
@@ -264,11 +264,11 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
             paths = {opt["id"]: unquote(opt["path"]) for opt in opts}
             if len(paths) != len(opts) or any(key not in paths for key in pair):
                 raise ValueError("each mix must resolve to a unique audio option")
-            mixes = [_local_file(root, paths[key]) for key in pair]
+            mixes = [local_file(root, paths[key]) for key in pair]
             if mixes[0].samefile(mixes[1]):
                 raise ValueError("reference and replay point to the same file")
             for actual, expected in zip(mixes, args.reconstruction):
-                if not actual.samefile(_local_file(root, expected)):
+                if not actual.samefile(local_file(root, expected)):
                     raise ValueError(f"expected {expected} in place of {actual.name}")
         if isinstance(pres, dict):
             downloads = pres.get("downloads", ())
@@ -277,25 +277,25 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
                     if not isinstance(dl, dict):
                         continue
                     if dl.get("path"):
-                        _local_file(root, unquote(dl["path"]))
+                        local_file(root, unquote(dl["path"]))
                     elif dl.get("href"):
                         parsed = urlsplit(dl["href"])
                         if not parsed.scheme and not parsed.netloc and parsed.path:
-                            _local_file(root, unquote(parsed.path))
+                            local_file(root, unquote(parsed.path))
             score = pres.get("score")
             if isinstance(score, dict):
                 for part in score.get("parts", ()):
                     midi_rel = part.get("midi") if isinstance(part, dict) else None
                     if midi_rel:
-                        _local_file(root, unquote(midi_rel))
+                        local_file(root, unquote(midi_rel))
             art_rel = pres.get("artwork")
             if isinstance(art_rel, str) and art_rel:
-                _local_file(root, unquote(art_rel))
+                local_file(root, unquote(art_rel))
             est_href = pres.get("estimatesHref")
             if isinstance(est_href, str) and est_href:
                 parsed_est = urlsplit(est_href)
                 if not parsed_est.scheme and not parsed_est.netloc and parsed_est.path:
-                    _local_file(root, unquote(parsed_est.path))
+                    local_file(root, unquote(parsed_est.path))
     except Exception as exc:
         print(f"audition verify failed: {exc}", file=sys.stderr)
         return 1

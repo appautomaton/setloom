@@ -183,7 +183,7 @@ def file_digest(path: str | Path) -> str:
         return hashlib.file_digest(handle, lambda: hashlib.blake2b(digest_size=20)).hexdigest()
 
 
-def _normalize_pipe_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+def normalize_pipe_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     """Validate and coerce 1D or 2D audio into little-endian float32 ``(frames, channels)``."""
     if not isinstance(sample_rate, int) or sample_rate <= 0:
         raise ValueError("Sample rate must be a positive integer")
@@ -199,7 +199,7 @@ def _normalize_pipe_audio(audio: np.ndarray, sample_rate: int) -> np.ndarray:
 
 def array_digest(audio: np.ndarray, sample_rate: int = DEFAULT_SAMPLE_RATE) -> str:
     """Return a BLAKE2b content digest of an in-memory float32 audio buffer and sample rate."""
-    y = _normalize_pipe_audio(audio, sample_rate)
+    y = normalize_pipe_audio(audio, sample_rate)
     hasher = hashlib.blake2b(digest_size=20)
     hasher.update(f"f32le|{sample_rate}|{y.shape[0]}x{y.shape[1]}|".encode())
     hasher.update(memoryview(y).cast("B"))
@@ -286,7 +286,7 @@ def measure_loudness_array(
     arrays in RAM, while using the exact same FFmpeg 192 kHz ``loudnorm`` meter and
     persistent content cache as ``measure_loudness``.
     """
-    y = _normalize_pipe_audio(audio, sample_rate)
+    y = normalize_pipe_audio(audio, sample_rate)
     if len(y) == 0:
         return {"integrated_lufs": None, "true_peak_dbtp": None, "loudness_range_lu": None}
     key = hashlib.blake2b(

@@ -20,12 +20,12 @@ import soundfile as sf
 
 from setloom.audio import (
     DEFAULT_SAMPLE_RATE,
-    _normalize_pipe_audio,
     array_digest,
     cache_dir,
     file_digest,
     measure_loudness,
     measure_loudness_array,
+    normalize_pipe_audio,
 )
 
 DEFAULT_CLIP_SECONDS = 3.0
@@ -387,7 +387,7 @@ def encode_preview_array(
     """
     if not math.isfinite(gain_db):
         raise ValueError(f"Non-finite preview gain: {gain_db}")
-    y = _normalize_pipe_audio(audio, sample_rate)
+    y = normalize_pipe_audio(audio, sample_rate)
     if len(y) == 0:
         raise ValueError("Cannot encode an empty audio buffer")
 
