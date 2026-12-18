@@ -13,26 +13,19 @@ from setloom.transcription.basic_pitch import (
     write_note_events_json,
     write_transcription_midi,
 )
-from setloom.transcription.fusion import RECALL_FIRST, detect_key, fuse_recall_first
-from setloom.transcription.kong import KongModel, transcribe_kong
 
 __all__ = [
     "BasicPitchActivations",
     "BasicPitchModel",
-    "KongModel",
     "MLXBasicPitchModel",
     "MLXMuScriptorModel",
     "MuScriptorNote",
-    "RECALL_FIRST",
     "TranscribedNote",
     "TranscriptionRequest",
     "TranscriptionResult",
-    "detect_key",
-    "fuse_recall_first",
     "predict_activations",
     "transcribe_audio",
     "transcribe_audio_to_midi",
-    "transcribe_kong",
     "transcribe_muscriptor",
     "write_muscriptor_events_json",
     "write_muscriptor_midi",

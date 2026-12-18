@@ -57,12 +57,6 @@ MuScriptor large checkpoint
   Local file: models/muscriptor/large/model.safetensors
   Machine-local research/transcription asset; non-commercial license applies to the weights.
 
-High-resolution piano transcription checkpoint
-  Source: https://zenodo.org/record/4034264
-  Project: https://github.com/bytedance/piano_transcription
-  MAESTRO-trained checkpoint used by the retained T7 reconstruction.
-  Local file: models/piano-transcription/note_F1=0.9677_pedal_F1=0.8658.pth
-
 Salamander Grand Piano V3
   Original samples by Alexander Holm; FreePats soundfont distribution.
   License: Creative Commons Attribution 3.0

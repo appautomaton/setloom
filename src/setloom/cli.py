@@ -343,54 +343,7 @@ def _transcribe_with_engine(args: argparse.Namespace):
         events_path = write_muscriptor_events_json(ms_notes, args.events) if args.events else None
         return ms_notes, midi_path, events_path
 
-    if args.start != 0.0 or args.end is not None:
-        raise ValueError("--start and --end are supported for basic-pitch and muscriptor only")
-
-    from setloom.transcription import write_note_events_json, write_transcription_midi
-    from setloom.transcription.kong import transcribe_kong
-
-    kong_kwargs = {"checkpoint_path": args.kong_checkpoint} if args.kong_checkpoint else {}
-    kong_notes = transcribe_kong(args.audio, **kong_kwargs)
-    if args.engine == "kong":
-        notes = kong_notes
-    else:  # fusion: Kong timing reconciled with Basic Pitch's pitches
-        from tempfile import TemporaryDirectory
-
-        from setloom.transcription import TranscriptionRequest, transcribe_audio
-        from setloom.transcription.fusion import fuse_recall_first
-
-        with TemporaryDirectory(prefix="setloom-fusion-") as scratch:
-            bp = transcribe_audio(
-                TranscriptionRequest(
-                    audio=args.audio,
-                    out_midi=Path(scratch) / "basic-pitch.mid",
-                    model_path=args.model_path,
-                    model_root=args.model_root,
-                    onset_threshold=args.onset_threshold,
-                    frame_threshold=args.frame_threshold,
-                    minimum_note_length_ms=args.min_note_ms,
-                    minimum_frequency=args.min_frequency,
-                    maximum_frequency=args.max_frequency,
-                    midi_tempo=args.bpm,
-                    channel=args.channel,
-                    melodia=not args.no_melodia,
-                    infer_onsets=not args.no_infer_onsets,
-                    energy_tol=args.energy_tol,
-                    include_pitch_bends=not args.no_pitch_bends,
-                    multiple_pitch_bends=args.multiple_pitch_bends,
-                )
-            )
-        notes = fuse_recall_first(kong_notes, bp.notes)
-
-    midi_path = write_transcription_midi(
-        notes,
-        args.out,
-        bpm=args.bpm,
-        channel=args.channel,
-        multiple_pitch_bends=args.multiple_pitch_bends,
-    )
-    events_path = write_note_events_json(notes, args.events) if args.events else None
-    return notes, midi_path, events_path
+    raise ValueError(f"Unsupported transcription engine: {args.engine!r}")
 
 
 def _run_basic_pitch(args: argparse.Namespace):
@@ -512,13 +465,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_transcribe.add_argument("--events", help="optional output note-events JSON path")
     p_transcribe.add_argument(
         "--engine",
-        choices=("basic-pitch", "basic-pitch-mlx", "kong", "fusion", "muscriptor"),
+        choices=("basic-pitch", "basic-pitch-mlx", "muscriptor"),
         default="basic-pitch",
         help="basic-pitch (default, MLX GPU FP32, needs --group transcription) | "
         "basic-pitch-mlx (alias for basic-pitch) | "
-        "muscriptor (multi-instrument MLX GPU FP16, needs --group transcription) | "
-        "kong (piano, needs --group kong) | "
-        "fusion (Kong timing + Basic Pitch pitch, needs --group kong --group transcription)",
+        "muscriptor (multi-instrument MLX GPU FP16, needs --group transcription)",
     )
     p_transcribe.add_argument(
         "--instruments",
@@ -553,10 +504,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-full-mix",
         action="store_true",
         help="bypass stem-only guardrail and run unconditioned muscriptor decoding",
-    )
-    p_transcribe.add_argument(
-        "--kong-checkpoint",
-        help="Kong checkpoint path (default models/piano-transcription/...pth)",
     )
     p_transcribe.add_argument(
         "--model-path",

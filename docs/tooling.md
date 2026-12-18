@@ -289,8 +289,6 @@ offer these separate paths in the shared `uv` environment:
 | --- | --- | --- |
 | `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon (`--start`/`--end` windowing directly on `.mp3` files, plus in-memory `np.ndarray` + `sample_rate` in Python). No sustain pedal. |
 | `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
-| `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only (call the Python API directly to retain sustain pedal). |
-| `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
 | `separate audio --out directory` | `anatomy` | Native MLX separation with `53stem` (default) or `6stem`. Writes MP3 directly from memory. |
 
 For a broad search or full-arrangement transcription, run `--review` (default
@@ -379,7 +377,7 @@ build_estimate_page(
 ```
 
 Model loading and inference run one at a time per machine. Separation, Basic
-Pitch, MuScriptor, and Kong entry points hold `setloom.gpu.exclusive_gpu`,
+Pitch, and MuScriptor entry points hold `setloom.gpu.exclusive_gpu`,
 the same file lock (`~/.cache/skiaphon/model.lock`, overridable with
 `SETLOOM_GPU_LOCK`) that the `mlx-speech` bridge holds, so a second model process
 waits instead of competing for unified memory. Parallelize CPU work only, such as
@@ -391,9 +389,8 @@ Basic Pitch exposes raw activations through Python (`predict_activations` and
 intermediate `.wav` files). Its default 127.7 ms minimum
 note duration exceeds a 100 ms sixteenth at 150 BPM, so inspect raw evidence when
 decoded MIDI appears incomplete and pass `--min-note-ms 55` for fast 16th-note
-lines. Fusion's duration, velocity, timing and octave heuristics can also remove valid
-events. Use local source evidence to resolve candidates, since changing a threshold
-alone does not validate the resulting score.
+lines. Use local source evidence on zoomed spectrograms to resolve candidates,
+since changing a threshold alone does not validate the resulting score.
 
 `supercollider` and `ableton-mcp` support specific local experiments or
 integrations. Enable them only when the corresponding source needs them. Basic
@@ -404,7 +401,7 @@ Model locations and hardware limits live in [AGENTS.md](../AGENTS.md).
 
 `transcribe` defaults to `basic-pitch`, now native FP32 inference on the Apple
 Silicon GPU. `basic-pitch-mlx` remains an alias for the same path. Public
-`BasicPitchModel`, activation queries, fusion, and per-stem poly transcription
+`BasicPitchModel`, activation queries, and per-stem poly transcription
 all use this runtime with the existing windowing, decoder, pitch bends and file
 writers. CoreML packages and `compute_units` are no longer accepted by these
 APIs. The native runtime requires GPU access; it does not silently fall back.

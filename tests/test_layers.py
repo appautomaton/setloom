@@ -196,13 +196,62 @@ def test_weight_key_rename(torch_key, has_linear, mlx_key) -> None:
     assert rfw._rename(torch_key, has_linear) == mlx_key
 
 
-def test_read_torch_state_dict_unwraps_nested(tmp_path) -> None:
-    torch = pytest.importorskip("torch")
-    inner = {"a": torch.zeros(2), "b": torch.ones(3)}
+def test_read_torch_state_dict_unwraps_nested(tmp_path, monkeypatch) -> None:
+    import io
+    import pickle
+    import sys
+    import types
+    import zipfile
+
+    stub_torch = types.ModuleType("torch")
+    stub_utils = types.ModuleType("torch._utils")
+
+    class FloatStorage:
+        pass
+
+    FloatStorage.__module__ = "torch"
+    FloatStorage.__qualname__ = "FloatStorage"
+
+    def _rebuild_tensor_v2(storage, offset, size, stride, requires_grad, hooks):
+        return (storage, offset, size, stride, requires_grad, hooks)
+
+    _rebuild_tensor_v2.__module__ = "torch._utils"
+    _rebuild_tensor_v2.__qualname__ = "_rebuild_tensor_v2"
+    stub_torch.FloatStorage = FloatStorage  # type: ignore[attr-defined]
+    stub_utils._rebuild_tensor_v2 = _rebuild_tensor_v2  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "torch", stub_torch)
+    monkeypatch.setitem(sys.modules, "torch._utils", stub_utils)
+
+    class _TestPickler(pickle.Pickler):
+        def persistent_id(self, obj):
+            if isinstance(obj, tuple) and len(obj) == 2 and obj[0] == "__storage__":
+                key, count = obj[1]
+                return ("storage", FloatStorage, key, "cpu", count)
+            return None
+
+    class _TensorProxy:
+        def __init__(self, key: str, shape: tuple[int, ...]):
+            self.key = key
+            self.shape = shape
+
+        def __reduce__(self):
+            n = int(np.prod(self.shape))
+            return (_rebuild_tensor_v2, (("__storage__", (self.key, n)), 0, self.shape, (1,), False, ()))
+
+    buf = io.BytesIO()
+    _TestPickler(buf, protocol=2).dump(
+        {"state_dict": {"a": _TensorProxy("0", (2,)), "b": _TensorProxy("1", (3,))}}
+    )
     ckpt = tmp_path / "w.ckpt"
-    torch.save({"state_dict": inner}, ckpt)
+    with zipfile.ZipFile(ckpt, "w") as zf:
+        zf.writestr("archive/data.pkl", buf.getvalue())
+        zf.writestr("archive/data/0", np.array([0.0, 0.0], dtype="<f4").tobytes())
+        zf.writestr("archive/data/1", np.array([1.0, 2.0, 3.0], dtype="<f4").tobytes())
+
     got = rfw._read_torch_state_dict(ckpt)
     assert set(got) == {"a", "b"}
+    assert np.allclose(got["a"], [0.0, 0.0])
+    assert np.allclose(got["b"], [1.0, 2.0, 3.0])
 
 
 def test_load_weights_sets_eval_mode_so_dropout_is_disabled(tmp_path) -> None:

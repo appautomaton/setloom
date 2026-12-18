@@ -74,12 +74,13 @@ Use `setloom <command> --help` for options. For license/policy changes, read
 - Use the one repo-local `uv` environment and dependency groups. Do not create
   side environments. Keep Node tooling in-project. System package installs need
   user authorization; project Python dependencies may be added when justified.
-- Keep one torch version, currently **2.12.0**. Do not downgrade or fork it for
-  an older dependency; port the dependency's inference code when necessary.
-  Basic Pitch uses the native MLX FP32 runtime described in `docs/tooling.md`.
+- Neural separation (`53stem` / `6stem` BS-RoFormer) and transcription (`Basic Pitch`
+  FP32 and `MuScriptor` FP16) run natively on Apple Silicon MLX with `.safetensors`
+  weights and zero PyTorch runtime dependency. Port external model inference to MLX
+  when adopting new neural tools rather than reintroducing heavy side frameworks.
 - Check actual resource pressure before heavy work. Serialize heavy separation,
-  generation, transcription, and rendering jobs across PyTorch/MPS and MLX/Metal;
-  both consume unified memory. Installed RAM is not an allocation budget.
+  generation, transcription, and rendering jobs across MLX/Metal, which consumes
+  unified memory (`setloom.gpu.exclusive_gpu`). Installed RAM is not an allocation budget.
 - Weights live in gitignored `models/`; `.references/` clones are read-only.
   Do not override `HF_HOME`, which holds the user's login.
 

@@ -32,7 +32,7 @@ Choose the primary decoder by musical behavior and save raw outputs under `tmp/<
 | --- | --- |
 | Drums, micro-percussion, and ghost hits | Separate per-piece MIDI lanes via `transcribe --engine muscriptor --bpm <bpm> --grid-origin <t0>`, cross-checked against `analyze_rhythm` and short-window `2–14 kHz` spectrograms |
 | Melodic, bass, arp, chord, and inner voices | Separate per-timbre MIDI tracks via `transcribe --engine basic-pitch --min-note-ms 55` (or `predict_activations` when notes drop below `128 ms`), cleaned bar by bar against pitch-zoomed spectrograms |
-| Solo or acoustic piano | MIDI and sustain pedal via `transcribe --engine kong` (Python API retains pedal) |
+| Solo or acoustic piano | MIDI notes via `transcribe --engine muscriptor --instruments piano` paired with `basic-pitch --min-note-ms 55`, with sustain-pedal holds verified against harmonic decay on zoomed spectrograms |
 | Continuous filter sweeps and swells | Voiced MIDI paired with 100 Hz audio-measured control curves (`resynthesis.save_controls`) |
 
 Guarding against ghost notes and delay echoes exists to recover real notes more accurately, never to excuse throwing away decoder output and stamping a hand-typed 1-bar loop across 100 bars. Derive every track `.mid` file from the decoded events in `tmp/<track>/raw/` without writing intermediate `.wav` caches:
