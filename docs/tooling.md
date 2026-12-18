@@ -287,8 +287,8 @@ offer these separate paths in the shared `uv` environment:
 
 | Path | Dependency groups | Output and limits |
 | --- | --- | --- |
-| `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon (`--start`/`--end` windowing directly on `.mp3` files, plus in-memory `np.ndarray` + `sample_rate` in Python). No sustain pedal. |
-| `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
+| `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument, synth, bass, and drum note decoder (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery). Primary discrete-note engine across synths and drums, no pitch bends or pedal, CC BY-NC 4.0 local weights. |
+| `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 continuous activation, pitch-bend, and polyphonic note decoder on Apple Silicon (`--start`/`--end` windowing directly on `.mp3` files, plus in-memory `np.ndarray` + `sample_rate` in Python). Complements `muscriptor` for continuous pitch glides and quiet sustained drones or shimmers. |
 | `separate audio --out directory` | `anatomy` | Native MLX separation with `53stem` (default) or `6stem`. Writes MP3 directly from memory. |
 
 For a broad search or full-arrangement transcription, run `--review` (default
