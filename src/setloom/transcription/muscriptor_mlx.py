@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import difflib
 import json
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any
@@ -597,6 +598,10 @@ def load_mono_16k(
     end_s: float | None = None,
 ) -> tuple[np.ndarray, float]:
     """Load audio path or array (optionally bounded to ``[start_s, end_s]``) as 16 kHz mono."""
+    if not math.isfinite(start_s) or start_s < 0.0:
+        raise ValueError(f"start_s must be finite and >= 0, got {start_s!r}")
+    if end_s is not None and (not math.isfinite(end_s) or end_s <= start_s):
+        raise ValueError(f"end_s must be finite and > start_s ({start_s}), got {end_s!r}")
     actual_start_s = 0.0
     if isinstance(audio, (str, Path)):
         info = sf.info(str(audio))
@@ -609,8 +614,8 @@ def load_mono_16k(
         actual_start_s = f0 / sr
         mono = data.mean(axis=1)
     else:
-        if sample_rate is None:
-            raise ValueError("sample_rate is required when passing a raw waveform array")
+        if sample_rate is None or sample_rate <= 0:
+            raise ValueError("sample_rate > 0 is required when passing a raw waveform array")
         arr = np.asarray(audio, dtype=np.float32)
         if arr.ndim == 1:
             mono = arr
@@ -625,6 +630,8 @@ def load_mono_16k(
             f1 = len(mono) if end_s is None else min(len(mono), max(f0, round(end_s * sr)))
             mono = mono[f0:f1]
             actual_start_s = f0 / sr
+        if mono.size == 0:
+            raise ValueError(f"Empty audio window [{start_s}, {end_s}] in waveform array")
     return _sinc_resample_16k(mono, sr, mx), actual_start_s
 
 
@@ -661,6 +668,7 @@ class MLXMuScriptorModel:
         model_path: str | Path = DEFAULT_MUSCRIPTOR_ROOT,
         dtype: str = "float16",
     ) -> None:
+        os.environ.setdefault("MLX_ENABLE_TF32", "0")
         import mlx.core as mx
         import mlx.nn as nn
 
@@ -885,6 +893,16 @@ class MLXMuScriptorModel:
                 cache_offset += 1
                 cur_tok = mx.argmax(logits + forbidden_mask[None, :], axis=-1)
                 mx.eval(cur_tok, ks, vs)
+            else:
+                tok_np = np.array(cur_tok)
+                for b in range(B):
+                    if done[b]:
+                        continue
+                    t_int = int(tok_np[b])
+                    if t_int == eos_id:
+                        done[b] = True
+                    else:
+                        emitted[b].append(t_int)
 
         return [(emitted[b], done[b] and stagnant[b] < 64) for b in range(B)]
 
@@ -1301,6 +1319,7 @@ class MLXMuScriptorModel:
                     dur = max(MINIMUM_NOTE_DURATION_S, n.end_s - n.start_s)
                     n.start_s = max(actual_start_s, n.start_s - lag_s)
                     n.end_s = n.start_s + dur
+                notes = _clean_notes(notes)
         return notes
 
 
@@ -1388,12 +1407,13 @@ def write_muscriptor_events_json(notes: Iterable[MuScriptorNote], out_path: str 
 
 @uses_gpu("muscriptor transcription")
 def transcribe_muscriptor(
-    audio: str | Path,
+    audio: str | Path | np.ndarray,
     model_path: str | Path = DEFAULT_MUSCRIPTOR_ROOT,
     instruments: Iterable[str] | None = None,
     cfg_coef: float | None = None,
     dtype: str = "float16",
     *,
+    sample_rate: int | None = None,
     start_s: float = 0.0,
     end_s: float | None = None,
     bpm: float | None = None,
@@ -1406,6 +1426,7 @@ def transcribe_muscriptor(
     runner = MLXMuScriptorModel(model_path=model_path, dtype=dtype)
     return runner.transcribe(
         audio=audio,
+        sample_rate=sample_rate,
         instruments=instruments,
         cfg_coef=cfg_coef,
         start_s=start_s,

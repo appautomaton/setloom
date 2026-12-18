@@ -166,3 +166,23 @@ def test_measure_loudness_array_matches_file_meter_and_write_master_writes_once(
     assert len(writes) == 1
     assert master_out.is_file()
     assert report["within_peak_ceiling"] is True
+
+
+def test_silence_normalize_lufs_short_buffers_and_1d_mono_helpers() -> None:
+    import setloom.audio as sa
+
+    sr = 44_100
+    silent = np.zeros((sr, 2), dtype=np.float32)
+    norm_silent = sa.normalize_lufs(silent, target_lufs=-14.0, sample_rate=sr)
+    assert np.all(np.isfinite(norm_silent)) and float(np.max(np.abs(norm_silent))) == 0.0
+
+    # Short (< 0.4 s) active buffer and empty buffer do not crash integrated_lufs / limit_peak.
+    short = 0.25 * np.sin(2.0 * np.pi * 440.0 * (np.arange(4000, dtype=np.float32) / sr))
+    assert np.isfinite(sa.integrated_lufs(np.column_stack([short, short]), sample_rate=sr))
+    assert sa.limit_peak(np.zeros((0, 2), dtype=np.float32), sample_rate=sr).shape == (0, 2)
+
+    # 1D mono shapes work cleanly across match_length and limit_peak.
+    padded_1d = sa.match_length(short, 6000)
+    assert padded_1d.shape == (6000,)
+    lim_1d = sa.limit_peak(short * 6.0, sample_rate=sr, ceiling_dbfs=-1.0)
+    assert lim_1d.shape == short.shape and float(np.max(np.abs(lim_1d))) <= 1.0

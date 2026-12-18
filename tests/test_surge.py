@@ -163,3 +163,74 @@ def test_local_surge_self_heals_osc_param_map_and_renders_segments():
     # Middle gap [2.0s .. 5.5s] stayed completely silent without rendering empty bars.
     assert float(np.max(np.abs(audio[2 * 48_000 : 5 * 48_000]))) == 0.0
     assert float(np.sqrt(np.mean(audio[: 1 * 48_000] ** 2))) > 1e-3
+
+
+def test_compact_units_default_sr_and_zero_drift_block_rendering(monkeypatch: pytest.MonkeyPatch):
+    import setloom.surge as sg
+
+    assert sg.DEFAULT_SAMPLE_RATE == 44_100
+    assert sg.parse_physical_value("2.5ms") == (2.5, "ms")
+    assert sg.parse_physical_value("1.2kHz") == (1200.0, "hz")
+
+    recorded_msgs: list[tuple[bytes, float]] = []
+    block_frames: list[int] = []
+
+    class FakeParam:
+        def __init__(self, val: str = "Serial 1"):
+            self.string_value = val
+            self.valid_values = None
+
+    class FakeSynth:
+        def __init__(self):
+            self.parameters = {
+                "scene_mode": FakeParam("Single"),
+                "a_filter_configuration": FakeParam("Serial 1"),
+                "b_filter_configuration": FakeParam("Serial 1"),
+                "a_octave": FakeParam("0"),
+                "a_osc_1_octave": FakeParam("0"),
+                "a_osc_2_octave": FakeParam("0"),
+                "a_osc_3_octave": FakeParam("0"),
+                "a_filter_1_type": FakeParam("LP 12 dB"),
+                "a_filter_2_type": FakeParam("LP 12 dB"),
+                "a_filter_1_cutoff": FakeParam("440 Hz"),
+            }
+
+        def __call__(self, msgs, duration, sample_rate, reset=False):
+            n = int(round(duration * sample_rate))
+            block_frames.append(n)
+            recorded_msgs.extend(msgs)
+            return np.zeros((2, n), dtype=np.float32)
+
+    fake = FakeSynth()
+    monkeypatch.setattr(
+        sg,
+        "load_surge_patch",
+        lambda *a, **k: (
+            fake,
+            {
+                "scene_mode": "Single",
+                "filter_cfg": "Serial 1",
+                "b_filter_cfg": "Serial 1",
+            },
+        ),
+    )
+
+    sr = 44_100
+    # Note extends right up to win_end_s=2.0s; block_s=0.015 -> 661.5 non-integer samples/block!
+    audio, _ = sg.render_surge_window(
+        [(0.0, 2.5, 60, 100)],
+        "dummy.fxp",
+        win_start_s=0.0,
+        win_end_s=2.0,
+        pre_context_s=0.25,
+        sr=sr,
+        block_s=0.015,
+        automation={"a_filter_1_cutoff": lambda t: 500.0 + 100.0 * t},
+        pitch_bend_fn=lambda _t: 0.5,
+    )
+    assert audio.shape == (2 * sr, 2)
+    # Exact frame accounting: zero cumulative drift across 150 blocks at 44.1 kHz.
+    assert sum(block_frames) == int(round(2.25 * sr))
+    # Trailing Note-Off (0x80) at win_end_s and center pitch-wheel reset (0xE0, 0x00, 0x40) fired.
+    assert any((m[0] & 0xF0) == 0x80 for m, _ in recorded_msgs)
+    assert recorded_msgs[-1][0] == bytes([0xE0, 0x00, 0x40])

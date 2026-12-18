@@ -50,7 +50,12 @@ def register_sample_reader(reader: SampleReader) -> None:
 
 def clear_region_cache() -> None:
     """Clear the in-memory resampled region cache."""
-    _region_cache.clear()
+    with _region_lock:
+        _region_cache.clear()
+        _native_sr_cache.clear()
+
+
+_native_sr_cache: dict[str, int] = {}
 
 
 def _probe_local_aifc_reader() -> None:
@@ -173,7 +178,20 @@ def read_sample_region(
     out = np.ascontiguousarray(stereo, dtype=np.float32)
     with _region_lock:
         _region_cache[key] = out
+        _native_sr_cache[str(p)] = int(sr)
     return out
+
+
+def _sample_native_sr(path: str | Path, default_sr: int) -> int:
+    key = str(Path(path))
+    with _region_lock:
+        cached = _native_sr_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        return int(sf.info(key).samplerate)
+    except Exception:
+        return default_sr
 
 
 def repitch(
@@ -217,6 +235,7 @@ class _RepitchCache:
         self.max_frames = max_frames
         self._entries: OrderedDict[tuple, np.ndarray] = OrderedDict()
         self._bytes = 0
+        self._lock = threading.Lock()
 
     def get(
         self,
@@ -227,21 +246,29 @@ class _RepitchCache:
         """Return a read-only view of the first ``n_frames`` rendered frames for ``key``."""
         if n_frames > self.max_frames:
             return render(n_frames)
-        cached = self._entries.get(key)
-        if cached is not None and len(cached) >= n_frames:
-            self._entries.move_to_end(key)
-            return cached[:n_frames]
-        grown = render(n_frames if cached is None else min(max(n_frames, 2 * len(cached)), self.max_frames))
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached is not None and len(cached) >= n_frames:
+                self._entries.move_to_end(key)
+                return cached[:n_frames]
+            prev_len = 0 if cached is None else len(cached)
+        target_len = n_frames if prev_len == 0 else min(max(n_frames, 2 * prev_len), self.max_frames)
+        grown = render(target_len)
         grown.flags.writeable = False
-        if cached is not None:
-            self._bytes -= cached.nbytes
-        self._entries[key] = grown
-        self._entries.move_to_end(key)
-        self._bytes += grown.nbytes
-        while self._bytes > self.max_bytes and len(self._entries) > 1:
-            _, old = self._entries.popitem(last=False)
-            self._bytes -= old.nbytes
-        return grown[:n_frames]
+        with self._lock:
+            cur = self._entries.get(key)
+            if cur is not None and len(cur) >= len(grown):
+                self._entries.move_to_end(key)
+                return cur[:n_frames]
+            if cur is not None:
+                self._bytes -= cur.nbytes
+            self._entries[key] = grown
+            self._entries.move_to_end(key)
+            self._bytes += grown.nbytes
+            while self._bytes > self.max_bytes and len(self._entries) > 1:
+                _, old = self._entries.popitem(last=False)
+                self._bytes -= old.nbytes
+            return grown[:n_frames]
 
 
 def _audible_frames(src_len: int, ratio: float, n_frames: int, looped: bool) -> int:
@@ -520,6 +547,7 @@ class MultiSampler:
         self._rr: dict[tuple[str, int, int], int] = {}
         self._candidates: dict[tuple[int, int, int], tuple[Zone, ...]] = {}
         self._chains: dict[tuple[int, int, bool], tuple[tuple[Chain, float], ...]] = {}
+        self._state_lock = threading.Lock()
         self._cache = _RepitchCache()
 
     def pick_zone(self, chain: Chain, key: int, vel: int) -> Zone | None:
@@ -527,24 +555,28 @@ class MultiSampler:
         if not chain.zones:
             return None
         ck = (id(chain), key, vel)
-        zones = self._candidates.get(ck)
-        if zones is None:
-            hits = [z for z in chain.zones if z.covers(key, vel)]
-            if not hits:
-                pool = [z for z in chain.zones if z.vels[0] <= vel <= z.vels[1]] or list(chain.zones)
-                nearest = min(abs(z.root - key) for z in pool)
-                hits = [z for z in pool if abs(z.root - key) == nearest]
-            zones = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
-            self._candidates[ck] = zones
-        slot = (chain.name, id(chain), key)
-        idx = self._rr.get(slot, 0)
-        self._rr[slot] = idx + 1
-        return zones[idx % len(zones)]
+        with self._state_lock:
+            zones = self._candidates.get(ck)
+            if zones is None:
+                hits = [z for z in chain.zones if z.covers(key, vel)]
+                if not hits:
+                    pool = [z for z in chain.zones if z.vels[0] <= vel <= z.vels[1]] or list(
+                        chain.zones
+                    )
+                    nearest = min(abs(z.root - key) for z in pool)
+                    hits = [z for z in pool if abs(z.root - key) == nearest]
+                zones = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
+                self._candidates[ck] = zones
+            slot = (chain.name, id(chain), key)
+            idx = self._rr.get(slot, 0)
+            self._rr[slot] = idx + 1
+            return zones[idx % len(zones)]
 
     def _active_chains(self, key: int, vel: int, *, release: bool) -> tuple[tuple[Chain, float], ...]:
-        cached = self._chains.get((key, vel, release))
-        if cached is not None:
-            return cached
+        with self._state_lock:
+            cached = self._chains.get((key, vel, release))
+            if cached is not None:
+                return cached
         out: list[tuple[Chain, float]] = []
         for chain in self.preset.chains:
             if chain.release != release or not chain.covers(key, vel):
@@ -558,14 +590,19 @@ class MultiSampler:
                     gain = float(np.cos(w * np.pi * 0.5))
                 elif re.search(self.xfade[1], chain.name):
                     gain = float(np.sin(w * np.pi * 0.5))
+                else:
+                    continue
             if gain > 0.01:
                 out.append((chain, gain))
-        self._chains[(key, vel, release)] = tuple(out)
-        return self._chains[(key, vel, release)]
+        res = tuple(out)
+        with self._state_lock:
+            self._chains[(key, vel, release)] = res
+        return res
 
     def _render_zone(self, z: Zone, key: float, n_frames: int, *, sustain: bool) -> np.ndarray:
         """Return the audible head (at most ``n_frames``) of a panned zone render, read-only."""
         src = read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate)
+        native_sr = _sample_native_sr(z.path, self.sample_rate)
         ratio = 2.0 ** ((key - z.root + z.detune / 100.0) / 12.0)
         loop: tuple[int, int] | None = None
         if (
@@ -573,8 +610,13 @@ class MultiSampler:
             and z.loop is not None
             and z.start <= z.loop[0] < z.loop[1]
             and (z.end is None or z.loop[1] <= z.end)
+            and len(src) >= 4
         ):
-            loop = (z.loop[0] - z.start, z.loop[1] - z.start)
+            sr_scale = self.sample_rate / native_sr if native_sr > 0 else 1.0
+            l0 = max(0, int(round((z.loop[0] - z.start) * sr_scale)))
+            l1 = min(len(src) - 2, int(round((z.loop[1] - z.start) * sr_scale)))
+            if l1 > l0:
+                loop = (l0, l1)
         m = _audible_frames(len(src), ratio, n_frames, loop is not None)
         return self._cache.get(
             (id(z), ratio, loop),
@@ -647,6 +689,7 @@ class VelocityDrumKit:
         self._rr: dict[tuple[int, tuple[int, int]], int] = {}
         self._matched: dict[tuple[int, int], tuple[Zone, ...]] = {}
         self._scaled: dict[int, np.ndarray] = {}
+        self._state_lock = threading.Lock()
         self._cache = _RepitchCache()
 
     def hit(
@@ -662,25 +705,29 @@ class VelocityDrumKit:
         if not zones:
             return np.zeros((64, 2), dtype=np.float32)
         v = int(np.clip(vel, 1, 127))
-        matched = self._matched.get((pad_note, v))
-        if matched is None:
-            hits = [z for z in zones if z.vels[0] <= v <= z.vels[1]]
-            if not hits:
-                nearest = min(min(abs(v - z.vels[0]), abs(v - z.vels[1])) for z in zones)
-                hits = [
-                    z for z in zones if min(abs(v - z.vels[0]), abs(v - z.vels[1])) == nearest
-                ]
-            matched = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
-            self._matched[(pad_note, v)] = matched
-        slot = (pad_note, matched[0].vels)
-        idx = self._rr.get(slot, 0)
-        self._rr[slot] = idx + 1
-        z = matched[idx % len(matched)]
-
-        src = self._scaled.get(id(z))
+        with self._state_lock:
+            matched = self._matched.get((pad_note, v))
+            if matched is None:
+                hits = [z for z in zones if z.vels[0] <= v <= z.vels[1]]
+                if not hits:
+                    nearest = min(min(abs(v - z.vels[0]), abs(v - z.vels[1])) for z in zones)
+                    hits = [
+                        z for z in zones if min(abs(v - z.vels[0]), abs(v - z.vels[1])) == nearest
+                    ]
+                matched = tuple(sorted(hits, key=lambda z: (z.sel, z.start)))
+                self._matched[(pad_note, v)] = matched
+            slot = (pad_note, matched[0].vels)
+            idx = self._rr.get(slot, 0)
+            self._rr[slot] = idx + 1
+            z = matched[idx % len(matched)]
+            src = self._scaled.get(id(z))
         if src is None:
-            src = read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate) * z.volume
-            self._scaled[id(z)] = src
+            loaded = (
+                read_sample_region(z.path, z.start, z.end, sample_rate=self.sample_rate)
+                * z.volume
+            )
+            with self._state_lock:
+                src = self._scaled.setdefault(id(z), loaded)
         ratio = 2.0 ** ((tune_st + z.detune / 100.0) / 12.0)
         n = max(1, int(len(src) / ratio))
         if max_dur_s is not None:

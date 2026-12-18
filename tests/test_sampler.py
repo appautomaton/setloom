@@ -226,3 +226,46 @@ def test_drum_hits_are_independent_buffers(tmp_path: Path) -> None:
     first[:] = 0.0  # callers may mutate a hit in place
     second = kit.hit(36, 100, max_dur_s=0.2)
     assert float(np.max(np.abs(second[:4000]))) > 0.05
+
+
+def test_xfade_excludes_unmatched_chains_and_scales_sustain_loop_across_sr(tmp_path: Path) -> None:
+    clear_region_cache()
+    packs = tmp_path / "Packs"
+    (packs / "TestPack/Samples").mkdir(parents=True)
+    # 48 kHz sample with a loop near the end of the file, played back at 44.1 kHz.
+    sr_src = 48_000
+    n_src = 24_000  # 0.5 s at 48 kHz -> 22,050 frames at 44.1 kHz (< loop_end=23,500 if unscaled!)
+    t = np.arange(n_src, dtype=np.float32) / sr_src
+    tone = 0.5 * np.sin(2.0 * np.pi * 220.0 * t)
+    sf.write(packs / "TestPack/Samples/soft.wav", np.column_stack([tone, tone]), sr_src)
+    sf.write(packs / "TestPack/Samples/hard.wav", np.column_stack([tone, tone]), sr_src)
+    loud_noise = np.full((n_src, 2), 0.9, dtype=np.float32)
+    sf.write(packs / "TestPack/Samples/staccato.wav", loud_noise, sr_src)
+
+    def _loop_part(name: str) -> str:
+        rel = f"Packs/TestPack/Samples/{name}"
+        return f"""
+        <MultiSamplePart>
+          <KeyRange><Min Value="0"/><Max Value="127"/></KeyRange>
+          <VelocityRange><Min Value="1"/><Max Value="127"/></VelocityRange>
+          <RootKey Value="57"/><Detune Value="0"/><Volume Value="1"/><Pan Value="0"/>
+          <SampleStart Value="0"/><SampleEnd Value="{n_src}"/>
+          <SustainLoop><Start Value="12000"/><End Value="23520"/><Mode Value="1"/></SustainLoop>
+          <SampleRef><FileRef><RelativePath Value="{rel}"/><Path Value=""/></FileRef></SampleRef>
+        </MultiSamplePart>"""
+
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <Ableton>
+      <InstrumentBranchPreset><Name Value="Soft"/>{_loop_part("soft.wav")}</InstrumentBranchPreset>
+      <InstrumentBranchPreset><Name Value="Hard"/>{_loop_part("hard.wav")}</InstrumentBranchPreset>
+      <InstrumentBranchPreset><Name Value="Staccato"/>{_loop_part("staccato.wav")}</InstrumentBranchPreset>
+    </Ableton>"""
+    adg = tmp_path / "multi.adg"
+    adg.write_bytes(gzip.compress(xml.encode()))
+
+    ms = MultiSampler(adg, packs_root=packs, sample_rate=44_100, xfade=(r"^Soft$", r"^Hard$"))
+    note = ms.voice(57, 60, 1.5)
+    # Staccato DC=0.9 chain was excluded (mean stays ~0), and 1.5 s looped tail never drops to 0!
+    assert abs(float(np.mean(note[:44_100]))) < 0.05
+    tail_rms = float(np.sqrt(np.mean(note[int(1.0 * 44_100) : int(1.4 * 44_100)] ** 2)))
+    assert tail_rms > 0.20

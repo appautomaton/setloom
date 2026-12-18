@@ -284,3 +284,27 @@ def test_in_memory_array_and_time_window_offset_without_temp_wav(tmp_path):
     assert not list(tmp_path.glob("*.wav"))
     with pytest.raises(ValueError, match="sample_rate"):
         predict_activations(stereo, model=FakeRunner())
+
+    # Channels-first (2, N) array (as returned by librosa/roformer) folds across axis 0, not time!
+    ch_first = np.ascontiguousarray(stereo.T)
+    assert ch_first.shape == (2, 16 * sr)
+    res_cf = basic_pitch.transcribe_audio(
+        ch_first,
+        out_midi=tmp_path / "cf.mid",
+        model=FakeRunner(),
+        sample_rate=sr,
+        start_s=2.0,
+        end_s=4.0,
+    )
+    assert len(res_cf.notes) >= 1 and all(n.start_s >= 2.0 for n in res_cf.notes)
+
+    # Past-EOF window returns empty notes cleanly without zero-size reduction ValueError.
+    res_empty = basic_pitch.transcribe_audio(
+        ch_first,
+        out_midi=tmp_path / "empty.mid",
+        model=FakeRunner(),
+        sample_rate=sr,
+        start_s=20.0,
+        end_s=22.0,
+    )
+    assert res_empty.notes == ()

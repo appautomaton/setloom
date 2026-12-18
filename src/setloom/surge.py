@@ -16,18 +16,20 @@ Prevents the silent failure modes that break scripted VST3 rendering:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import os
+import re
 import struct
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from setloom.audio import DEFAULT_SAMPLE_RATE
 from setloom.paths import REPO_ROOT, models_dir
 
-DEFAULT_SAMPLE_RATE = 48_000
 _TIME_FX_TYPES = frozenset({"Delay", "Reverb 1", "Reverb 2", "Spring Reverb", "Nimbus"})
+_PHYS_VAL_RE = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(.*)$")
 
 _SURGE_INSTANCE: Any | None = None
 _SURGE_BASE_PRESET: bytes | None = None
@@ -121,14 +123,14 @@ def parse_physical_value(text: str) -> tuple[float, str] | None:
     Canonicalizes ``s`` and ``ms`` both into ``("ms")`` and ``kHz`` / ``Hz`` both
     into ``("hz")`` so cross-range snapping never confuses ``2.5 ms`` with ``2.50 s``.
     """
-    parts = str(text).strip().split()
-    if not parts:
+    m = _PHYS_VAL_RE.match(str(text).strip())
+    if m is None:
         return None
     try:
-        num = float(parts[0])
+        num = float(m.group(1))
     except ValueError:
         return None
-    unit = " ".join(parts[1:]).lower() if len(parts) > 1 else ""
+    unit = " ".join(m.group(2).split()).lower()
     if unit == "s":
         return (num * 1000.0, "ms")
     if unit == "ms":
@@ -179,7 +181,7 @@ def set_surge_param(
         req_parsed: tuple[float, str] | None = None
         if isinstance(value, str):
             req_parsed = parse_physical_value(value)
-        elif isinstance(value, (int, float)):
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
             req_parsed = (float(value), "ms" if is_time else "")
 
         if req_parsed is not None:
@@ -217,7 +219,7 @@ def set_surge_param(
 
     setattr(synth, name, value)
     actual = str(param.string_value)
-    if verify and isinstance(value, (int, float)):
+    if verify and isinstance(value, (int, float)) and not isinstance(value, bool):
         ap = parse_physical_value(actual)
         if ap is not None:
             tol = max(3.0, abs(float(value)) * 0.08)
@@ -229,11 +231,37 @@ def set_surge_param(
 
 
 def _apply_preset_to_instance(synth: Any, vp: bytes, sr: int) -> None:
+    reset_midi = [(bytes([0xE0, 0x00, 0x40]), 0.0), (bytes([0xB0, 123, 0]), 0.0)]
     synth.reset()
     synth.preset_data = vp
-    _ = synth([], duration=0.15, sample_rate=sr, reset=False)
+    _ = synth(reset_midi, duration=0.15, sample_rate=sr, reset=False)
     synth.preset_data = vp
-    _ = synth([], duration=0.15, sample_rate=sr, reset=False)
+    _ = synth(reset_midi, duration=0.15, sample_rate=sr, reset=False)
+
+
+def _mirror_param_targets(
+    key: str,
+    synth: Any,
+    explicit_keys: set[str] | Mapping[str, Any],
+    *,
+    scene_mode: str,
+    a_filter_cfg: str,
+    b_filter_cfg: str,
+) -> list[str]:
+    targets: list[str] = []
+    if a_filter_cfg in ("Stereo", "Wide") and key.startswith("a_filter_1_"):
+        k2 = key.replace("a_filter_1_", "a_filter_2_", 1)
+        if k2 not in explicit_keys and k2 in synth.parameters:
+            targets.append(k2)
+    if scene_mode == "Dual" and key.startswith("a_"):
+        kb = "b_" + key[2:]
+        if kb not in explicit_keys and kb in synth.parameters:
+            targets.append(kb)
+        if b_filter_cfg in ("Stereo", "Wide") and key.startswith("a_filter_1_"):
+            kb2 = key.replace("a_filter_1_", "b_filter_2_", 1)
+            if kb2 not in explicit_keys and kb2 in synth.parameters:
+                targets.append(kb2)
+    return targets
 
 
 def load_surge_patch(
@@ -245,6 +273,7 @@ def load_surge_patch(
     force_single_scene: bool = False,
     force_filter_cfg: str | None = None,
     static_params: Mapping[str, Any] | None = None,
+    required_params: Iterable[str] | None = None,
     verify_params: bool = True,
     fresh_instance: bool = False,
     data_dir: str | Path | None = None,
@@ -264,8 +293,9 @@ def load_surge_patch(
     _apply_preset_to_instance(synth, vp, sr)
 
     # Self-heal Pedalboard's cached VST3 parameter dict if an earlier patch changed osc model.
-    if static_params and not fresh_instance:
-        if any(k not in synth.parameters for k in static_params):
+    needed = set(static_params or ()) | set(required_params or ())
+    if needed and not fresh_instance:
+        if any(k not in synth.parameters for k in needed):
             synth = get_surge(fresh=True, vst3=Path(vst3_path) if vst3_path else None)
             assert _SURGE_BASE_PRESET is not None
             vp = wrap_fxp_as_vstpreset(fxp_path, _SURGE_BASE_PRESET)
@@ -291,28 +321,41 @@ def load_surge_patch(
         set_surge_param(synth, "scene_mode", "Single")
     if force_filter_cfg is not None:
         set_surge_param(synth, "a_filter_configuration", force_filter_cfg)
-
-    scene_mode = str(synth.parameters["scene_mode"].string_value)
-    filter_cfg = str(synth.parameters["a_filter_configuration"].string_value)
+        if "b_filter_configuration" in synth.parameters:
+            set_surge_param(synth, "b_filter_configuration", force_filter_cfg)
 
     applied: dict[str, str] = {}
     if static_params:
+        explicit = set(static_params)
         for k, v in static_params.items():
             applied[k] = set_surge_param(synth, k, v, verify=verify_params)
-            if filter_cfg in ("Stereo", "Wide") and k.startswith("a_filter_1_"):
-                k2 = k.replace("a_filter_1_", "a_filter_2_", 1)
-                if k2 in synth.parameters:
-                    applied[k2] = set_surge_param(synth, k2, v, verify=verify_params)
-            if scene_mode == "Dual" and k.startswith("a_"):
-                kb = "b_" + k[2:]
-                if kb in synth.parameters:
-                    applied[kb] = set_surge_param(synth, kb, v, verify=verify_params)
+            scene_mode = str(synth.parameters["scene_mode"].string_value)
+            a_fcfg = str(synth.parameters["a_filter_configuration"].string_value)
+            b_fcfg = (
+                str(synth.parameters["b_filter_configuration"].string_value)
+                if "b_filter_configuration" in synth.parameters
+                else a_fcfg
+            )
+            for mk in _mirror_param_targets(
+                k,
+                synth,
+                explicit,
+                scene_mode=scene_mode,
+                a_filter_cfg=a_fcfg,
+                b_filter_cfg=b_fcfg,
+            ):
+                applied[mk] = set_surge_param(synth, mk, v, verify=verify_params)
         _ = synth([], duration=0.02, sample_rate=sr, reset=False)
 
     info = {
         "patch": str(fxp_rel_path),
         "scene_mode": str(synth.parameters["scene_mode"].string_value),
         "filter_cfg": str(synth.parameters["a_filter_configuration"].string_value),
+        "b_filter_cfg": (
+            str(synth.parameters["b_filter_configuration"].string_value)
+            if "b_filter_configuration" in synth.parameters
+            else str(synth.parameters["a_filter_configuration"].string_value)
+        ),
         "a_octave": str(synth.parameters["a_octave"].string_value),
         "a_osc_octaves": [
             str(synth.parameters[f"a_osc_{i}_octave"].string_value) for i in (1, 2, 3)
@@ -332,16 +375,26 @@ def probe_surge_patch(
     dur_s: float = 0.25,
 ) -> dict[str, Any]:
     """Trigger one probe note and measure actual peak frequencies, RMS, and 50% attack time."""
-    ev = [(bytes([0x90, midi_note, 105]), 0.0), (bytes([0x80, midi_note, 0]), dur_s)]
+    if dur_s <= 0.0:
+        raise ValueError("dur_s must be positive")
+    ev = [
+        (bytes([0xE0, 0x00, 0x40]), 0.0),
+        (bytes([0x90, midi_note, 105]), 0.0),
+        (bytes([0x80, midi_note, 0]), dur_s),
+    ]
     raw = synth(ev, duration=dur_s + 0.15, sample_rate=sr, reset=False).T.astype(np.float32)
     mono = 0.5 * (raw[:, 0] + raw[:, 1])
+    end_idx = max(1, min(len(mono), int(round(dur_s * sr))))
     pk = float(np.max(np.abs(mono)))
-    rms = float(np.sqrt(np.mean(mono[: int(dur_s * sr)] ** 2)))
+    rms = float(np.sqrt(np.mean(mono[:end_idx] ** 2)))
     above = np.where(np.abs(mono) >= 0.5 * pk)[0] if pk > 1e-6 else np.array([])
     atk_ms = float(above[0] / sr * 1000.0) if len(above) else -1.0
-    _ = synth([], duration=0.25, sample_rate=sr, reset=False)
+    _ = synth([(bytes([0xB0, 123, 0]), 0.0)], duration=0.25, sample_rate=sr, reset=False)
 
-    seg = mono[int(0.015 * sr) : int(dur_s * sr)]
+    start_idx = min(int(0.015 * sr), max(0, end_idx - 16))
+    seg = mono[start_idx:end_idx]
+    if len(seg) == 0:
+        seg = mono[:1]
     spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg)), n=65536))
     freqs = np.fft.rfftfreq(65536, 1.0 / sr)
     peaks: list[tuple[float, float]] = []
@@ -388,10 +441,14 @@ def render_surge_window(
     min_dur_s: float = 0.02,
     verify_params: bool = True,
     fresh_instance: bool = False,
+    data_dir: str | Path | None = None,
+    vst3_path: str | Path | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Render ``(start_s, end_s, pitch, vel)`` MIDI notes over ``[win_start_s, win_end_s]``."""
     if win_end_s <= win_start_s:
         raise ValueError("win_end_s must exceed win_start_s")
+    if block_s <= 0:
+        raise ValueError("block_s must be positive")
     synth, info = load_surge_patch(
         fxp_rel_path,
         sr=sr,
@@ -400,11 +457,15 @@ def render_surge_window(
         force_single_scene=force_single_scene,
         force_filter_cfg=force_filter_cfg,
         static_params=static_params,
+        required_params=tuple(automation or ()),
         verify_params=verify_params,
         fresh_instance=fresh_instance,
+        data_dir=data_dir,
+        vst3_path=vst3_path,
     )
     scene_mode = info["scene_mode"]
-    filter_cfg = info["filter_cfg"]
+    a_fcfg = info["filter_cfg"]
+    b_fcfg = info["b_filter_cfg"]
 
     render_start = win_start_s - pre_context_s
     render_end = win_end_s
@@ -431,42 +492,57 @@ def render_surge_window(
         return np.zeros((out_frames, 2), dtype=np.float32), info
 
     if not automation and pitch_bend_fn is None:
-        rel_msgs = [(msg, float(t - render_start)) for t, msg in events]
+        max_rel = max(0.0, total_dur - 0.5 / sr)
+        rel_msgs = [(msg, min(max_rel, max(0.0, float(t - render_start)))) for t, msg in events]
         raw = synth(rel_msgs, duration=total_dur, sample_rate=sr, reset=False)
         audio = raw.T.astype(np.float32)
     else:
-        n_blocks = int(np.ceil(total_dur / block_s))
+        total_frames = max(1, int(round(total_dur * sr)))
+        n_blocks = max(1, int(np.ceil(total_dur / block_s)))
         chunks: list[np.ndarray] = []
         ev_idx = 0
         n_ev = len(events)
         for bi in range(n_blocks):
-            b0 = render_start + bi * block_s
-            b1 = min(render_end, b0 + block_s)
-            bdur = b1 - b0
-            if bdur <= 1e-5:
-                break
+            f0 = int(round(bi * block_s * sr))
+            f1 = (
+                total_frames
+                if bi == n_blocks - 1
+                else min(total_frames, int(round((bi + 1) * block_s * sr)))
+            )
+            if f1 <= f0:
+                continue
+            is_last = f1 >= total_frames
+            b0 = render_start + f0 / sr
+            b1 = render_start + f1 / sr
+            bdur = (f1 - f0) / sr
             t_mid = 0.5 * (b0 + b1)
             if automation:
                 for k, fn in automation.items():
                     val = fn(t_mid)
                     set_surge_param(synth, k, val, verify=False)
-                    if filter_cfg in ("Stereo", "Wide") and k.startswith("a_filter_1_"):
-                        k2 = k.replace("a_filter_1_", "a_filter_2_", 1)
-                        if k2 in synth.parameters:
-                            set_surge_param(synth, k2, val, verify=False)
-                    if scene_mode == "Dual" and k.startswith("a_"):
-                        kb = "b_" + k[2:]
-                        if kb in synth.parameters:
-                            set_surge_param(synth, kb, val, verify=False)
+                    for mk in _mirror_param_targets(
+                        k,
+                        synth,
+                        automation,
+                        scene_mode=scene_mode,
+                        a_filter_cfg=a_fcfg,
+                        b_filter_cfg=b_fcfg,
+                    ):
+                        set_surge_param(synth, mk, val, verify=False)
             b_msgs: list[tuple[bytes, float]] = []
             if pitch_bend_fn is not None:
                 pb_norm = float(np.clip(pitch_bend_fn(t_mid), -1.0, 1.0))
                 pb_val = int(np.clip(round((pb_norm + 1.0) * 8191.5), 0, 16383))
                 b_msgs.append((bytes([0xE0, pb_val & 0x7F, (pb_val >> 7) & 0x7F]), 0.0))
-            while ev_idx < n_ev and events[ev_idx][0] < b1:
+            max_rel = max(0.0, bdur - 0.5 / sr)
+            while ev_idx < n_ev and (
+                events[ev_idx][0] < b1 or (is_last and events[ev_idx][0] <= render_end + 1e-9)
+            ):
                 t_e, msg = events[ev_idx]
-                b_msgs.append((msg, max(0.0, float(t_e - b0))))
+                b_msgs.append((msg, min(max_rel, max(0.0, float(t_e - b0)))))
                 ev_idx += 1
+            if is_last and pitch_bend_fn is not None:
+                b_msgs.append((bytes([0xE0, 0x00, 0x40]), max_rel))
             blk = synth(b_msgs, duration=bdur, sample_rate=sr, reset=False)
             chunks.append(blk.T.astype(np.float32))
         audio = np.concatenate(chunks, axis=0) if chunks else np.zeros((0, 2), dtype=np.float32)
@@ -495,21 +571,27 @@ def render_surge_segments(
     if not notes:
         return out, {"patch": str(fxp_rel_path), "spans": 0}
     dur_tot = n_frames / sr
+    dur_scale = float(kwargs.get("dur_scale", 1.0))
+    min_dur_s = float(kwargs.get("min_dur_s", 0.02))
+
+    def _eff_end(note: tuple[float, float, int, int]) -> float:
+        return note[0] + max(min_dur_s, (note[1] - note[0]) * dur_scale)
+
     notes_s = sorted(notes, key=lambda x: x[0])
     spans: list[list[tuple[float, float, int, int]]] = [[notes_s[0]]]
-    cur_end = notes_s[0][1]
+    cur_end = _eff_end(notes_s[0])
     for n in notes_s[1:]:
         if n[0] - cur_end > gap_split_s:
             spans.append([n])
-            cur_end = n[1]
+            cur_end = _eff_end(n)
         else:
             spans[-1].append(n)
-            cur_end = max(cur_end, n[1])
+            cur_end = max(cur_end, _eff_end(n))
 
     last_info: dict[str, Any] = {"patch": str(fxp_rel_path)}
     for idx, sp in enumerate(spans):
         w0 = max(0.0, sp[0][0] - 0.10)
-        w1 = min(dur_tot, max(n[1] for n in sp) + tail_s)
+        w1 = min(dur_tot, max(_eff_end(n) for n in sp) + tail_s)
         if w1 <= w0 + 1e-4:
             continue
         kw = dict(kwargs)

@@ -2,7 +2,7 @@
 """44.1 kHz single-period TD-PSOLA vocal tuning, expressive humanization, and phrase caching.
 
 Complements ``setloom.formants`` (vowel stretchability, articulation-locked pitch
-snapping, and 8-class performance auditing) with waveform-domain glottal-pulse
+snapping, and 9-class performance auditing) with waveform-domain glottal-pulse
 resynthesis that preserves natural vocal-fold micro-texture at full studio sample
 rates without additive-oscillator buzz, paired with a content-addressed phrase
 cache that keeps iterative vocal tuning in memory until VBR preview encoding.

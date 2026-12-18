@@ -40,12 +40,24 @@ def encode_listening_clip(
     start: float,
     duration: float = DEFAULT_CLIP_SECONDS,
     mono: bool = False,
+    sample_rate: int = 24_000,
+    bitrate: str | None = None,
 ) -> Path:
     """Export one short listening window, without cover art, metadata or gain changes."""
     if not math.isfinite(start) or start < 0:
         raise ValueError("start must be a nonnegative time in seconds")
     if not 0 < duration <= MAX_CLIP_SECONDS:
         raise ValueError(f"duration must be positive and at most {MAX_CLIP_SECONDS:g} seconds")
+    if sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+    eff_bitrate = bitrate if bitrate is not None else ("64k" if mono else "96k")
+    kbps_num = 96.0
+    if eff_bitrate.lower().endswith("k"):
+        try:
+            kbps_num = max(96.0, float(eff_bitrate[:-1]))
+        except ValueError as exc:
+            raise ValueError(f"Invalid bitrate {eff_bitrate!r}; expected e.g. '96k' or '128k'") from exc
+    max_bytes = int(math.ceil(MAX_CLIP_BYTES * (kbps_num / 96.0)))
     src = Path(source).resolve(strict=True)
     dst = Path(target)
     suffix = dst.suffix.lower()
@@ -82,19 +94,19 @@ def encode_listening_clip(
                 "-1",
                 "-vn",
                 "-ar",
-                "24000",
+                str(int(sample_rate)),
                 "-ac",
                 "1" if mono else "2",
                 "-c:a",
                 "libmp3lame" if suffix == ".mp3" else "aac",
                 "-b:a",
-                "64k" if mono else "96k",
+                eff_bitrate,
                 str(pending),
             ],
             check=True,
         )
         # A seek past EOF can exit successfully with a header-only container.
-        if not 0 < pending.stat().st_size <= MAX_CLIP_BYTES:
+        if not 0 < pending.stat().st_size <= max_bytes:
             raise ValueError("Empty or oversized listening clip")
         probe = subprocess.run(
             [
@@ -193,7 +205,10 @@ def _populate_preview_cache(encoded_file: Path, fingerprint: str, suffix: str) -
     try:
         cached.parent.mkdir(parents=True, exist_ok=True)
         pending.unlink(missing_ok=True)
-        os.link(encoded_file, pending)
+        try:
+            os.link(encoded_file, pending)
+        except OSError:
+            shutil.copy2(encoded_file, pending)
         pending.replace(cached)
     except OSError:
         pass

@@ -165,7 +165,7 @@ def render_scsynth_nrt(
 
         grouped: dict[float, list[object]] = {}
         for ts, msg in sorted(shifted_messages, key=lambda item: item[0]):
-            grouped.setdefault(round(float(ts), 4), []).append(msg)
+            grouped.setdefault(max(0.0, round(float(ts), 4)), []).append(msg)
 
         if 0.0 in grouped:
             init_msgs.extend(grouped.pop(0.0))  # type: ignore[arg-type]

@@ -104,15 +104,18 @@ def fuse_recall_first(
         while i < len(group):
             anchor, head = group[i][0].start_s, group[i][0]
             end, vel, conf, srcs = head.end_s, head.velocity, head.confidence, {group[i][1]}
+            bends = head.pitch_bends
             j = i + 1
             while j < len(group) and group[j][0].start_s - anchor <= prm["tol_merge"]:
                 other, tag = group[j]
                 end = max(end, other.end_s)
                 vel = max(vel, other.velocity)
                 conf = max(conf, other.confidence)
+                if bends is None and other.pitch_bends is not None:
+                    bends = other.pitch_bends
                 srcs.add(tag)
                 j += 1
-            merged.append((TranscribedNote(anchor, end, pitch, vel, conf), srcs))
+            merged.append((TranscribedNote(anchor, end, pitch, vel, conf, bends), srcs))
             i = j
 
     # 2) Cross-support flag + chord-coordination anchors (cluster on the FIRST start so a
@@ -151,7 +154,9 @@ def fuse_recall_first(
             continue
         snapped = anchors.get(note.start_s, note.start_s)
         start = snapped if snapped < note.end_s else note.start_s
-        snapped_note = TranscribedNote(start, note.end_s, note.pitch, note.velocity, note.confidence)
+        snapped_note = TranscribedNote(
+            start, note.end_s, note.pitch, note.velocity, note.confidence, note.pitch_bends
+        )
         kept.append((snapped_note, support, cross))
 
     # 4) Octave-ghost suppression: drop the UPPER note of an overlapping p / p+12 pair only

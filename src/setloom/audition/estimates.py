@@ -47,7 +47,7 @@ def build_estimate_page(
         gain_db = float(report.get("output_gain_db", 0.0))
         mix_gain = (
             min(1.0, 10.0 ** (gain_db / 20.0))
-            if report.get("format") == "mp3" and gain_db < 0.0
+            if report.get("format") in ("mp3", "flac") and gain_db < 0.0
             else 1.0
         )
     routes = routes or {}

@@ -206,7 +206,12 @@ def _load_mono_22k(
             raise ValueError("sample_rate > 0 is required when audio is a numpy array")
         arr = np.asarray(audio_source, dtype=np.float32)
         if arr.ndim == 2:
-            arr = np.mean(arr, axis=1, dtype=np.float32)
+            if arr.shape[0] <= 8 < arr.shape[1]:
+                arr = np.mean(arr, axis=0, dtype=np.float32)
+            elif arr.shape[1] <= 8:
+                arr = np.mean(arr, axis=1, dtype=np.float32)
+            else:
+                raise ValueError(f"ambiguous 2D audio shape {arr.shape}; expected <= 8 channels")
         elif arr.ndim != 1:
             raise ValueError(f"audio array must be 1D or 2D, got shape {arr.shape}")
         i0 = int(round(start_s * sample_rate))
@@ -237,6 +242,8 @@ def _read_audio_windows(
         audio_source, sample_rate=sample_rate, start_s=start_s, end_s=end_s
     )
     original_length = int(audio.shape[0])
+    if original_length == 0:
+        return [], 0
     overlap_len = DEFAULT_OVERLAPPING_FRAMES * FFT_HOP
     hop_size = AUDIO_N_SAMPLES - overlap_len
     padded = np.concatenate(
@@ -316,6 +323,8 @@ def _frequency_bounds(
 
 
 def _inferred_onsets(onsets: np.ndarray, frames: np.ndarray, n_diff: int = 2) -> np.ndarray:
+    if onsets.shape[0] == 0:
+        return onsets
     diffs = []
     for offset in range(1, n_diff + 1):
         prefixed = np.concatenate([np.zeros((offset, frames.shape[1])), frames])
@@ -432,6 +441,8 @@ def _decode_notes(
     request: TranscriptionRequest,
 ) -> tuple[TranscribedNote, ...]:
     frames = model_output["note"]
+    if frames.shape[0] == 0:
+        return ()
     onsets = model_output["onset"]
     min_note_frames = int(
         round(request.minimum_note_length_ms / 1000.0 * (AUDIO_SAMPLE_RATE / FFT_HOP))

@@ -23,7 +23,10 @@ normalization so chunk seams cancel exactly.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+os.environ.setdefault("MLX_ENABLE_TF32", "0")
 
 import mlx.core as mx
 import numpy as np
@@ -110,8 +113,9 @@ def separate(
     Pass ``target_stems`` to evaluate only the requested mask heads and iSTFTs,
     skipping unused heads in dense 53-stem checkpoints.
     """
-    mx.set_cache_limit(512 * 1024 * 1024)
-    mx.set_memory_limit(24 * 1024 * 1024 * 1024)
+    if mx.metal.is_available():
+        mx.set_cache_limit(512 * 1024 * 1024)
+        mx.set_memory_limit(24 * 1024 * 1024 * 1024)
 
     if target_stems is not None:
         name_to_idx = {n: idx for idx, n in enumerate(names)}

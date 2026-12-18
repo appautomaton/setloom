@@ -605,12 +605,14 @@ def build_studio_page(
         notes = None
         if part.midi:
             midi_file = _local_file(root_path, part.midi)
+            _maybe_export(part.midi)
             notes = midi_notes_projection(midi_file, grid_origin_s=midi_offset_s)
             score_entry: dict[str, Any] = {
                 "id": part.id,
                 "name": part.name,
                 "kind": part_kind,
                 "color": part.color,
+                "midi": part.midi,
                 "notes": notes,
             }
             if part.guide:

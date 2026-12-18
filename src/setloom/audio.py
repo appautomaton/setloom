@@ -137,12 +137,15 @@ def write_audio(
 
 
 def match_length(audio: np.ndarray, length: int) -> np.ndarray:
-    if len(audio) == length:
-        return audio
-    if len(audio) > length:
-        return audio[:length]
-    pad = np.zeros((length - len(audio), audio.shape[1]), dtype=np.float32)
-    return np.vstack([audio, pad])
+    arr = np.asarray(audio, dtype=np.float32)
+    if len(arr) == length:
+        return arr
+    if len(arr) > length:
+        return arr[:length]
+    if arr.ndim == 1:
+        return np.concatenate([arr, np.zeros((length - len(arr),), dtype=np.float32)])
+    pad = np.zeros((length - len(arr), arr.shape[1]), dtype=np.float32)
+    return np.vstack([arr, pad])
 
 
 def peak_dbfs(audio: np.ndarray) -> float:
@@ -156,8 +159,22 @@ def normalize_peak(audio: np.ndarray, *, target_dbfs: float = -1.0) -> np.ndarra
 
 
 def integrated_lufs(audio: np.ndarray, *, sample_rate: int = DEFAULT_SAMPLE_RATE) -> float:
+    if sample_rate <= 0:
+        raise ValueError("sample_rate must be positive")
+    arr = np.asarray(audio, dtype=np.float32)
+    if len(arr) == 0:
+        return -math.inf
+    min_frames = int(math.ceil(0.4 * sample_rate)) + 1
+    if len(arr) < min_frames:
+        # Pad short diagnostic snippets symmetrically via tiled energy or raise?
+        # BS.1770 uses 400 ms gating blocks; sub-block silence is below gate (-inf),
+        # while active sub-block snippets evaluate cleanly when zero-padded to one block.
+        if float(np.max(np.abs(arr))) == 0.0:
+            return -math.inf
+        repeats = int(math.ceil(min_frames / len(arr)))
+        arr = np.tile(arr, (repeats, 1) if arr.ndim == 2 else repeats)[:min_frames]
     meter = pyln.Meter(sample_rate)
-    return float(meter.integrated_loudness(np.asarray(audio, dtype=np.float32)))
+    return float(meter.integrated_loudness(arr))
 
 
 def file_digest(path: str | Path) -> str:
@@ -339,6 +356,10 @@ def normalize_lufs(
     peak_ceiling_dbfs: float = -1.0,
 ) -> np.ndarray:
     current = integrated_lufs(audio, sample_rate=sample_rate)
+    if current == -math.inf:
+        return np.asarray(audio, dtype=np.float32).copy()
+    if not math.isfinite(current):
+        raise ValueError("audio loudness must be finite or below the meter's gate")
     normalized = gain_db(audio, target_lufs - current)
     if peak_dbfs(normalized) > peak_ceiling_dbfs:
         normalized = normalize_peak(normalized, target_dbfs=peak_ceiling_dbfs)
@@ -348,7 +369,11 @@ def normalize_lufs(
 def true_peak_amp(audio: np.ndarray, *, oversample: int = 4) -> np.ndarray:
     """Per-frame peak magnitude across channels, estimated by polyphase upsampling."""
     y = np.asarray(audio, dtype=np.float32)
+    if y.ndim == 1:
+        y = y[:, None]
     n = y.shape[0]
+    if n == 0:
+        return np.zeros((0,), dtype=np.float32)
     up = signal.resample_poly(y, oversample, 1, axis=0)[: n * oversample]
     return np.abs(up).max(axis=1).reshape(n, oversample).max(axis=1)
 
@@ -369,7 +394,11 @@ def limit_peak(
     """
     from scipy.ndimage import minimum_filter1d, uniform_filter1d
 
-    y = np.asarray(audio, dtype=np.float32)
+    raw = np.asarray(audio, dtype=np.float32)
+    is_1d = raw.ndim == 1
+    y = raw[:, None] if is_1d else raw
+    if len(y) == 0:
+        return raw.copy()
     ceiling = db_to_gain(ceiling_dbfs)
     amp = true_peak_amp(y) if true_peak else np.max(np.abs(y), axis=1)
     desired = np.minimum(1.0, ceiling / (amp + 1e-12))
@@ -383,7 +412,7 @@ def limit_peak(
         output_peak = float(np.max(true_peak_amp(limited)))
         if output_peak > ceiling:
             limited *= ceiling / output_peak
-    return limited
+    return limited[:, 0] if is_1d else limited
 
 
 def master(

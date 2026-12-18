@@ -117,9 +117,11 @@ unchanged backing assets via hardlinks, and remove superseded reproducible scrat
 ### Short listening clips
 
 Use `setloom audition clip input.flac --start 42 --duration 2 --mono --out tmp/study/check.mp3`
-to inspect one gesture. The command writes a 24 kHz MP3 or M4A to disk and prints
-only the time range, size and path. It defaults to three seconds and limits each
-file to five seconds and 64 KiB. Omit `--mono` when judging stereo placement.
+to inspect one gesture (`--sample-rate 48000 --bitrate 128k` without `--mono` for
+stereo full-air checks up to 5 s, or `ffmpeg -ss <start> -t <secs> -i <src> -ac 2 -ar 48000 -b:a 128k`
+for longer excerpts inside a disposable `audio-inspect` subagent). By default the command
+writes a 24 kHz MP3 or M4A to disk, defaults to three seconds, and limits each file
+proportionally from the 64 KiB (96 kb/s) baseline.
 
 Keep decoded audio and full renders local. Send one short compressed excerpt at
 a time through an audio-capable tool. Audio input limits can apply across clips,
@@ -287,7 +289,7 @@ offer these separate paths in the shared `uv` environment:
 | --- | --- | --- |
 | `transcribe --engine basic-pitch` | `transcription` | Native MLX GPU FP32 note candidates and pitch bends on Apple Silicon (`--start`/`--end` windowing directly on `.mp3` files, plus in-memory `np.ndarray` + `sample_rate` in Python). No sustain pedal. |
 | `transcribe --engine muscriptor` | `transcription` | Native MLX GPU FP16 stem-conditioned multi-instrument and drum note candidates (`MT3_FULL_PLUS` groups auto-inferred from BS-RoFormer stem names, `--instruments`, `--grid-origin` onset-lag alignment, stem-audio velocity recovery); no pitch bends or pedal, CC BY-NC 4.0 local weights. |
-| `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only. T7 calls Kong directly to retain pedal. |
+| `transcribe --engine kong` | `kong` | Piano note candidates; the CLI exports notes only (call the Python API directly to retain sustain pedal). |
 | `transcribe --engine fusion` | `kong`, `transcription` | Experimental note fusion; merges nearby attacks and suppresses suspected octave artifacts. Candidates require independent timing and pitch review. |
 | `separate audio --out directory` | `anatomy` | Native MLX separation with `53stem` (default) or `6stem`. Writes MP3 directly from memory. |
 
@@ -353,7 +355,7 @@ envelope and stereo position before assigning independent parts.
 To build an offline index, place a listening copy of the reference inside
 the output directory and run `setloom audition estimates` (or call
 `build_estimate_page` from Python). When `--mix-gain` / `mix_gain` is omitted
-on an MP3 separation run, Reference is attenuated by `output_gain_db` so it
+on an MP3 or FLAC separation run, Reference is attenuated by `output_gain_db` so it
 plays at the same level as the separated stems. Pass `--mix-gain 1` if you
 supply an already loudness-matched preview. Add inferred routes as the
 arrangement develops. An empty mapping leaves every selection open.
@@ -377,7 +379,7 @@ build_estimate_page(
 ```
 
 Model loading and inference run one at a time per machine. Separation, Basic
-Pitch, MuScriptor, Kong and torchfcpe entry points hold `setloom.gpu.exclusive_gpu`,
+Pitch, MuScriptor, and Kong entry points hold `setloom.gpu.exclusive_gpu`,
 the same file lock (`~/.cache/skiaphon/model.lock`, overridable with
 `SETLOOM_GPU_LOCK`) that the `mlx-speech` bridge holds, so a second model process
 waits instead of competing for unified memory. Parallelize CPU work only, such as
@@ -434,12 +436,11 @@ dedicated matrix-multiplication units, MLX can otherwise use reduced-precision
 arithmetic for FP32 convolutions and matrix multiplication; FP32 tensor storage alone does not
 guarantee FP32 computation. See the official
 [MLX numerical precision documentation](https://ml-explore.github.io/mlx/build/html/usage/precision.html).
-The native runner sets the flag before its lazy MLX import when it is unset.
-The anatomy pipeline sets it before separation when transcription is requested.
-It rejects an explicitly conflicting flag, or an MLX import that already
-occurred without the flag. For Python scripts and notebooks that use other
-MLX packages, launch a fresh process with the flag set, for example
-`MLX_ENABLE_TF32=0 uv run --no-sync python analysis.py`.
+The native runner, RoFormer separator, and MuScriptor runner all set the flag
+before importing MLX when it is unset, and Basic Pitch rejects an explicitly
+conflicting flag or an earlier third-party MLX import that occurred without it.
+For standalone Python scripts and notebooks that import `mlx.core` directly
+before Setloom, launch with `MLX_ENABLE_TF32=0 uv run --no-sync python analysis.py`.
 
 For runtime or conversion changes, use
 [`validate_basic_pitch_mlx.py`](../scripts/validate_basic_pitch_mlx.py) and

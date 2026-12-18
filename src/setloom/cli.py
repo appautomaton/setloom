@@ -111,7 +111,13 @@ def _cmd_audition_clip(args: argparse.Namespace) -> int:
     duration = DEFAULT_CLIP_SECONDS if args.duration is None else args.duration
     try:
         path = encode_listening_clip(
-            args.audio, args.out, start=args.start, duration=duration, mono=args.mono
+            args.audio,
+            args.out,
+            start=args.start,
+            duration=duration,
+            mono=args.mono,
+            sample_rate=args.sample_rate,
+            bitrate=args.bitrate,
         )
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"audition clip failed: {exc}", file=sys.stderr)
@@ -337,6 +343,9 @@ def _transcribe_with_engine(args: argparse.Namespace):
         events_path = write_muscriptor_events_json(ms_notes, args.events) if args.events else None
         return ms_notes, midi_path, events_path
 
+    if args.start != 0.0 or args.end is not None:
+        raise ValueError("--start and --end are supported for basic-pitch and muscriptor only")
+
     from setloom.transcription import write_note_events_json, write_transcription_midi
     from setloom.transcription.kong import transcribe_kong
 
@@ -350,20 +359,36 @@ def _transcribe_with_engine(args: argparse.Namespace):
         from setloom.transcription import TranscriptionRequest, transcribe_audio
         from setloom.transcription.fusion import fuse_recall_first
 
-        scratch_root = Path("tmp/transcription")
-        scratch_root.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(prefix="fusion-", dir=scratch_root) as scratch:
+        with TemporaryDirectory(prefix="setloom-fusion-") as scratch:
             bp = transcribe_audio(
                 TranscriptionRequest(
                     audio=args.audio,
                     out_midi=Path(scratch) / "basic-pitch.mid",
                     model_path=args.model_path,
                     model_root=args.model_root,
+                    onset_threshold=args.onset_threshold,
+                    frame_threshold=args.frame_threshold,
+                    minimum_note_length_ms=args.min_note_ms,
+                    minimum_frequency=args.min_frequency,
+                    maximum_frequency=args.max_frequency,
+                    midi_tempo=args.bpm,
+                    channel=args.channel,
+                    melodia=not args.no_melodia,
+                    infer_onsets=not args.no_infer_onsets,
+                    energy_tol=args.energy_tol,
+                    include_pitch_bends=not args.no_pitch_bends,
+                    multiple_pitch_bends=args.multiple_pitch_bends,
                 )
             )
         notes = fuse_recall_first(kong_notes, bp.notes)
 
-    midi_path = write_transcription_midi(notes, args.out, bpm=args.bpm, channel=args.channel)
+    midi_path = write_transcription_midi(
+        notes,
+        args.out,
+        bpm=args.bpm,
+        channel=args.channel,
+        multiple_pitch_bends=args.multiple_pitch_bends,
+    )
     events_path = write_note_events_json(notes, args.events) if args.events else None
     return notes, midi_path, events_path
 
@@ -583,6 +608,16 @@ def build_parser() -> argparse.ArgumentParser:
     clip.add_argument("--start", type=float, required=True, help="start in file seconds")
     clip.add_argument("--duration", type=float, help="seconds (default 3, max 5)")
     clip.add_argument("--mono", action="store_true", help="64 kb/s mono instead of 96 kb/s stereo")
+    clip.add_argument(
+        "--sample-rate",
+        type=int,
+        default=24_000,
+        help="clip sample rate in Hz (default 24000; pass 48000 for full-air stereo checks)",
+    )
+    clip.add_argument(
+        "--bitrate",
+        help="override target audio bitrate (e.g. 128k for stereo blind checks)",
+    )
     clip.add_argument("--out", type=Path, required=True, help="output .mp3 or .m4a")
     clip.set_defaults(func=_cmd_audition_clip)
     p_aud_build = aud_sub.add_parser(

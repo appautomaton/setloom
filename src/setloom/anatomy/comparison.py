@@ -248,16 +248,18 @@ def groove_grid(
         raise ValueError("grid_origin_s and start_s must be finite")
     if (
         not isinstance(beats_per_bar, int)
+        or isinstance(beats_per_bar, bool)
         or beats_per_bar < 1
         or not isinstance(subdivisions, int)
+        or isinstance(subdivisions, bool)
         or subdivisions < 1
     ):
         raise ValueError("beats_per_bar and subdivisions must be positive integers")
 
     ref_a = _to_frames_by_channels(reference)
     rep_a = _to_frames_by_channels(replay)
-    if len(ref_a) != len(rep_a):
-        raise ValueError("Align comparison windows first")
+    if len(ref_a) != len(rep_a) or len(ref_a) < 64:
+        raise ValueError("Align comparison windows of at least 64 frames first")
 
     obs_bands = tuple(default_bands(sample_rate)) if bands is None else tuple(bands)
     if not obs_bands:
@@ -466,7 +468,7 @@ def micro_slice_audit(
     window_s: float = 0.5,
     start_s: float = 0.0,
     bands: Sequence | None = None,
-    texture_band_hz: tuple[float, float] = (1000.0, 6000.0),
+    texture_band_hz: tuple[float, float] | None = None,
     floor_dbfs: float = -62.0,
     max_tot_db: float = 2.0,
     max_band_db: float = 4.0,
@@ -569,7 +571,12 @@ def micro_slice_audit(
         if flagged:
             flagged_windows.append(row)
 
-    lo_tx, hi_tx = texture_band_hz
+    if texture_band_hz is None:
+        hi_default = min(6000.0, ceiling)
+        lo_default = min(1000.0, 0.25 * hi_default)
+        lo_tx, hi_tx = lo_default, hi_default
+    else:
+        lo_tx, hi_tx = texture_band_hz
     if not (0 < lo_tx < hi_tx < sample_rate / 2):
         raise ValueError(f"Invalid texture_band_hz: {texture_band_hz}")
     nperseg = min(4096, len(ref_a))
@@ -578,6 +585,10 @@ def micro_slice_audit(
     p_ref = np.mean(p_ref_lr, axis=1)
     p_rep = np.mean(p_rep_lr, axis=1)
     sel = (freqs >= lo_tx) & (freqs <= hi_tx)
+    if not np.any(sel):
+        nearest = int(np.argmin(np.abs(freqs - 0.5 * (lo_tx + hi_tx))))
+        sel = np.zeros_like(freqs, dtype=bool)
+        sel[nearest] = True
     ref_tx = 10.0 * np.log10(np.maximum(p_ref[sel], 1e-16))
     rep_tx = 10.0 * np.log10(np.maximum(p_rep[sel], 1e-16))
     r_p95, r_p50, r_p10 = (float(v) for v in np.percentile(ref_tx, [95, 50, 10]))
@@ -629,34 +640,60 @@ def harmonic_comb_profile(
     if max_harmonics < 4 or search_hz <= 0 or notch_drop_db <= 0:
         raise ValueError("Invalid harmonic profile parameters")
 
-    x_ch = _to_frames_by_channels(audio)
-    if len(x_ch) < 64 or not np.all(np.isfinite(x_ch)):
-        raise ValueError("Require at least 64 finite audio frames")
-    mid = np.mean(x_ch.astype(np.float64), axis=1)
-    if float(np.max(np.abs(mid))) < 1e-8:
+    x_ch = _to_frames_by_channels(audio).astype(np.float64)
+    min_frames = max(64, int(np.ceil(4.0 * sample_rate / f0_hz)))
+    if len(x_ch) < min_frames or not np.all(np.isfinite(x_ch)):
+        raise ValueError(
+            f"Require at least {min_frames} finite audio frames (>= 4 periods at {f0_hz:.1f} Hz)"
+        )
+    if float(np.max(np.abs(x_ch))) < 1e-8:
         raise ValueError("Audio window is silent")
 
-    # Ensure FFT bin resolution is fine enough to separate harmonics and inter-harmonic valleys.
-    min_nfft = max(16_384, int(2 ** np.ceil(np.log2(max(len(mid) * 2, sample_rate * 8.0 / f0_hz)))))
-    win = signal.windows.hann(len(mid), sym=False)
-    spec = np.abs(rfft(mid * win, n=min_nfft))
+    # Channel-power-averaged, Hann-normalized spectrum prevents anti-phase stereo cancellation
+    # and keeps dB floors independent of window length.
+    min_nfft = max(
+        16_384, int(2 ** np.ceil(np.log2(max(len(x_ch) * 2, sample_rate * 8.0 / f0_hz))))
+    )
+    win = signal.windows.hann(len(x_ch), sym=False)
+    win_gain = 2.0 / max(float(np.sum(win)), 1e-12)
+    spec_ch = np.abs(rfft(x_ch * win[:, None], n=min_nfft, axis=0)) * win_gain
+    spec = np.sqrt(np.mean(spec_ch * spec_ch, axis=1))
     freqs = np.fft.rfftfreq(min_nfft, 1.0 / sample_rate)
 
     nyq_guard = 0.49 * sample_rate
-    r_hz = min(float(search_hz), 0.22 * f0_hz)
+    # Refine f0 locally within +-2.5% from the strongest of H1..H3 so minor detuning
+    # does not walk outside search_hz at H16..H24.
+    f0_eff = float(f0_hz)
+    best_amp = -1.0
+    for h_ref in (1, 2, 3):
+        fc0 = h_ref * float(f0_hz)
+        tol0 = 0.025 * fc0
+        if fc0 + tol0 >= nyq_guard:
+            break
+        m0 = (freqs >= fc0 - tol0) & (freqs <= fc0 + tol0)
+        if np.any(m0):
+            sub = spec[m0]
+            pk_i = int(np.argmax(sub))
+            amp = float(sub[pk_i])
+            if amp > best_amp:
+                best_amp = amp
+                f0_eff = float(freqs[m0][pk_i]) / h_ref
+
+    r_hz = min(float(search_hz), 0.22 * f0_eff)
+    floor_amp = 1e-7
     h_dbs: list[float] = []
     between_dbs: list[float] = []
     for h in range(1, max_harmonics + 1):
-        fc = h * f0_hz
-        fb = (h + 0.5) * f0_hz
+        fc = h * f0_eff
+        fb = (h + 0.5) * f0_eff
         if fb + r_hz >= nyq_guard:
             break
         m_h = (freqs >= fc - r_hz) & (freqs <= fc + r_hz)
         m_b = (freqs >= fb - r_hz) & (freqs <= fb + r_hz)
         if not (np.any(m_h) and np.any(m_b)):
             break
-        h_dbs.append(float(20.0 * np.log10(max(float(np.max(spec[m_h])), 1e-12))))
-        between_dbs.append(float(20.0 * np.log10(max(float(np.median(spec[m_b])), 1e-12))))
+        h_dbs.append(float(20.0 * np.log10(max(float(np.max(spec[m_h])), floor_amp))))
+        between_dbs.append(float(20.0 * np.log10(max(float(np.median(spec[m_b])), floor_amp))))
 
     if len(h_dbs) < 4:
         raise ValueError("f0_hz too high relative to Nyquist for harmonic comb analysis")
@@ -664,10 +701,18 @@ def harmonic_comb_profile(
     peak_db = max(h_dbs)
     rel_db = [round(v - peak_db, 2) for v in h_dbs]
     upper_end = min(len(h_dbs), 12)
-    hnr = float(np.mean(np.array(h_dbs[1:upper_end]) - np.array(between_dbs[1:upper_end])))
+    active_diffs = [
+        h_dbs[i] - between_dbs[i]
+        for i in range(upper_end)
+        if h_dbs[i] >= peak_db - 35.0
+    ]
+    if not active_diffs:
+        active_diffs = [h_dbs[0] - between_dbs[0]]
+    hnr = float(np.mean(active_diffs))
 
-    odds = [h_dbs[i] for i in range(0, min(len(h_dbs), 10), 2)]
-    evens = [h_dbs[i] for i in range(1, min(len(h_dbs), 10), 2)]
+    clamp_floor = peak_db - 60.0
+    odds = [max(h_dbs[i], clamp_floor) for i in range(0, min(len(h_dbs), 10), 2)]
+    evens = [max(h_dbs[i], clamp_floor) for i in range(1, min(len(h_dbs), 10), 2)]
     odd_even = float(np.mean(odds) - np.mean(evens)) if evens else 0.0
 
     notches: list[int] = []
@@ -714,8 +759,15 @@ def bar_step_dynamics(
         raise ValueError("Require positive sample_rate and finite bpm")
     if not (np.isfinite(grid_origin_s) and np.isfinite(start_s)):
         raise ValueError("grid_origin_s and start_s must be finite")
-    if beats_per_bar < 1 or subdivisions < 1:
-        raise ValueError("beats_per_bar and subdivisions must be >= 1")
+    if (
+        not isinstance(beats_per_bar, int)
+        or isinstance(beats_per_bar, bool)
+        or beats_per_bar < 1
+        or not isinstance(subdivisions, int)
+        or isinstance(subdivisions, bool)
+        or subdivisions < 1
+    ):
+        raise ValueError("beats_per_bar and subdivisions must be positive integers")
     lo_hz, hi_hz = band_hz
     if not (0.0 < lo_hz < hi_hz < 0.49 * sample_rate):
         raise ValueError(f"Invalid band_hz for sample_rate={sample_rate}: {band_hz}")
@@ -727,9 +779,10 @@ def bar_step_dynamics(
     if not (np.all(np.isfinite(ref_a)) and np.all(np.isfinite(rep_a))):
         raise ValueError("Audio inputs must be finite")
 
+    # Causal filtering keeps post-breath drop attacks from pre-ringing into preceding silent steps.
     sos = signal.butter(4, [lo_hz, hi_hz], btype="bandpass", fs=sample_rate, output="sos")
-    ref_b = signal.sosfiltfilt(sos, ref_a, axis=0)
-    rep_b = signal.sosfiltfilt(sos, rep_a, axis=0)
+    ref_b = signal.sosfilt(sos, ref_a, axis=0)
+    rep_b = signal.sosfilt(sos, rep_a, axis=0)
 
     def _rms_db(x: np.ndarray) -> float:
         return float(10.0 * np.log10(max(float(np.mean(x * x)), 1e-16)))
@@ -738,7 +791,7 @@ def bar_step_dynamics(
     bar_s = beats_per_bar * 60.0 / bpm
     slot_s = bar_s / slots
     end_s = start_s + len(ref_a) / sample_rate
-    first_bar = int(np.ceil((start_s - grid_origin_s) / bar_s - 1e-9))
+    first_bar = max(0, int(np.ceil((start_s - grid_origin_s) / bar_s - 1e-9)))
     last_bar = int(np.floor((end_s - grid_origin_s) / bar_s + 1e-9))
     if last_bar - first_bar < 1:
         raise ValueError("Window must span at least one complete bar on the supplied grid")
@@ -804,6 +857,7 @@ def bar_step_dynamics(
         bars_out.append(
             {
                 "bar": bar_num,
+                "bar_index": b_idx,
                 "start_s": round(b_t0, 3),
                 "tot_ref_dbfs": round(tot_ref, 2),
                 "tot_replay_dbfs": round(tot_rep, 2),

@@ -281,3 +281,36 @@ def test_bar_step_dynamics_catches_backwards_sidechain_swell_and_bar4_spike():
     assert len(audit["backwards_swells"]) == 4
     assert audit["backwards_swells"][0]["from_step"] == 2 and audit["backwards_swells"][0]["to_step"] == 3
     assert any(fs["bar"] == 4 and fs["step"] >= 13 and fs["diff_db"] > 5.0 for fs in audit["flagged_steps"])
+    assert [b["bar_index"] for b in audit["bars"]] == [0, 1, 2, 3]
+
+
+def test_comb_profile_antiphase_stereo_square_and_causal_predrop_silence():
+    from setloom.anatomy.comparison import harmonic_comb_profile, micro_slice_audit
+
+    sr = 48_000
+    f0 = 110.0
+    t = np.arange(int(0.5 * sr), dtype=np.float64) / sr
+    sq = sum((1.0 / h) * np.sin(2.0 * np.pi * h * f0 * t) for h in range(1, 25, 2)) * 0.4
+    # Pure anti-phase stereo (L = -R): Mid sum would be 0.0, but power-spectrum comb works!
+    anti_stereo = np.column_stack([sq, -sq]).astype(np.float32)
+    prof = harmonic_comb_profile(anti_stereo, sr, f0_hz=f0 * 1.012)  # +1.2% detuned
+    assert prof["hnr_db"] > 25.0
+    assert prof["odd_minus_even_db"] > 25.0
+
+    with pytest.raises(ValueError, match="periods"):
+        harmonic_comb_profile(anti_stereo[:128], sr, f0_hz=55.0)
+
+    # Causal bar_step_dynamics keeps silent Bar 1 step 16 clean before a loud Bar 2 drop.
+    bpm = 120.0
+    n2 = int(4.0 * sr)
+    drop = np.zeros((n2, 2), dtype=np.float32)
+    t2 = np.arange(int(2.0 * sr), dtype=np.float32) / sr
+    drop[int(2.0 * sr) :] = (0.8 * np.sin(2.0 * np.pi * 1000.0 * t2))[:, None]
+    dyn = bar_step_dynamics(drop, drop, sr, bpm=bpm, band_hz=(300.0, 3000.0))
+    assert dyn["bars"][0]["step_band_ref_dbfs"][15] < -120.0
+
+    # Low sample rate micro_slice_audit clamps default texture_band_hz safely.
+    low_sr = 8_000
+    noise = np.random.default_rng(3).normal(0.0, 0.05, (low_sr * 2, 2)).astype(np.float32)
+    ms_res = micro_slice_audit(noise, noise, low_sr)
+    assert ms_res["texture_diffuseness"]["band_hz"][1] < low_sr / 2

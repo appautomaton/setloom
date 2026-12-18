@@ -310,7 +310,9 @@ def extract_layers(
     if manifest_path.is_file():
         import yaml
 
-        return yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        cached = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(cached, dict) and cached.get("format", "wav") == output_format:
+            return cached
 
     stems = _extract_stems(audio_path, models_dir)
     layer_dir.mkdir(parents=True, exist_ok=True)
@@ -333,7 +335,7 @@ def extract_layers(
         out_path = layer_dir / f"{name}.{output_format}"
         audio = stems[name].T
         if output_format == "wav":
-            write_audio(out_path, audio, sample_rate=sr_model, subtype="PCM_16")
+            write_audio(out_path, audio, sample_rate=sr_model, subtype="FLOAT")
         elif output_format == "flac":
             write_audio(out_path, audio * scale, sample_rate=sr_model, subtype="PCM_24")
         else:

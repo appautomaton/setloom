@@ -26,7 +26,7 @@ from urllib.parse import unquote, urlsplit
 
 PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024
 PAGES_MAX_FILES = 20_000
-LOSSLESS_SUFFIXES = {".wav", ".wv", ".flac", ".aif", ".aiff"}
+LOSSLESS_SUFFIXES = {".wav", ".wv", ".flac", ".aif", ".aiff", ".caf", ".alac"}
 PUBLIC_ASSET_SUFFIXES = {
     ".html",
     ".m4a",
