@@ -21,16 +21,18 @@ sequence of CLI commands and no fixed arrangement template to complete first.
 
 ## Tools
 
-Initialize the repo-local environment with `uv sync --group transcription`.
-Additional dependency groups and model setup are in [Tooling](docs/tooling.md).
+Run `uv sync` for the core tools. On Apple Silicon, add native MLX separation and
+transcription with `uv sync --group anatomy --group transcription`. See
+[Tooling](docs/tooling.md) for model setup, dependencies and license terms.
 
 | Operation | Available path |
 | --- | --- |
 | Inspect a passage | `setloom inspect`: waveform, spectra, rhythm, stereo and aligned comparisons. |
 | Play speech as an instrument | [`setloom voicebox`](docs/tooling.md#voice-box) renders a vocal score and aligned stems from dry takes. |
-| Query pitch and onset evidence | Native MLX FP32 Basic Pitch API; `setloom transcribe` exports note candidates. |
+| Query pitch and onset evidence | `setloom transcribe` uses Basic Pitch for pitch contours or `--engine muscriptor` for instrument-specific notes. |
 | Separate reference audio | [`setloom separate`](docs/tooling.md#separation-and-transcription) writes MP3 by default. Use `--stems` for specific parts, `--triage` to screen estimates before export or `--format wav` for float32 audio. |
-| Edit and perform music | Per-track MIDI, controls and patches using Python, SuperCollider or authorized DAW tools. |
+| Edit and perform music | Editable MIDI, [headless Surge XT](docs/tooling.md#the-stack), SuperCollider and DAW instruments. |
+| Build a listening room | [`setloom audition`](docs/audition.md) assembles and verifies a local page with a shared playhead for mixes and stems. |
 | Play a requested file | `setloom play`; honor the user's playback preference. |
 
 For example, when a particular passage needs inspection:
@@ -76,13 +78,6 @@ See [working stages](docs/workflow.md#working-stages).
 
 - [Umklapp](music/umklapp/): an original techno piece, synthesized entirely from its own source.
 - [Palimpsest](music/palimpsest/): an original piece composed as one score file and rendered in two stages.
-
-The [piano reconstruction tools](scripts/piano/) recover free timing and sustain
-pedal from a supplied solo or four-hands recording. Captured performances stay
-on the workstation.
-
-These are examples, not recipes for the next track. Follow the current brief
-and the user's scoped listening feedback.
 
 ## License and credits
 

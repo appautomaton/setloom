@@ -63,12 +63,13 @@ For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
 
-Persist continuous synthesis control dictionaries with
+For original sound design, persist authored synthesis controls with
 `setloom.resynthesis.save_controls` and `load_controls`, which pack uniform time
 grids, zero sub-floor mantissa dust, quantize bounded envelopes to `float16` in
-compressed `.npz` archives, and refuse raw complex STFT dumps. To check a
-transcription, [play the score](../.agents/skills/setloom-reference-reconstruction/SKILL.md)
-with an instrument.
+compressed `.npz` archives, and refuse raw complex STFT dumps. During
+[reconstruction](../.agents/skills/setloom-reference-reconstruction/SKILL.md),
+use the reference for transcription and evaluation only. A playable instrument
+must handle new MIDI without reading reference-derived spectra or envelopes.
 
 `setloom.formants` segments speech modulators with Schmitt-trigger
 periodicity hysteresis, coarticulated formant warping, open-vowel
@@ -99,15 +100,17 @@ actually requires another format.
 
 ## Audio files and write amplification
 
-Use `PCM_24` `.flac` (`setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="PCM_24")`)
-for lossless full-song masters and retained stems, and call `setloom.audition.encode_preview_array`
-to pipe `f32le` arrays in RAM directly into FFmpeg `.mp3` or `.m4a` previews without
-writing intermediate `.wav` files to disk. Never unpack compressed `estimates/*.mp3`
-into full-length `.wav` folders, and never dump 20 to 40 uncompressed full-length
-`.wav` stems to disk just to mix or transcode audition previews. Wrap any short-lived
-diagnostic probe that requires a filesystem audio path in `tempfile.TemporaryDirectory()`
-so scratch files disappear automatically. Reserve `subtype="FLOAT"` WAV strictly for
-transient signals exceeding `0 dBFS` when an external tool cannot accept `.flac` or in-memory arrays.
+Call `setloom.audition.encode_preview_array` to pipe `f32le` arrays in RAM directly into
+FFmpeg `.mp3` (`vbr_quality=0` for full mixes, `vbr_quality=2` for solo stems) or `.m4a`
+files. Keep intermediate audio in memory. Reserve `PCM_24` `.flac`
+(`setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="PCM_24")`) strictly for
+explicit opt-in lossless master exports when requested. Never unpack compressed
+`estimates/*.mp3` into full-length `.wav` folders, and never dump uncompressed `.wav` or
+scratch `.flac` probe folders onto disk just to mix, inspect, or transcode audition
+previews. Wrap any short-lived diagnostic probe that requires a filesystem audio path in
+`tempfile.TemporaryDirectory()` so scratch files disappear automatically. Reserve
+`subtype="FLOAT"` WAV strictly for transient signals exceeding `0 dBFS` when an external
+tool cannot accept in-memory arrays.
 
 Check allocated disk use with `du -sh` (`_SparseWavIO` holes do not shrink logical
 byte size, and plain file copies can expand holes). Keep one working set per track

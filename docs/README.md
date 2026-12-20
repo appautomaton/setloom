@@ -13,5 +13,5 @@ Routing index. Skills hold task playbooks and musical craft, while `docs/` holds
 | CLI options, Python DSP/MLX APIs, units and storage hygiene | [tooling.md](tooling.md) |
 | Working stages (`tmp/`, `local/`, `music/`) and promotion | [workflow.md](workflow.md) |
 | Ableton Live MCP and Logic Pro control boundaries | [daw-control.md](daw-control.md) |
-| Public MIDI/score production examples | [Umklapp](../music/umklapp/), [Palimpsest](../music/palimpsest/), [Piano tools](../scripts/piano/) |
+| Public MIDI/score production examples | [Umklapp](../music/umklapp/), [Palimpsest](../music/palimpsest/) |
 | Operating rules and licenses | [AGENTS.md](../AGENTS.md), [README.md](../README.md), [LICENSE](../LICENSE), [LICENSES/](../LICENSES/) |
