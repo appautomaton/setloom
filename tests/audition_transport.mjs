@@ -602,3 +602,88 @@ test('mountWebGLStage throttles playback draws to 24fps even under 120Hz transpo
   stage.destroy();
   transport.destroy();
 });
+
+test('indexed MP3 trims metadata and encoder delay, waits for append and keeps the playhead', async () => {
+  const {context, media, transport} = setup({ready: false});
+  transport.destroy();
+  const sources = [];
+  const revoked = [];
+  class MediaSource {
+    static isTypeSupported(type) { return type === 'audio/mpeg'; }
+    constructor() {
+      this.sourceBuffers = [];
+      this.readyState = 'open';
+      sources.push(this);
+    }
+    addEventListener(name, fn) { this[name] = fn; }
+    addSourceBuffer() {
+      const buffer = {
+        addEventListener(name, fn) { this[name] = fn; },
+        appendBuffer(bytes) { this.bytes = Array.from(bytes); },
+      };
+      this.sourceBuffers.push(buffer);
+      return buffer;
+    }
+    endOfStream() { this.readyState = 'ended'; }
+  }
+  const ids = [];
+  Object.assign(context, {
+    window: {MediaSource}, MediaSource, AbortController, atob,
+    location: {protocol: 'file:'},
+    document: {getElementById(id) {
+      ids.push(id);
+      return {textContent: 'AAECAwQ='};
+    }},
+    URL: {
+      createObjectURL: () => 'blob:' + sources.length,
+      revokeObjectURL: url => revoked.push(url),
+    },
+  });
+  vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/indexed_mp3.js', import.meta.url), 'utf8'), context);
+  const session = {
+    default: 'mix',
+    options: ['mix', 'keys'].map(id => ({id, path: id + '.mp3', duration: 64, offset: 0, gain: 1})),
+  };
+  const player = context.makePlayer(media[0], session, {mix:[2, .024], keys:[3, .012]});
+  await sources[0].sourceopen();
+  const buffer = sources[0].sourceBuffers[0];
+  assert.deepEqual(buffer.bytes, [2, 3, 4]);
+  assert.equal(buffer.timestampOffset, -.024);
+  buffer.updateend();
+  media[0].metadata();
+  player.seek(27);
+  const selected = player.select('keys');
+  await sources[1].sourceopen();
+  media[1].metadata();
+  await Promise.resolve();
+  assert.equal(player.state().loading, true);
+  const next = sources[1].sourceBuffers[0];
+  assert.deepEqual(next.bytes, [3, 4]);
+  assert.equal(next.timestampOffset, -.012);
+  next.updateend();
+  assert(await selected);
+  assert.equal(player.now(), 27);
+  assert.equal(media[1].playCalls, 0);
+  assert(ids.every(id => ['file-mix','file-keys'].includes(id)));
+  player.destroy();
+  assert.deepEqual(revoked, ['blob:1','blob:2']);
+  assert.deepEqual(session.options.map(o => o.path), ['mix.mp3','keys.mp3']);
+});
+
+test('tube morph keeps separate strokes and reproduces a pose after a seek', () => {
+  const context = vm.createContext({});
+  vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/tube_morph.js', import.meta.url), 'utf8'), context);
+  const tube = d => ({d, w: 2, l: 1, c: 'mint'});
+  const frames = {
+    a:[tube('M0 0L80 0M0 25L80 25')],
+    b:[tube('M0 0Q40 45 80 0M0 25C25 50 55 50 80 25')],
+  };
+  const bend = context.tubeMorph({mint: ['#54bcb1','#9ce8dc','#d5ffef']});
+  const pose = u => bend('a', 'b', frames.a, frames.b, u, key => frames[key]);
+  const mid = pose(.5);
+  assert.equal(mid.length, 2);
+  assert(mid.every(p => p.d.match(/M/g).length === 1 && !p.d.includes('NaN')));
+  assert.notDeepEqual(mid, pose(0));
+  assert.notDeepEqual(mid, pose(1));
+  assert.deepEqual(mid, pose(.5));
+});

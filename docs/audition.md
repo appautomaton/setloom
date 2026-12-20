@@ -76,6 +76,32 @@ Custom templates passed to `build_page(root, session, template=..., styles=..., 
 | `setVolume(value)` / `setPlaybackRate(rate)` | Set volume in `[0, 1]` (scaled by `option.gain`) or speed in `[0.5, 2.0]`. |
 | `now()`, `state()`, `subscribe(fn)`, `destroy()` | Query or observe transport state, or clean up listeners and animation frames. |
 
+## Optional browser modules
+
+A custom listening page can include these two classic scripts independently.
+Read them with `importlib.resources.files("setloom.audition").joinpath(name).read_text()`
+and put them before the caller in the `script` argument to `build_page`. The
+standard room does not load either script.
+
+- [`indexed_mp3.js`](../src/setloom/audition/indexed_mp3.js) provides
+  `makePlayer(media, session, indices)`. It extends the standard transport to
+  seek by time in variable-bitrate MP3 stems. Each index maps an option ID to
+  `[first_audio_packet_byte, encoder_delay_seconds]` from ffprobe. On HTTP it
+  fetches a whole compressed track when selected and caches up to three.
+  For direct-file playback, supply inert Base64 script blocks named
+  `file-<option id>` with type `application/octet-stream`. Keep the ordinary
+  file paths for browsers without Media Source support for MPEG audio.
+- [`tube_morph.js`](../src/setloom/audition/tube_morph.js) provides
+  `tubeMorph(palette, bindings, guides)`. It pairs strokes in a neutral pose
+  and interpolates them by arc length. The palette gives the outer, middle
+  and core colours of a tube. Bindings identify corresponding subpaths, and
+  optional guide paths define intermediate shapes. Use absolute M, L, Q, C
+  and Z commands with explicit coordinate pairs. The arc shortcut handles
+  the horizontal semicircles used for the circular halos.
+
+Run `node --test tests/audition_transport.mjs` for browser-independent checks
+of these modules and the transport.
+
 ## Containment, inline exports and Pages staging
 
 - Every local `src`/`href`, audio option, MIDI path, `extra_css_path`, `visual_shader_path` and `extra_script_path` must resolve inside `root` without `..`, `<base>`, external scripts or ES modules.
