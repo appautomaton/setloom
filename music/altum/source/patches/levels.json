@@ -1,0 +1,162 @@
+{
+  "12": {
+    "id": 12,
+    "file": "12_sub.fxp",
+    "filter": "LP 24 dB",
+    "feg": "9.02 semitones",
+    "gain": 2.21332942853895,
+    "target_db": -13.3,
+    "lr": 1.0,
+    "routes": 1
+  },
+  "13": {
+    "id": 13,
+    "file": "13_engine.fxp",
+    "filter": "LP Vintage Ladder",
+    "feg": "19.01 semitones",
+    "gain": 9.337939301135547,
+    "target_db": -17.3,
+    "lr": 1.0,
+    "routes": 6
+  },
+  "14": {
+    "id": 14,
+    "file": "14_pressure.fxp",
+    "filter": "LP 24 dB",
+    "feg": "14.02 semitones",
+    "gain": 2.559887509046287,
+    "target_db": -19.1,
+    "lr": 1.0,
+    "routes": 1
+  },
+  "15": {
+    "id": 15,
+    "file": "15_bow_synth.fxp",
+    "filter": "LP OB-Xd 12 dB",
+    "feg": "22.08 semitones",
+    "gain": 2.2023288044504685,
+    "target_db": -26,
+    "lr": 0.677,
+    "routes": 6
+  },
+  "16": {
+    "id": 16,
+    "file": "16_latch.fxp",
+    "filter": "LP 12 dB",
+    "feg": "27.07 semitones",
+    "gain": 2.951158478852039,
+    "target_db": -24.1,
+    "lr": 0.929,
+    "routes": 7
+  },
+  "17": {
+    "id": 17,
+    "file": "17_night_chord.fxp",
+    "filter": "LP 24 dB",
+    "feg": "20.93 semitones",
+    "gain": 0.9256690942562822,
+    "target_db": -28.8,
+    "lr": 0.67,
+    "routes": 7
+  },
+  "18": {
+    "id": 18,
+    "file": "18_surface.fxp",
+    "filter": "BP 12 dB",
+    "feg": "13.06 semitones",
+    "gain": 3.199798918956602,
+    "target_db": -31.7,
+    "lr": 0.667,
+    "routes": 8
+  },
+  "19": {
+    "id": 19,
+    "file": "19_copper_line.fxp",
+    "filter": "LP OB-Xd 12 dB",
+    "feg": "20.93 semitones",
+    "gain": 4.44529218174557,
+    "target_db": -20.85,
+    "lr": 0.831,
+    "routes": 13
+  },
+  "20": {
+    "id": 20,
+    "file": "20_lantern.fxp",
+    "filter": "LP 12 dB",
+    "feg": "14.98 semitones",
+    "gain": 2.7172090111851084,
+    "target_db": -24.6,
+    "lr": 0.651,
+    "routes": 8
+  },
+  "21": {
+    "id": 21,
+    "file": "21_enamel.fxp",
+    "filter": "LP Vintage Ladder",
+    "feg": "28.03 semitones",
+    "gain": 9.084580226792944,
+    "target_db": -21.5,
+    "lr": 1.0,
+    "routes": 10
+  },
+  "22": {
+    "id": 22,
+    "file": "22_low_answer.fxp",
+    "filter": "LP 24 dB",
+    "feg": "24.96 semitones",
+    "gain": 1.758835516627919,
+    "target_db": -23.7,
+    "lr": 0.7,
+    "routes": 7
+  },
+  "23": {
+    "id": 23,
+    "file": "23_ping.fxp",
+    "filter": "LP 12 dB",
+    "feg": "11.90 semitones",
+    "gain": 1.0912517688082275,
+    "target_db": -22.5,
+    "lr": 0.984,
+    "routes": 9
+  },
+  "24": {
+    "id": 24,
+    "file": "24_droplets.fxp",
+    "filter": "BP 12 dB",
+    "feg": "19.01 semitones",
+    "gain": 7.107722604984869,
+    "target_db": -30.3,
+    "lr": 0.467,
+    "routes": 4
+  },
+  "25": {
+    "id": 25,
+    "file": "25_inhale.fxp",
+    "filter": "BP 12 dB",
+    "feg": "11.90 semitones",
+    "gain": 5.840610368024345,
+    "target_db": -27.5,
+    "lr": 0.215,
+    "routes": 7
+  },
+  "26": {
+    "id": 26,
+    "file": "26_foam.fxp",
+    "filter": "LP 12 dB",
+    "feg": "-25.92 semitones",
+    "gain": 12.481728991881015,
+    "target_db": -27.2,
+    "lr": 0.271,
+    "routes": 7
+  },
+  "27": {
+    "id": 27,
+    "file": "27_current.fxp",
+    "filter": "LP 12 dB",
+    "feg": "13.06 semitones",
+    "gain": 3.58313890518706,
+    "target_db": -22.45,
+    "lr": 0.637,
+    "routes": 11
+  }
+}
