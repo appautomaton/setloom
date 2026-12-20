@@ -1,0 +1,306 @@
+[
+  {
+    "id": "stem-01",
+    "key": 1,
+    "name": "Keel",
+    "group": "Drums",
+    "role": "Low drum with a separate 909 attack",
+    "path": "audio/stems/01_keel.mp3"
+  },
+  {
+    "id": "stem-02",
+    "key": 2,
+    "name": "Muffled Kick",
+    "group": "Drums",
+    "role": "Muted thump in the interlude",
+    "path": "audio/stems/02_muffled_kick.mp3"
+  },
+  {
+    "id": "stem-03",
+    "key": 3,
+    "name": "Rim",
+    "group": "Drums",
+    "role": "Wooden click on the short answer",
+    "path": "audio/stems/03_rim.mp3"
+  },
+  {
+    "id": "stem-04",
+    "key": 4,
+    "name": "Clap",
+    "group": "Drums",
+    "role": "Two claps offset by a few milliseconds",
+    "path": "audio/stems/04_clap.mp3"
+  },
+  {
+    "id": "stem-05",
+    "key": 5,
+    "name": "Snare",
+    "group": "Drums",
+    "role": "Rising snare with alternating hands",
+    "path": "audio/stems/05_snare.mp3"
+  },
+  {
+    "id": "stem-06",
+    "key": 6,
+    "name": "Closed Hat",
+    "group": "Drums",
+    "role": "Late closed hat",
+    "path": "audio/stems/06_closed_hat.mp3"
+  },
+  {
+    "id": "stem-07",
+    "key": 7,
+    "name": "Loose Hat",
+    "group": "Drums",
+    "role": "Offbeat open hat",
+    "path": "audio/stems/07_loose_hat.mp3"
+  },
+  {
+    "id": "stem-08",
+    "key": 8,
+    "name": "Sand",
+    "group": "Drums",
+    "role": "Quiet sixteenth-note shaker",
+    "path": "audio/stems/08_sand.mp3"
+  },
+  {
+    "id": "stem-09",
+    "key": 9,
+    "name": "Floor Tom",
+    "group": "Drums",
+    "role": "Low tom across the barline",
+    "path": "audio/stems/09_floor_tom.mp3"
+  },
+  {
+    "id": "stem-10",
+    "key": 10,
+    "name": "Hand Drum",
+    "group": "Drums",
+    "role": "Tuned hand-drum reply",
+    "path": "audio/stems/10_hand_drum.mp3"
+  },
+  {
+    "id": "stem-11",
+    "key": 11,
+    "name": "Wash",
+    "group": "Drums",
+    "role": "Short cymbal tail",
+    "path": "audio/stems/11_wash.mp3"
+  },
+  {
+    "id": "stem-12",
+    "key": 12,
+    "name": "Sub",
+    "group": "Bass",
+    "role": "Mono foundation behind the kick",
+    "path": "audio/stems/12_sub.mp3"
+  },
+  {
+    "id": "stem-13",
+    "key": 13,
+    "name": "Engine",
+    "group": "Bass",
+    "role": "Short octave displacement",
+    "path": "audio/stems/13_engine.mp3"
+  },
+  {
+    "id": "stem-14",
+    "key": 14,
+    "name": "Pressure",
+    "group": "Bass",
+    "role": "Sustained low notes under the break",
+    "path": "audio/stems/14_pressure.mp3"
+  },
+  {
+    "id": "stem-19",
+    "key": 19,
+    "name": "Copper Line",
+    "group": "Lead",
+    "role": "Twin reed voices with breath and pitch bends",
+    "path": "audio/stems/19_copper_line.mp3"
+  },
+  {
+    "id": "stem-20",
+    "key": 20,
+    "name": "Lantern",
+    "group": "Lead",
+    "role": "Upper reply and the interlude melody",
+    "path": "audio/stems/20_lantern.mp3"
+  },
+  {
+    "id": "stem-21",
+    "key": 21,
+    "name": "Enamel",
+    "group": "Lead",
+    "role": "Resonant short notes",
+    "path": "audio/stems/21_enamel.mp3"
+  },
+  {
+    "id": "stem-22",
+    "key": 22,
+    "name": "Low Answer",
+    "group": "Lead",
+    "role": "Lower-register reply",
+    "path": "audio/stems/22_low_answer.mp3"
+  },
+  {
+    "id": "stem-23",
+    "key": 23,
+    "name": "Ping",
+    "group": "Lead",
+    "role": "Three-note glass signal",
+    "path": "audio/stems/23_ping.mp3"
+  },
+  {
+    "id": "stem-27",
+    "key": 27,
+    "name": "Surface Current",
+    "group": "Lead",
+    "role": "Paired sixteenths turning above the horn",
+    "path": "audio/stems/27_current.mp3"
+  },
+  {
+    "id": "stem-15",
+    "key": 15,
+    "name": "Bow Synth",
+    "group": "Harmony",
+    "role": "Slow low-register bow",
+    "path": "audio/stems/15_bow_synth.mp3"
+  },
+  {
+    "id": "stem-16",
+    "key": 16,
+    "name": "Latch",
+    "group": "Harmony",
+    "role": "Rotating inner pulse",
+    "path": "audio/stems/16_latch.mp3"
+  },
+  {
+    "id": "stem-17",
+    "key": 17,
+    "name": "Night Chord",
+    "group": "Harmony",
+    "role": "Open ninths in staggered voices",
+    "path": "audio/stems/17_night_chord.mp3"
+  },
+  {
+    "id": "stem-18",
+    "key": 18,
+    "name": "Surface",
+    "group": "Harmony",
+    "role": "Breathy upper register",
+    "path": "audio/stems/18_surface.mp3"
+  },
+  {
+    "id": "stem-28",
+    "key": 28,
+    "name": "Horn",
+    "group": "Acoustic",
+    "role": "French horn, solo legato",
+    "path": "audio/stems/28_horn.mp3"
+  },
+  {
+    "id": "stem-29",
+    "key": 29,
+    "name": "Cello",
+    "group": "Acoustic",
+    "role": "Cello, solo legato",
+    "path": "audio/stems/29_cello.mp3"
+  },
+  {
+    "id": "stem-30",
+    "key": 30,
+    "name": "Vibraphone",
+    "group": "Acoustic",
+    "role": "Felt attack and ringing metal bars",
+    "path": "audio/stems/30_vibraphone.mp3"
+  },
+  {
+    "id": "stem-31",
+    "key": 31,
+    "name": "Marimba",
+    "group": "Acoustic",
+    "role": "Cloth mallets on wood",
+    "path": "audio/stems/31_marimba.mp3"
+  },
+  {
+    "id": "stem-32",
+    "key": 32,
+    "name": "Viola Section",
+    "group": "Acoustic",
+    "role": "A held D across the second downbeat",
+    "path": "audio/stems/32_viola_section.mp3"
+  },
+  {
+    "id": "stem-24",
+    "key": 24,
+    "name": "Droplets",
+    "group": "Air",
+    "role": "High, irregular splashes",
+    "path": "audio/stems/24_droplets.mp3"
+  },
+  {
+    "id": "stem-25",
+    "key": 25,
+    "name": "Inhale",
+    "group": "Air",
+    "role": "Filtered noise rising into the downbeat",
+    "path": "audio/stems/25_inhale.mp3"
+  },
+  {
+    "id": "stem-26",
+    "key": 26,
+    "name": "Foam",
+    "group": "Air",
+    "role": "Falling noise on the release",
+    "path": "audio/stems/26_foam.mp3"
+  },
+  {
+    "id": "stem-33",
+    "key": 33,
+    "name": "Ripple",
+    "group": "Returns",
+    "role": "Stereo echoes of the high pulses and the mallets",
+    "path": "audio/stems/fx_ripple.mp3"
+  },
+  {
+    "id": "stem-34",
+    "key": 34,
+    "name": "Channel",
+    "group": "Returns",
+    "role": "Alternating echoes and three longer phrase endings",
+    "path": "audio/stems/fx_channel.mp3"
+  },
+  {
+    "id": "stem-35",
+    "key": 35,
+    "name": "Drum plate",
+    "group": "Returns",
+    "role": "A bright, short space around the backbeat",
+    "path": "audio/stems/fx_plate.mp3"
+  },
+  {
+    "id": "stem-36",
+    "key": 36,
+    "name": "Stone room",
+    "group": "Returns",
+    "role": "Low reflections from the drums and bass",
+    "path": "audio/stems/fx_hull.mp3"
+  },
+  {
+    "id": "stem-37",
+    "key": 37,
+    "name": "Deep hall",
+    "group": "Returns",
+    "role": "The long, dark space behind the melody",
+    "path": "audio/stems/fx_vault.mp3"
+  },
+  {
+    "id": "stem-38",
+    "key": 38,
+    "name": "Blue hour",
+    "group": "Returns",
+    "role": "Diffuse strings in a church acoustic",
+    "path": "audio/stems/fx_blue.mp3"
+  }
+]

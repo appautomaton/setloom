@@ -1,0 +1,78 @@
+/* Treat the frame of the instrument as one more set of lit glass tubes. */
+.label{color:#faf2e7;text-shadow:0 0 7px #ffd9ad3b}
+.label svg{color:var(--warm-2);filter:drop-shadow(0 0 1.3px var(--warm-0)) drop-shadow(0 0 4px color-mix(in srgb,var(--warm-0) 43%,transparent))}
+.marquee{overflow:visible}
+.credit p{color:#cbcecb;letter-spacing:.072em}
+nav a, #jump-tracks{transition:color .25s,text-shadow .25s}
+nav svg,footer .sound svg,#fullscreen svg{transition:filter .28s,color .28s;overflow:visible}
+nav a[aria-current],nav a:is(:hover,:focus-visible),#jump-tracks:is(:hover,:focus-visible){
+  color:var(--cool-2);text-shadow:0 0 8px color-mix(in srgb,var(--cool-0) 43%,transparent)
+}
+nav a[aria-current] svg,nav a:is(:hover,:focus-visible) svg,#jump-tracks:is(:hover,:focus-visible) svg,
+footer button:not(#play):is(:hover,:focus-visible) svg{
+  color:var(--cool-2);filter:drop-shadow(0 0 1px var(--cool-0)) drop-shadow(0 0 4px color-mix(in srgb,var(--cool-0) 65%,transparent))
+}
+#jump-tracks b{color:var(--warm-2);text-shadow:0 0 7px color-mix(in srgb,var(--warm-0) 53%,transparent)}
+#play,#tracks #lower-play{
+  --gas:var(--warm-0);--soft:var(--warm-1);--hot:var(--warm-2);
+  position:relative;isolation:isolate;color:var(--hot);
+  background:color-mix(in srgb,var(--gas) 4%,var(--bg));
+  box-shadow:inset 0 0 12px color-mix(in srgb,var(--gas) 14%,transparent);
+  transition:box-shadow .25s ease,transform .25s ease;
+}
+#play:before,#lower-play:before{
+  content:"";position:absolute;inset:2px;border-radius:50%;pointer-events:none;
+  border:1.8px solid var(--hot);box-shadow:0 0 2px 1px var(--gas),inset 0 0 2px var(--gas),
+    0 0 10px color-mix(in srgb,var(--gas) 54%,transparent),inset 0 0 8px color-mix(in srgb,var(--gas) 48%,transparent);
+  transition:filter .22s;
+}
+#play svg,#tracks #lower-play svg{position:absolute;left:28.5%;top:28.5%;width:43%;height:43%;stroke-width:2;overflow:visible;pointer-events:none;
+ filter:drop-shadow(0 0 1px var(--gas)) drop-shadow(0 0 3px color-mix(in srgb,var(--gas) 63%,transparent))}
+#play:is(:hover,:focus-visible),#tracks #lower-play:is(:hover,:focus-visible){
+  box-shadow:inset 0 0 16px color-mix(in srgb,var(--gas) 30%,transparent),0 0 19px color-mix(in srgb,var(--gas) 24%,transparent);
+}
+body.playing #play,body.playing #tracks #lower-play{--gas:var(--cool-0);--hot:var(--cool-2)}
+/* A thin core and two short halos follow the playhead. Focus hugs the thumb. */
+.rail{border-radius:4px;position:relative}
+.rail i{
+  border-radius:4px;
+  background:linear-gradient(90deg,var(--warm-1),var(--middle-2) 48%,var(--cool-1));
+  box-shadow:0 0 3px color-mix(in srgb,var(--middle-1) 38%,transparent)
+}
+.rail i:before{
+  content:"";position:absolute;inset:-1.2px 0;background:linear-gradient(90deg,var(--warm-0),var(--middle-1),var(--cool-0));
+  filter:blur(3px);opacity:.42;border-radius:4px;pointer-events:none
+}
+.rail i:after{
+  box-shadow:0 0 2px 1px var(--cool-0),0 0 9px var(--cool-0),0 0 16px color-mix(in srgb,var(--cool-0) 47%,transparent);
+  transition:transform .15s,box-shadow .15s
+}
+.timeline output{bottom:calc(50% + 14px);line-height:16px;white-space:nowrap;color:var(--cool-2);pointer-events:none;
+  text-shadow:0 0 7px color-mix(in srgb,var(--cool-0) 80%,transparent),0 1px 3px var(--bg)}
+.timeline:is(:hover,:focus-within) .rail i:before{opacity:.68}
+.timeline:has(#seek:focus-visible) .rail i:after{
+  outline:1.5px solid var(--cool-1);outline-offset:4px;transform:translate(50%,-50%) scale(1.08)
+}
+#seek::-webkit-slider-thumb{appearance:none;width:1px;height:40px}
+#seek::-moz-range-thumb{width:1px;height:40px;border:none}
+#volume:focus-visible{filter:drop-shadow(0 0 3px var(--cool-0))}
+#volume:focus-visible::-webkit-slider-thumb{outline:2px solid var(--cool-1);outline-offset:4px}
+#volume:focus-visible::-moz-range-thumb{outline:2px solid var(--cool-1);outline-offset:4px}
+#position-slider i:after{box-shadow:0 0 7px color-mix(in srgb,var(--selected) 63%,transparent)}
+@media(forced-colors:active){.timeline:focus-within .rail i:after,#position-slider:focus-within i:after{outline:2px solid Highlight;outline-offset:3px}}
+@media(prefers-reduced-motion:no-preference){
+  @keyframes ignite{0%{opacity:0;transform:scale(.93)}22%{opacity:.85}100%{opacity:0;transform:scale(1.40)}}
+  body.playing #play:after,body.playing #lower-play:after{content:"";position:absolute;inset:2px;border-radius:50%;border:1px solid var(--hot);
+    filter:drop-shadow(0 0 3px var(--gas));animation:ignite .8s ease-out forwards;pointer-events:none}
+}
+@media(max-width:600px){
+ .marquee use:nth-last-child(2){stroke-width:11}
+ .marquee use:last-child{stroke-width:6}
+}
+@media(forced-colors:active){#play:before,#lower-play:before{border-color:ButtonText}.marquee use{stroke:CanvasText!important;filter:none}}
+/* The mark is also the repository link. Keep its hit area fixed while bending. */
+header .label{justify-self:start;min-height:44px;min-width:44px;border-radius:7px;touch-action:manipulation}
+header .label svg{height:auto;aspect-ratio:1;overflow:visible;stroke:none;transition:color .32s ease,filter .32s ease}
+header .label:is(:hover,:focus-visible) svg{color:var(--cool-2);filter:drop-shadow(0 0 1px var(--cool-0)) drop-shadow(0 0 5px color-mix(in srgb,var(--cool-0) 48%,transparent))}
+header .label:focus-visible{outline:1px solid var(--cool-1);outline-offset:3px}
+@media(orientation:landscape) and (max-height:530px){header .label{min-height:34px}}

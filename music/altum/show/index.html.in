@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#0b0c0d">
+<meta name="description" content="Melodic techno by appautomaton. Watch the neon decks move with the music or listen to any of the 38 tracks on its own.">
+<meta property="og:site_name" content="Setloom">
+<meta property="og:type" content="music.song">
+<meta property="og:url" content="https://altum.setloom.pages.dev/">
+<meta property="og:title" content="ALTUM — appautomaton">
+<meta property="og:description" content="Melodic techno by appautomaton. Watch the neon decks move with the music or listen to any of the 38 tracks on its own.">
+<meta property="og:image" content="https://altum.setloom.pages.dev/altum-social.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ALTUM by appautomaton in neon above a Miami sunset, a palm tree and a flamingo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ALTUM — appautomaton">
+<meta name="twitter:description" content="Melodic techno by appautomaton. Watch the neon decks move with the music or listen to any of the 38 tracks on its own.">
+<meta name="twitter:image" content="https://altum.setloom.pages.dev/altum-social.png">
+<meta name="twitter:image:alt" content="ALTUM by appautomaton in neon above a Miami sunset, a palm tree and a flamingo.">
+<title>{{TITLE}} — appautomaton</title>
+<!-- AUDITION_STYLE -->
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="library" aria-hidden="true"><defs>
+<symbol id="mark" viewBox="0 0 50 38">
+ <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round">
+ <path d="M3 13C11 13 12 5 19 5S31 17 38 9L42 5M3 21C11 21 12 13 19 13S31 25 38 17L47 8M3 29C11 29 12 21 19 21S31 33 38 25L47 16M15 31C22 24 30 41 39 32L47 24"/>
+ </g>
+</symbol>
+<symbol id="go" viewBox="0 0 24 24"><path d="M6.3 4.3Q6.3 2.6 7.8 3.5L20 11.15Q21.4 12 20 12.85L7.8 20.5Q6.3 21.4 6.3 19.7Z" fill="none"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 4.5V19.5M16 4.5V19.5" fill="none" stroke-width="2.8"/></symbol>
+<symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q3.5 4 0 8M19 5q6 7 0 14"/></symbol>
+<symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+<symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="circles" viewBox="0 0 24 24"><circle cx="9" cy="12" r="7"/><circle cx="15" cy="12" r="7"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M5 12l7-7 7 7M12 5v15"/></symbol>
+<symbol id="phones" viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v7H5q-2 0-2-2zm18 0h-4v7h2q2 0 2-2Z"/></symbol>
+<symbol id="wave" viewBox="0 0 24 24"><path d="M2 10v4M6 6v12M10 2v20M14 8v8M18 5v14M22 10v4"/></symbol>
+</defs></svg>
+<main id="stage">
+<header>
+ <a class="label" href="https://github.com/appautomaton/setloom" target="_blank" rel="noopener noreferrer" aria-label="Setloom on GitHub (opens in a new tab)">
+   <svg viewBox="0 0 50 50" aria-hidden="true" focusable="false">
+    <use class="wave-logo" href="#mark" x="0" y="6" width="50" height="38"/>
+    <path class="brand-bend" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Primer Octicons · mark-github-24
+MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<path class="github-logo" d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943" transform="translate(1 1) scale(2)" fill="currentColor" stroke="none" visibility="hidden"/>
+   </svg><span>setloom</span>
+ </a>
+ <div class="credit"><h1><span class="sr">{{TITLE}}</span><svg class="marquee" aria-hidden="true" viewBox="0 -3 758 106" fill="currentColor" fill-rule="evenodd"><!-- WORDMARK --></svg></h1>
+ <p>appautomaton</p></div>
+ <nav aria-label="Stage layout">
+  <a href="#decks" title="Twin decks" aria-label="Twin decks"><svg><use href="#circles"/></svg><span>Decks</span></a>
+  <a href="#pads" title="Pad grid" aria-label="Pad grid"><svg><use href="#grid"/></svg><span>Pads</span></a>
+ <button id="jump-tracks" title="View 38 tracks" aria-label="View 38 tracks"><svg><use href="#wave"/></svg><span>Tracks</span><b>38</b></button>
+ </nav>
+</header>
+<section id="performance" aria-label="Light performance">
+ <div id="instrument" aria-hidden="true"></div>
+ <p class="sr">The illuminated instrument follows the recorded performance. The left side shows rhythm and bass, the right side carries the melody, and the middle follows the mix and its echoes.</p>
+</section>
+<footer>
+ <button id="play" aria-label="Play" title="Play or pause (Space)"><svg><use href="#go"/></svg></button>
+ <span id="time">0:00</span>
+ <div class="timeline">
+   <div class="rail"><i></i></div>
+   <input type="range" id="seek" min="0" max="340.645" value="0" step=".01" aria-label="Playback position">
+   <output hidden></output>
+ </div>
+ <span class="duration">5:41</span>
+ <div class="sound"><button id="speaker" aria-label="Mute"><svg><use href="#sound"/></svg></button>
+ <input type="range" id="volume" aria-label="Volume" min="0" max="1" step=".01" value="1"></div>
+ <button id="fullscreen" aria-label="Enter fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button>
+</footer>
+<button id="stage-solo" hidden title="Return to full mix"></button>
+<p id="error" role="alert" hidden></p>
+<div id="fallback"><!-- AUDITION_AUDIO --></div>
+</main>
+<section id="tracks" aria-labelledby="track-title">
+  <div class="track-intro">
+    <div><h2 id="track-title">Tracks <sup>38</sup></h2>
+      <p>32 instruments &nbsp;·&nbsp; 6 FX returns</p></div>
+    <button class="to-stage"><svg><use href="#up"/></svg>Back to stage</button>
+  </div>
+  <div class="track-tools">
+    <div class="families" role="group" aria-label="Filter tracks"></div>
+    <div class="track-ruler"><div>Solo a track</div><div class="scale" aria-hidden="true"></div><span></span></div>
+  </div>
+  <div id="lanes"></div>
+  <div class="now-bar" hidden>
+    <div class="transport-inner">
+      <button id="lower-play" aria-label="Play"><svg><use href="#go"/></svg></button>
+      <div id="identity"><span id="track-name">Full mix</span><small id="position">0:00 / 5:41</small></div>
+      <div id="position-slider"><i></i><input type="range" id="lower-seek" aria-label="Playback position" min="0" step=".01" value="0"></div>
+      <button id="next-sound" hidden>Next sound</button>
+      <button class="return-mix" hidden><svg><use href="#wave"/></svg>Full mix</button>
+      <button class="to-stage" title="Back to stage" aria-label="Back to stage"><svg><use href="#up"/></svg></button>
+    </div>
+  </div>
+  <p class="sr" role="status" id="status"></p>
+</section>
+<!-- AUDITION_PLAYER -->
+</body></html>

@@ -7,6 +7,8 @@ and agent guidance. The agent is responsible for musical taste, creative
 judgment and production quality. The human gives direction, hears the result
 and decides whether it succeeds. Rejected work needs substantive revision.
 
+**[Listen to ALTUM](https://altum.setloom.pages.dev/)** · [Explore the score and sound design](music/altum/) · [Build the interactive player](music/altum/show/)
+
 ## Working with music
 
 Start with the intended effect and the actual recording or performance. Inspect
@@ -76,6 +78,7 @@ See [working stages](docs/workflow.md#working-stages).
 
 ## Existing productions
 
+- [ALTUM](music/altum/) pairs 32 editable MIDI parts and 16 Surge XT instruments with a [neon performance](https://altum.setloom.pages.dev/) and six spatial returns.
 - [Umklapp](music/umklapp/): an original techno piece, synthesized entirely from its own source.
 - [Palimpsest](music/palimpsest/): an original piece composed as one score file and rendered in two stages.
 
