@@ -869,6 +869,69 @@ test('score-plate example derives honest PCM RMS waveforms and cues with real re
   assert.ok(layerBassReed.voice > 0.5);
 });
 
+test('visuals import without a browser or globals, and the classic bundle offers the same pieces', async () => {
+  const visuals = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  assert.equal('Loom' in globalThis, false);
+  assert.equal('SetloomVisuals' in globalThis, false);
+  for (const [name, value] of Object.entries(visuals)) assert.notEqual(value, undefined, `${name} is exported but does not exist`);
+
+  const bundle = fs.readFileSync(path.join(DIST_DIR, 'browser', 'visuals.js'), 'utf8');
+  assert.equal(bundle.toLowerCase().includes('</script'), false);
+  const sandbox = {btoa, atob};
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bundle, sandbox);
+  assert.deepEqual(Object.keys(sandbox).sort(), ['SetloomVisuals', 'atob', 'btoa', 'globalThis']);
+  for (const kind of ['forms', 'looks', 'palettes']) {
+    assert.deepEqual(Object.keys(sandbox.SetloomVisuals[kind]), Object.keys(visuals[kind]));
+  }
+  // The names written into the types are the names there are.
+  const types = fs.readFileSync(path.join(DIST_DIR, 'types', 'visuals.d.ts'), 'utf8');
+  for (const name of [...Object.keys(visuals.forms), ...Object.keys(visuals.looks), ...Object.keys(visuals.palettes)]) assert.match(types, new RegExp(`'${name}'`));
+  for (const name of Object.keys(visuals)) assert.match(types, new RegExp(`export (?:function|const) ${name}\\b`), `${name} has no type`);
+});
+
+test('makeScore reads notes and measured levels, and says what is wrong with a song it cannot read', async () => {
+  const {makeScore, createSound, addSong} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const score = makeScore({bpm: 120, duration: 4, parts: [
+    {id: 'bass', name: 'Bass', notes: [[2, 1, 36, 127], [0, 0.5, 48, 64]]},
+    {name: 'Voice', levels: Float32Array.from({length: 125}, (_, i) => i < 60 ? 0 : 0.5)},
+  ]});
+  assert.deepEqual(JSON.parse(JSON.stringify(score)), score);   // It can be stored.
+  assert.deepEqual(score.parts.map(p => p.id), ['bass', 2]);
+  assert.deepEqual(score.notes.map(n => n[0]), [0, 2]);
+
+  const sound = createSound(score), bass = sound.row('bass'), voice = sound.row(2);
+  assert.ok(sound.level(bass, 2.05) > 0.8 && sound.level(bass, 1.6) < 0.02);
+  assert.ok(sound.level(bass, 3.02) > sound.level(bass, 3.3));
+  assert.ok(sound.level(voice, 1) === 0 && Math.abs(sound.level(voice, 3) - 0.5) < 0.01);
+  assert.throws(() => sound.row('drums'), /Unknown part: drums/);
+
+  assert.throws(() => makeScore({parts: [{notes: [[0, 1, 60, 90]]}]}), /bpm/);
+  assert.throws(() => makeScore({bpm: 120, parts: []}), /parts/);
+  assert.throws(() => makeScore({bpm: 120, parts: [{name: 'Pad'}]}), /"Pad" has neither/);
+  assert.throws(() => makeScore({bpm: 120, parts: [{name: 'Pad', notes: [[0, 1, 60]]}]}), /"Pad" has a note that is not/);
+  assert.throws(() => makeScore({bpm: 120, parts: [{id: 1, notes: [[0, 1, 60, 90]]}, {id: 1, notes: [[0, 1, 60, 90]]}]}), /Two parts have the id 1/);
+  assert.throws(() => addSong('poem', {}), /"poem" needs `groups`/);
+});
+
+test('every form draws in every part of the study, and the same second gives the same drawing', async () => {
+  const catalog = path.join(PKG_DIR, 'examples', 'visuals', 'catalog.mjs');
+  const checked = spawnSync(process.execPath, [catalog, '--check'], {encoding: 'utf8'});
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+
+  const listed = JSON.parse(execFileSync(process.execPath, [catalog, '--json'], {encoding: 'utf8'}));
+  const {forms, looks, study, createSound} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  assert.deepEqual(Object.keys(listed.form), Object.keys(forms));
+  assert.deepEqual(Object.keys(listed.look), ['cloth', ...Object.keys(looks)]);
+
+  const {score} = study(), at = t => ({sound: createSound(score), t, turn: t, flow: t / 8, kick: 0.4, lean: 0.2});
+  for (const [name, form] of Object.entries(forms)) {
+    const first = JSON.stringify(form.draw(at(41.3)));
+    form.draw(at(12));
+    assert.equal(JSON.stringify(form.draw(at(41.3))), first, `${name} remembers an earlier frame`);
+  }
+});
+
 test('package.json maintains zero runtime deps, strict tarball allowlist, valid exports, and AGPL licensing', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8'));
   assert.equal(pkg.name, '@appautomaton/setloom');
@@ -878,6 +941,7 @@ test('package.json maintains zero runtime deps, strict tarball allowlist, valid 
     'dist/', 'scripts/build.mjs', 'examples/listen.mjs',
     'examples/score-plate/app.js', 'examples/score-plate/generate-audio.mjs',
     'examples/score-plate/index.html', 'examples/score-plate/score.js', 'examples/score-plate/style.css',
+    'examples/visuals/README.md', 'examples/visuals/catalog.mjs', 'examples/visuals/live.html', 'examples/visuals/sheet.html',
     'LICENSE', 'NOTICE', 'README.md',
   ]);
   execFileSync(process.execPath, [path.join(PKG_DIR, 'scripts', 'build.mjs'), '--from-package', '--check']);

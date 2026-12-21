@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Setloom contact sheet</title>
+<style>
+  body { margin: 0; background: #000; display: grid; gap: 3px }
+  div { position: relative; margin-bottom: 20px } p { position: absolute; top: 100%; margin: 0; font: 12px/20px 'Avenir Next', sans-serif; color: #bbb } img, svg { display: block; width: 100% } svg { position: absolute; inset: 0; height: 100% }
+</style>
+<script src="../../dist/browser/visuals.js"></script>
+<script>
+  // ?forms=coupe:city,palms&looks=neon,block,ink&palettes=tropic&t=40&cols=2&w=1600&song=my-song.js
+  // `song` is a script that sets `SONG = {score, recipe}`. Without one you see the study that comes with the package.
+  globalThis.Loom = SetloomVisuals;
+  const q = new URLSearchParams(location.search);
+  if (q.get('song')) {
+    const song = new URL(q.get('song'), location.href);
+    if (song.protocol !== location.protocol || song.host !== location.host) throw new Error('`song` has to be a script from the same place as this page.');
+    document.write(`<script src="${song.href}"></` + 'script>');
+  }
+</script>
+<body>
+<script>
+  const {score, recipe} = globalThis.SONG || Loom.study(), list = (k, d) => (q.get(k) || d).split(',');
+  const t = Number(q.get('t') ?? 40), W = Number(q.get('w')) || 1600, H = Math.round(W * 9 / 16);
+  document.body.style.gridTemplateColumns = `repeat(${Number(q.get('cols')) || 2}, 1fr)`;
+  const looms = {}, NS = 'http://www.w3.org/2000/svg';
+  const loomFor = key => {
+    if (!looms[key]) {
+      looms[key] = Loom.createLoom(document.createElement('canvas'), score);
+      looms[key].use(Loom.recipeFor(recipe, key));
+    }
+    return looms[key];
+  };
+  const sound = Loom.createSound(score), kick = sound.group(recipe.groups.low.parts, t, 0.06), voice = sound.group(recipe.groups.voice.parts, t, 0.5), bars = t * score.bpm / 240;
+  // Cells are drawn one at a time: a long sheet in a single task can exhaust the graphics card and lose the context.
+  (async () => {
+    for (const palette of list('palettes', 'song')) for (const name of list('forms', 'coupe')) for (const key of list('looks', 'silk,neon,block,ink,sketch')) {
+      if (!Loom.looks[key]) throw new Error(`No figure can be drawn in the look "${key}". There are: ${Object.keys(Loom.looks).join(', ')}`);
+      const material = Loom.looks[key], tone = Loom.tone(recipe, palette, t), cell = document.createElement('div');
+      const back = document.createElementNS(NS, 'svg'), front = document.createElementNS(NS, 'svg'), layer = Loom.createFigureLayer(back, front);
+      const [form, behind] = name.split(':'), poses = Loom.figures.pose({form, behind}, {sound, t, turn: bars * 2, flow: bars / 4, kick, lean: voice * 2 - 1});
+      cell.style.aspectRatio = '16 / 9';
+      cell.append(back);
+      if (material.gl) {
+        const gl = loomFor(key), img = new Image();
+        gl.draw(t, W, H, {tone, figure: layer.raster(material, poses, W, H)});
+        img.src = gl.gl.canvas.toDataURL('image/jpeg', 0.93);
+        cell.append(img);
+      }
+      layer.draw(material, {poses, width: W, height: H, tone, voice, kick, flow: bars / 4});
+      cell.append(front, Object.assign(document.createElement('p'), {textContent: `${name} / ${key} / ${palette}`}));
+      document.body.append(cell);
+      await new Promise(next => setTimeout(next, 30));
+    }
+    document.title += ' · done';
+  })().catch(e => { document.title = `failed: ${e.message}`; document.body.prepend(Object.assign(document.createElement('pre'), {textContent: e.message, style: 'color: #fff'})); });
+</script>
+</html>

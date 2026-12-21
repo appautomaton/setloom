@@ -17,7 +17,7 @@ Deliver a self-contained `index.html` at the song's root that opens directly via
 
 For a single mix with no comparison tools, run `node packages/setloom/scripts/build.mjs` and `node packages/setloom/examples/listen.mjs <mix> --title "Song title" --out tmp/<song>/listen` from the repository, then verify that directory. Use a fresh output directory. The bundled page reads a real amplitude envelope and uses no external fonts or scripts.
 
-For a song-led page, [Aperture and Folio](../../../packages/setloom/README.md#choose-or-extend-a-listening-template) pair the same player with different page layouts and score-driven scenes. Choose one for the piece or supply a custom painter. Keep timing, stem groups and cues in song source. For reconstruction, retain the Studio comparison and verification contract.
+For a song-led page, [Aperture and Folio](../../../packages/setloom/README.md#choose-or-extend-a-listening-template) pair the same player with different page layouts and score-driven scenes. Choose one for the piece or supply a custom painter. Keep timing, stem groups and cues in song source. For a full-screen picture that follows the notes, run `node packages/setloom/examples/visuals/catalog.mjs` to see every form, look and palette, and read the [visuals guide](../../../packages/setloom/examples/visuals/README.md). For reconstruction, retain the Studio comparison and verification contract.
 
 References:
 

@@ -1,7 +1,7 @@
 {
   "name": "@appautomaton/setloom",
-  "version": "0.1.0",
-  "description": "Build offline and web listening rooms with synchronized stem solos, waveform seeking, passage loops and customizable music visuals.",
+  "version": "0.2.0",
+  "description": "Build offline and web listening rooms with synchronized stem solos, waveform seeking and passage loops, and give a song a picture that moves with its notes.",
   "license": "AGPL-3.0-only",
   "author": "AppAutomaton",
   "homepage": "https://github.com/appautomaton/setloom",
@@ -13,7 +13,8 @@
   "type": "module",
   "sideEffects": [
     "**/*.css",
-    "./dist/browser/setloom.js"
+    "./dist/browser/setloom.js",
+    "./dist/browser/visuals.js"
   ],
   "main": "./dist/esm/index.js",
   "types": "./dist/types/index.d.ts",
@@ -46,6 +47,10 @@
       "types": "./dist/types/scenes.d.ts",
       "import": "./dist/esm/scenes.js"
     },
+    "./visuals": {
+      "types": "./dist/types/visuals.d.ts",
+      "import": "./dist/esm/visuals.js"
+    },
     "./layouts.css": {
       "types": "./dist/types/css.d.ts",
       "default": "./dist/browser/layouts.css"
@@ -55,6 +60,7 @@
       "default": "./dist/browser/setloom.css"
     },
     "./browser": "./dist/browser/setloom.js",
+    "./visuals/browser": "./dist/browser/visuals.js",
     "./browser.css": {
       "types": "./dist/types/css.d.ts",
       "default": "./dist/browser/setloom.css"
@@ -69,6 +75,10 @@
     "examples/score-plate/index.html",
     "examples/score-plate/score.js",
     "examples/score-plate/style.css",
+    "examples/visuals/README.md",
+    "examples/visuals/catalog.mjs",
+    "examples/visuals/live.html",
+    "examples/visuals/sheet.html",
     "LICENSE",
     "NOTICE",
     "README.md"

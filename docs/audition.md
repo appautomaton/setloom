@@ -17,6 +17,10 @@ to both. Its `--page` build inlines classic scripts and CSS for the verifier.
 These layouts are optional browser views. Studio's reconstruction presets
 and Reference/Replay workflow remain available independently.
 
+The [visuals guide](../packages/setloom/examples/visuals/README.md) covers the
+full-screen pictures that follow a song's notes, with forms, looks and palettes
+that combine freely. They need WebGL 2 and a page of their own.
+
 ## Entry, build and verification
 
 | File | Role |

@@ -14,7 +14,7 @@ local recording, put FFmpeg and ffprobe on your path and choose a new output
 directory. The listener needs only a browser.
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.1.0
+npm install --save-exact @appautomaton/setloom@0.2.0
 node node_modules/@appautomaton/setloom/examples/listen.mjs mix.wav --title "Nocturne" --out listening-room
 ```
 
@@ -115,9 +115,9 @@ CSS tags above with exact versioned URLs. Keep the recording on the site.
 The optional layout stylesheet belongs after the player stylesheet.
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.1.0/dist/browser/setloom.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.1.0/dist/browser/layouts.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.1.0/dist/browser/setloom.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/setloom.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/layouts.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/setloom.js"></script>
 ```
 
 Keep local pages self-contained. The examples above inline the browser files
@@ -185,6 +185,32 @@ and mount the next scene with the same transport. Call `player.redraw()`
 to refresh a paused waveform after a palette change. Only call
 `player.destroy()` when the player itself is leaving. The stage uses the
 transport's clock, sleeps offscreen and respects reduced motion.
+
+## Draw a picture that moves with the notes
+
+`@appautomaton/setloom/visuals` draws a whole picture from a song's notes and levels. You choose what is drawn,
+what stands behind it, what it is made of and its colours, and any choice works with any other.
+
+| Choice | What there is |
+| --- | --- |
+| Form | `coupe`, `hotel`, `rooms`, `city`, `palms`, `flamingo`, `jellyfish`, `whale` |
+| Behind it | `city`, `palms` |
+| Look | `cloth`, `silk`, `neon`, `block`, `ink`, `sketch` |
+| Palette | Twelve named ones, and `mix-<number>` for as many more as you like |
+
+```js
+import { createStage, study } from '@appautomaton/setloom/visuals';
+
+const { score, recipe } = study();   // A short piece of ours. Use your own song here.
+const stage = createStage(document.getElementById('picture'), score, recipe);
+stage.set({ look: 'neon', form: 'coupe', behind: 'palms', palette: 'tropic' });
+stage.follow(player.transport);
+```
+
+To try the choices first, open `node_modules/@appautomaton/setloom/examples/visuals/live.html` from disk. The
+[visuals guide](examples/visuals/README.md) shows how to use your own song and how to add a form, a look or a palette.
+The stage needs WebGL 2, draws at most 30 times a second and rests while the player is paused. It is a separate file,
+so a page that only plays music doesn't load it.
 
 ## Typography for hosted pages
 
@@ -259,7 +285,7 @@ Passing an existing `transport` to `mountPlayer` keeps that transport alive
 when the view is destroyed, unless you pass `ownTransport: true`.
 For custom views, the root module also exports `Transport`, `MultiSolo`, `EditionMatrix`,
 `mountWaveform`, `mountStemConsole`, `mountPianoRoll` and `mountWebGLStage`.
-The focused imports are `/transport`, `/player`, `/indexed-mp3`, `/multi-solo`, `/scenes` and `/tube-morph`.
+The focused imports are `/transport`, `/player`, `/indexed-mp3`, `/multi-solo`, `/scenes`, `/tube-morph` and `/visuals`.
 
 Pass `theme: 'dark'` for the dark palette. Scope overrides to your host,
 for example `#stage .sl-player { --sl-accent: #1b436b; --sl-radius: 2px; }`.
@@ -270,7 +296,8 @@ display the corresponding slice.
 ## Development and license
 
 The build reads the same transport, MP3 indexing and SVG morph sources that
-Python reads from `src/setloom/audition/`. Python's offline page builder
+Python reads from `src/setloom/audition/`. The visuals are in `src/visuals/`
+and become one module and one browser script. Python's offline page builder
 continues to work without npm. From the repository root, run
 `node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs`
 and `node packages/setloom/scripts/build.mjs --check` to verify the outputs.

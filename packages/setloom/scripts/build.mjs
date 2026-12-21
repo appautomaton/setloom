@@ -33,6 +33,20 @@ const TRANSPORT_EXPORTS = [
   'mountWebGLStage',
 ];
 
+// The visuals are plain scripts that share one `Loom` object, in this order.
+const VISUALS = [
+  'loom', 'color', 'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'lines',
+  'forms/_pen', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
+  'forms/jellyfish', 'forms/palms', 'forms/rooms', 'forms/whale',
+  'figures', 'materials', 'stage', 'palettes', 'score',
+];
+const VISUALS_OPEN = 'const Loom = (() => {';
+const VISUALS_CLOSE = '\nreturn Loom;\n})();\n';
+const VISUALS_EXPORTS = [
+  'createStage', 'addSong', 'makeScore', 'study', 'forms', 'looks', 'palettes', 'palette', 'recipes', 'people', 'ingredients',
+  'createSound', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
+];
+
 function readExact(filePath) {
   return fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
 }
@@ -58,6 +72,36 @@ function stripModuleSyntax(source, label) {
     throw new Error(`Expected mountPlayer function in ${label}`);
   }
   return joined;
+}
+
+// One module and one classic script from the same text. In the npm archive the unminified module is the source.
+function generateVisuals() {
+  const dir = path.join(PKG_DIR, 'src', 'visuals');
+  let body;
+  if (fromPackage) {
+    const module = readExact(path.join(DIST_DIR, 'esm', 'visuals.js'));
+    const from = module.indexOf(VISUALS_OPEN) + VISUALS_OPEN.length, to = module.lastIndexOf(VISUALS_CLOSE);
+    if (to < from) throw new Error('dist/esm/visuals.js does not have the shape this script gives it');
+    body = module.slice(from, to);
+  } else {
+    const found = ['', 'forms/', 'ingredients/'].flatMap(folder => fs.readdirSync(path.join(dir, folder))
+      .filter(name => name.endsWith('.js')).map(name => folder + name.slice(0, -3)));
+    const stray = found.filter(name => !VISUALS.includes(name));
+    if (stray.length) throw new Error(`Not in the VISUALS list of scripts/build.mjs: ${stray.join(', ')}`);
+    body = VISUALS.map(name => {
+      const text = readExact(path.join(dir, `${name}.js`)).replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n/, '').trimEnd();
+      // The engine makes the shared object. It lands here instead of on the page.
+      const inside = name === 'loom' ? `const host = {};\n${replaceOnce(text, '})(globalThis);', '})(host);', 'src/visuals/loom.js')}\nconst {Loom} = host;` : text;
+      return `\n// ---- ${name}.js\n${inside}\n`;
+    }).join('');
+    if (body.includes(VISUALS_CLOSE.trim())) throw new Error('A visuals file ends like the bundle does');
+  }
+  const wrapped = `${VISUALS_OPEN}${body}${VISUALS_CLOSE}`, license = '/* SPDX-License-Identifier: AGPL-3.0-only */\n';
+  if (wrapped.toLowerCase().includes('</script')) throw new Error('The visuals must not contain a closing </script sequence.');
+  return [
+    `${license}${wrapped}\nexport const {\n${VISUALS_EXPORTS.map(name => `  ${name},`).join('\n')}\n} = Loom;\n`,
+    `${license}'use strict';\n${wrapped.replace(VISUALS_OPEN, 'globalThis.SetloomVisuals = (() => {')}`,
+  ];
 }
 
 function generateOutputs() {
@@ -154,6 +198,8 @@ function generateOutputs() {
     throw new Error('Browser bundle must not contain a closing </script sequence.');
   }
 
+  const [esmVisuals, browserVisuals] = generateVisuals();
+
   const outputs = new Map([
     ['source/transport.js', transportRaw],
     ['source/indexed_mp3.js', indexedRaw],
@@ -169,10 +215,12 @@ function generateOutputs() {
     ['esm/index.js', esmIndex],
     ['browser/setloom.js', browserBundle],
     ['browser/setloom.css', playerCss],
+    ['esm/visuals.js', esmVisuals],
+    ['browser/visuals.js', browserVisuals],
   ]);
 
   const typesDir = path.join(fromPackage ? DIST_DIR : PKG_DIR, 'types');
-  for (const entry of ['index', 'transport', 'indexed-mp3', 'multi-solo', 'tube-morph', 'player', 'scenes', 'css']) {
+  for (const entry of ['index', 'transport', 'indexed-mp3', 'multi-solo', 'tube-morph', 'player', 'scenes', 'visuals', 'css']) {
     const name = `${entry}.d.ts`;
     outputs.set(`types/${name}`, readExact(path.join(typesDir, name)));
   }

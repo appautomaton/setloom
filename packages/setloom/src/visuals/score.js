@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+// What the pictures know about a song, made from its notes, and a short piece of our own to try them with.
+(function () {
+  const RATE = 31.25;   // Level frames in a second.
+  // How loud a part is, guessed from its notes: struck at once, sinking while held, gone soon after.
+  function levelsOf(notes, frames, rate) {
+    const out = new Float32Array(frames);
+    for (const [start, length, , velocity] of notes) {
+      const end = start + length, last = Math.min(frames, Math.ceil((end + 0.6) * rate));
+      for (let i = Math.max(0, Math.ceil(start * rate)); i < last; i++) {
+        const t = i / rate, held = 0.45 + 0.55 * Math.exp(-(Math.min(t, end) - start) * 2.2);
+        out[i] = Math.max(out[i], velocity / 127 * held * (t > end ? Math.exp(-(t - end) * 9) : 1));
+      }
+    }
+    return out;
+  }
+
+  // `notes` are [start in seconds, length in seconds, MIDI pitch, velocity 1-127]. `levels` are 0-1, `rate` of them a
+  // second, measured from the part's own recording. They show how it was played, so give them when there are stems.
+  Loom.makeScore = function ({title = '', bpm, duration, rate = RATE, parts}) {
+    if (!(bpm > 0)) throw new Error('A score needs `bpm`, the tempo in quarter notes a minute.');
+    if (!Array.isArray(parts) || !parts.length) throw new Error('A score needs `parts`, a list of {id, name, notes}.');
+    const ids = parts.map((p, i) => p.id ?? i + 1), named = i => `Part "${parts[i].name ?? ids[i]}"`;
+    ids.forEach((id, i) => { if (ids.indexOf(id) !== i) throw new Error(`Two parts have the id ${JSON.stringify(id)}.`); });
+    parts.forEach(({notes = [], levels}, i) => {
+      if (!notes.length && !levels) throw new Error(`${named(i)} has neither \`notes\` nor \`levels\`.`);
+      const bad = notes.find(note => !(Array.isArray(note) && note.length >= 4 && note.slice(0, 4).every(Number.isFinite) && note[0] >= 0 && note[1] >= 0));
+      if (bad) throw new Error(`${named(i)} has a note that is not [start, length, pitch, velocity]: ${JSON.stringify(bad)}`);
+    });
+    const long = duration ?? parts.reduce((most, {notes = [], levels}) => notes.reduce((m, [a, b]) => Math.max(m, a + b), Math.max(most, levels ? levels.length / rate : 0)), 0);
+    if (!(long > 0)) throw new Error('A score needs a `duration` in seconds.');
+    const frames = Math.max(2, Math.ceil(long * rate)), bytes = new Uint8Array(parts.length * frames);
+    parts.forEach(({notes = [], levels}, i) => {
+      const row = levels || levelsOf(notes, frames, rate);
+      for (let k = 0; k < frames; k++) bytes[i * frames + k] = Math.round(255 * Math.max(0, Math.min(1, row[k] || 0)));
+    });
+    let energy = '';
+    for (let i = 0; i < bytes.length; i += 8192) energy += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    return {
+      title, bpm, rate, duration: long, frames, energy: btoa(energy),
+      parts: parts.map(({name, group = '', role = ''}, i) => ({id: ids[i], name: name ?? String(ids[i]), group, role})),
+      notes: parts.flatMap(({notes = []}, i) => notes.map(([a, b, c, d]) => [a, b, c, d, i])).sort((a, b) => a[0] - b[0]),
+    };
+  };
+
+  // Forty bars in D minor for sixteen parts, with a scene every four bars. Nothing here is a recording.
+  Loom.study = function () {
+    const BPM = 112, beat = 60 / BPM, BARS = 40, parts = [], chords = [[50, 57, 60, 65], [46, 53, 57, 62], [53, 57, 60, 64], [48, 55, 58, 64]];
+    const chance = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+    // `when` lists the bars a part plays in, as [from, to), and `write(bar)` its notes as [beat, beats, pitch, velocity].
+    const part = (name, group, when, write) => parts.push({name, group, notes: Array.from({length: BARS}, (_, bar) => bar).filter(bar => when.some(([a, b]) => bar >= a && bar < b)).flatMap(bar => write(bar, chords[bar >> 1 & 3]).map(([at, long, pitch, velocity]) => [(bar * 4 + at) * beat, long * beat, pitch, velocity])).filter(n => n[0] >= 0)});
+    const every = (step, make) => Array.from({length: Math.round(4 / step)}, (_, i) => make(i * step, i)).filter(Boolean);
+    part('Kick', 'Drums', [[4, 36], [38, 40]], () => every(1, at => [at, 0.2, 36, 118]));
+    part('Clap', 'Drums', [[8, 24], [28, 36]], () => [[1, 0.15, 39, 92], [3, 0.15, 39, 98]]);
+    part('Hat', 'Drums', [[6, 36]], bar => every(0.5, (at, i) => i % 2 && [at, 0.1, 42, 66 + 30 * chance(bar * 8 + i)]));
+    part('Shaker', 'Drums', [[12, 24], [28, 36]], bar => every(0.25, (at, i) => [at, 0.08, 70, 40 + 36 * chance(bar * 16 + i + 7)]));
+    part('Bass', 'Low', [[4, 24], [26, 38]], (bar, c) => every(0.5, (at, i) => i !== 0 && i !== 4 && [at, 0.4, c[0] - 12 + (i === 7 ? 7 : 0), 84 + 20 * chance(bar + i)]));
+    part('Sub', 'Low', [[8, 24], [28, 36]], (bar, c) => [[0.5, 3.3, c[0] - 24, 88]]);
+    part('Piano', 'Keys', [[0, 12], [16, 32], [36, 40]], (bar, c) => c.flatMap((p, i) => [[0.02 * i, 1.6, p + 12, 74], [2.5 + 0.02 * i, 1, p + 12, 62]]));
+    part('Marimba', 'Keys', [[8, 24], [28, 36]], (bar, c) => every(0.5, (at, i) => chance(bar * 5 + i) > 0.35 && [at, 0.25, c[(i * 3 + bar) % 4] + 24, 70 + 40 * chance(i + bar * 3)]));
+    part('Vibraphone', 'Keys', [[24, 40]], (bar, c) => [[0, 2, c[3] + 12, 72], [1.5, 2, c[1] + 24, 66], [3, 1.5, c[2] + 24, 70]]);
+    part('Pad', 'Air', [[0, 40]], (bar, c) => bar % 2 ? [] : c.map(p => [0, 7.6, p + 12, 58]));
+    part('Bells', 'Air', [[0, 8], [12, 16], [24, 40]], (bar, c) => [[1, 2, c[2] + 36, 60], [3.5, 2, c[bar % 4] + 36, 54]].filter((_, i) => bar % 2 || !i));
+    const line = [[0, 1.5, 0], [1.5, 0.5, 2], [2, 2, 3], [4, 1, 5], [5, 1, 3], [6, 2, 2]], scale = [62, 64, 65, 67, 69, 72, 74];
+    const sing = (up, soft) => bar => line.filter(([at]) => (at >= 4) === (bar % 2 === 1)).map(([at, long, i]) => [at % 4, long * 0.94, scale[(i + (bar >> 2) % 3) % 7] + up, soft + 14 * chance(bar + at)]);
+    part('Horn', 'Lead', [[12, 20], [32, 36]], sing(-5, 92));
+    part('Viola', 'Lead', [[4, 8], [20, 28], [36, 40]], sing(0, 84));
+    part('Voice', 'Lead', [[16, 24], [28, 36]], sing(7, 88));
+    part('Clarinet', 'Lead', [[10, 14], [24, 28]], sing(12, 74));
+    part('Cello', 'Lead', [[0, 4], [22, 30], [36, 40]], (bar, c) => [[0, 3.8, c[0], 80]]);
+    const scene = (bar, form, behind) => ({at: bar * 4 * beat, form, behind}), id = name => parts.findIndex(p => p.name === name) + 1;
+    return {
+      score: Loom.makeScore({title: 'Study', bpm: BPM, duration: BARS * 4 * beat + 2, parts}),
+      recipe: Loom.addSong('study', {
+        groups: {low: {parts: ['Kick', 'Bass', 'Sub'].map(id)}, voice: {parts: ['Horn', 'Viola', 'Voice', 'Clarinet'].map(id)}, air: {parts: ['Pad', 'Bells'].map(id), window: 0.4}},
+        palette: 'tropic', chapters: [0, 12, 24, 32].map(bar => ({at: bar * 4 * beat, over: 4})),
+        forms: [scene(0, 'palms'), scene(4, 'coupe', 'palms'), scene(8, 'hotel'), scene(12, 'city'), scene(16, 'rooms'), scene(20, 'flamingo', 'palms'), scene(24, 'jellyfish'), scene(28, 'coupe', 'city'), scene(32, 'whale', 'city'), scene(36, 'palms')],
+      }),
+    };
+  };
+})();
