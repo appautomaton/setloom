@@ -3,7 +3,23 @@
 
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import pytest
+
+
+def pytest_configure() -> None:
+    """Fail before collection if Python resolves ``setloom`` from another checkout."""
+    expected = (Path(__file__).resolve().parents[1] / "src" / "setloom").resolve()
+    spec = importlib.util.find_spec("setloom")
+    actual = Path(spec.origin).resolve().parent if spec and spec.origin else None
+    if actual != expected:
+        raise pytest.UsageError(
+            f"Resolved setloom from {actual}, expected {expected}. "
+            f"Run the main .venv Python with PYTHONPATH={expected.parent} "
+            "(or unset PYTHONPATH in the main checkout)."
+        )
 
 
 @pytest.fixture(autouse=True)

@@ -84,6 +84,23 @@ Use `setloom <command> --help` for options. For license/policy changes, read
 - Weights live in gitignored `models/`; `.references/` clones are read-only.
   Do not override `HF_HOME`, which holds the user's login.
 
+## Linked worktrees
+
+Create parallel worktrees with native Git under the main checkout's
+`.agents/worktrees/<task>/`. Run dependency syncs and installs only in the
+main checkout. Reuse its Node tools and `uv` environment. From a linked
+worktree's root, put its own source ahead of the main editable install.
+
+```sh
+MAIN="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+PYTHONPATH="$PWD/src" "$MAIN/.venv/bin/python" -m pytest
+```
+
+Use `-m setloom.cli` for the CLI and set `SETLOOM_MODELS_DIR="$MAIN/models"`
+only for commands that need weights. Keep outputs in the working tree's own
+`tmp/`. Before `git worktree remove`, inspect `git -C <worktree> status --ignored`
+and preserve needed artifacts. Git can delete ignored files without warning.
+
 ## Repository boundary
 
 - The root Git repository is public. Keep `local/`, `tmp/` and `models/` outside its

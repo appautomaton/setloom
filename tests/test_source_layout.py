@@ -20,6 +20,8 @@ def test_media_and_private_projects_stay_local(tmp_path):
         "local/reconstructions/example/controls.npz",
         "models/example/config.json",
         "music/song/published/credits.md",
+        ".agents/worktrees/task/src/setloom/cli.py",
+        ".agents/worktrees/task/tmp/study/index.html",
         "artwork/cover.WeBp",
         "mix.WAV",
         "preview.mp3",
@@ -27,7 +29,13 @@ def test_media_and_private_projects_stay_local(tmp_path):
         "music/song/reference.JPEG",
         "music/song/master.flac",
     }
-    public = {"music/song/score.mid", "music/song/controls.npz", "music/song/artwork/prompt.txt"}
+    public = {
+        ".agents/skills/setloom-audition/SKILL.md",
+        "nested/.agents/worktrees/task/src/setloom/cli.py",
+        "music/song/score.mid",
+        "music/song/controls.npz",
+        "music/song/artwork/prompt.txt",
+    }
     result = subprocess.run(
         ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "--stdin"],
         input="\n".join(sorted(private | public)) + "\n",

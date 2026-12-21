@@ -69,3 +69,6 @@ build/
 
 # Session handoffs are local continuity, not repository guidance.
 /.agents/mails/
+
+# Linked Git worktrees created from the main checkout stay local.
+/.agents/worktrees/
