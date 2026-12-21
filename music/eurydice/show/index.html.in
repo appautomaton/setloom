@@ -1,0 +1,144 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#090b0d">
+<!--SHARE_CARD-->
+  <title>EURYDICE — appautomaton</title>
+  <link rel="icon" type="image/png" href="artwork/cover-512.png">
+<!--EURYDICE_CSS-->
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="library" aria-hidden="true"><defs>
+  <symbol id="mark" viewBox="0 0 50 38">
+    <g fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round">
+      <path d="M3 13C11 13 12 5 19 5S31 17 38 9L42 5M3 21C11 21 12 13 19 13S31 25 38 17L47 8M3 29C11 29 12 21 19 21S31 33 38 25L47 16M15 31C22 24 30 41 39 32L47 24"/>
+    </g>
+  </symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="M6.3 4.3Q6.3 2.6 7.8 3.5L20 11.15Q21.4 12 20 12.85L7.8 20.5Q6.3 21.4 6.3 19.7Z" fill="none"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 4.5V19.5M16 4.5V19.5" fill="none" stroke-width="2.8"/></symbol>
+  <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q3.5 4 0 8M19 5q6 7 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m11-5v5h5M9 20v-5H4m11 5v-5h5"/></symbol>
+  <symbol id="sleeve" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><circle cx="12" cy="12" r="4"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M5 12l7-7 7 7M12 5v15"/></symbol>
+  <symbol id="phones" viewBox="0 0 24 24"><path d="M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v7H5q-2 0-2-2zm18 0h-4v7h2q2 0 2-2Z"/></symbol>
+  <symbol id="wave" viewBox="0 0 24 24"><path d="M2 10v4M6 6v12M10 2v20M14 8v8M18 5v14M22 10v4"/></symbol>
+</defs></svg>
+<main id="stage">
+  <header>
+    <a class="label" href="https://github.com/appautomaton/setloom" target="_blank" rel="noopener noreferrer" aria-label="Setloom on GitHub (opens in a new tab)">
+      <svg viewBox="0 0 50 50" aria-hidden="true" focusable="false">
+        <use class="wave-logo" href="#mark" x="0" y="6" width="50" height="38"/>
+      </svg><span>setloom</span>
+    </a>
+    <div class="credit">
+      <h1><span class="sr">EURYDICE</span><svg class="marquee" viewBox="0 0 1160 110" aria-hidden="true">
+        <defs>
+          <path id="title-bends" d="
+            M129 10H53Q45 10 45 18V92Q45 100 53 100H129 M48 54H115
+            M191 10V58C191 86 210 100 239 100C268 100 287 86 287 58V10
+            M351 100V18Q351 10 359 10H403C430 10 443 20 443 33C443 46 430 55 403 55H354 M400 58C415 62 425 78 445 100
+            M495 10L539 54Q543 58 543 66V100 M591 10L549 52
+            M649 18Q649 10 657 10H689C729 10 747 27 747 55C747 83 729 100 689 100H657Q649 100 649 92Z
+            M813 10V100
+            M973 25C964 14 950 10 931 10C899 10 879 28 879 55C879 82 899 100 931 100C950 100 964 96 973 85
+            M1115 10H1039Q1031 10 1031 18V92Q1031 100 1039 100H1115 M1034 54H1101"/>
+          <linearGradient id="gas" x1="0" x2="1">
+            <stop stop-color="var(--warm-0)"/>
+            <stop offset=".30" stop-color="var(--warm-1)"/>
+            <stop offset=".49" stop-color="var(--middle-1)"/>
+            <stop offset=".76" stop-color="var(--cool-1)"/>
+            <stop offset="1" stop-color="var(--cool-0)"/>
+          </linearGradient>
+          <linearGradient id="core" x1="0" x2="1">
+            <stop stop-color="var(--warm-2)"/>
+            <stop offset=".47" stop-color="var(--middle-2)"/>
+            <stop offset="1" stop-color="var(--cool-2)"/>
+          </linearGradient>
+          <filter id="edge-light" filterUnits="userSpaceOnUse" x="-40" y="-40" width="1240" height="190" color-interpolation-filters="sRGB">
+            <feGaussianBlur stdDeviation="5.5"/>
+          </filter>
+          <filter id="spill" filterUnits="userSpaceOnUse" x="-64" y="-64" width="1288" height="238" color-interpolation-filters="sRGB">
+            <feGaussianBlur stdDeviation="14"/>
+          </filter>
+        </defs>
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#title-bends" stroke="url(#gas)" stroke-width="18" opacity=".33" filter="url(#spill)"/>
+          <use href="#title-bends" stroke="url(#gas)" stroke-width="12.5" opacity=".7" filter="url(#edge-light)"/>
+          <use href="#title-bends" stroke="url(#gas)" stroke-width="8.5"/>
+          <use href="#title-bends" stroke="url(#core)" stroke-width="4.2"/>
+        </g>
+      </svg></h1>
+      <p>appautomaton</p>
+    </div>
+    <nav aria-label="Stage navigation">
+      <a id="btn-cover" href="artwork/eurydice-cover.png" target="_blank" rel="noopener noreferrer" title="Album sleeve artwork" aria-label="Album sleeve artwork (opens in a new tab)"><svg><use href="#sleeve"/></svg><span>Cover</span></a>
+      <button id="jump-tracks" type="button" title="View 46 tracks" aria-label="View 46 tracks"><svg><use href="#wave"/></svg><span>Tracks</span><b>46</b></button>
+    </nav>
+  </header>
+
+  <section id="performance" aria-label="Visual performance">
+    <div id="vj-stage" role="button" tabindex="0" aria-label="Toggle playback on visual stage">
+      <canvas id="gl-veil" aria-hidden="true"></canvas>
+      <svg id="svg-sculpture" viewBox="0 0 1600 720" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+    </div>
+    <div class="stage-whisper" aria-live="polite"><span id="stage-act">Footsteps</span><span class="whisper-sep" aria-hidden="true">·</span><span id="stage-note">Two hollow knocks beneath the first chord.</span></div>
+    <button id="stage-solo" type="button" hidden title="Return to full mix"></button>
+    <p class="sr">The continuous light stage follows the recorded performance of EURYDICE across all 46 tracks. Click the stage to play or pause, or select any lit glass pad to solo its track.</p>
+  </section>
+
+  <footer>
+    <button id="play" type="button" aria-label="Play" title="Play or pause (Space)"><svg><use href="#go"/></svg></button>
+    <span id="time">0:00</span>
+    <div class="timeline">
+      <div class="rail"><i></i><div class="cue-ticks" id="cue-ticks" aria-hidden="true"></div></div>
+      <input type="range" id="seek" min="0" max="330.24" value="0" step="0.01" aria-label="Playback position">
+      <output id="seek-preview" hidden></output>
+    </div>
+    <span class="duration">5:30</span>
+    <div class="sound">
+      <button id="speaker" type="button" aria-label="Mute"><svg><use href="#sound"/></svg></button>
+      <input type="range" id="volume" aria-label="Volume" min="0" max="1" step="0.01" value="1">
+    </div>
+    <button id="fullscreen" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button>
+    <p id="error" role="alert" hidden></p>
+    <audio id="audition-audio" preload="metadata" hidden></audio>
+  </footer>
+</main>
+
+<section id="tracks" aria-labelledby="track-title">
+  <div class="track-intro">
+    <div>
+      <h2 id="track-title">Tracks <sup>46</sup></h2>
+      <p><span>40 instruments</span><span>6 FX returns</span><span>F minor</span><span>125 BPM</span></p>
+    </div>
+    <button class="to-stage" type="button"><svg><use href="#up"/></svg>Back to stage</button>
+  </div>
+  <div class="track-tools">
+    <div class="families" role="group" aria-label="Filter tracks"></div>
+    <div class="track-ruler"><div>Solo a track</div><div class="scale" aria-hidden="true"></div><span></span></div>
+  </div>
+  <div id="lanes"></div>
+  <div class="now-bar" hidden>
+    <div class="transport-inner">
+      <button id="lower-play" type="button" aria-label="Play"><svg><use href="#go"/></svg></button>
+      <div id="identity"><span id="track-name">Full mix</span><small id="position">0:00 / 5:30</small></div>
+      <div id="position-slider"><i></i><input type="range" id="lower-seek" aria-label="Playback position" min="0" max="330.24" step="0.01" value="0"></div>
+      <button id="next-sound" type="button" hidden>Next sound</button>
+      <button class="return-mix" type="button" hidden><svg><use href="#wave"/></svg>Full mix</button>
+      <button class="to-stage" type="button" title="Back to stage" aria-label="Back to stage"><svg><use href="#up"/></svg></button>
+    </div>
+  </div>
+  <p class="sr" role="status" id="status"></p>
+</section>
+
+<!--AUDITION_DATA-->
+<!--SETLOOM_SCRIPT-->
+<!--EURYDICE_SCRIPTS-->
+</body>
+</html>
