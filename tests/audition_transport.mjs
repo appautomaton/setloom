@@ -670,6 +670,456 @@ test('indexed MP3 trims metadata and encoder delay, waits for append and keeps t
   assert.deepEqual(session.options.map(o => o.path), ['mix.mp3','keys.mp3']);
 });
 
+function setupIndexedHarness({protocol = 'https:', fetchImpl = null, resetReadyOnSrc = true} = {}) {
+  const {context, transport} = setup({ready: false});
+  transport.destroy();
+  const sources = [];
+  const revoked = [];
+  const mediaList = [];
+  class TrackedMedia {
+    constructor() {
+      this.events = new Map();
+      this.readyState = 0;
+      this.duration = 100;
+      this._currentTime = 0;
+      this.currentTimeWrites = [];
+      this.paused = true;
+      this.ended = false;
+      this.muted = false;
+      this.seeking = false;
+      this.volume = 1;
+      this.playbackRate = 1;
+      this.preload = 'metadata';
+      this.playCalls = 0;
+      this._src = '';
+      mediaList.push(this);
+    }
+    get currentTime() { return this._currentTime; }
+    set currentTime(value) {
+      this.currentTimeWrites.push(value);
+      this._currentTime = value;
+    }
+    get src() { return this._src; }
+    set src(value) {
+      this._src = value;
+      if (resetReadyOnSrc) this.readyState = 0;
+    }
+    addEventListener(name, listener) {
+      if (!this.events.has(name)) this.events.set(name, new Set());
+      this.events.get(name).add(listener);
+    }
+    removeEventListener(name, listener) { this.events.get(name)?.delete(listener); }
+    emit(name) { for (const listener of [...(this.events.get(name) || [])]) listener(); }
+    load() {}
+    replaceWith() {}
+    removeAttribute(name) { if (name === 'src') this.src = ''; }
+    cloneNode() {
+      const next = new TrackedMedia();
+      next.preload = this.preload;
+      return next;
+    }
+    pause() { const wasPlaying = !this.paused; this.paused = true; if (wasPlaying) this.emit('pause'); }
+    async play() {
+      this.playCalls++;
+      this.paused = false;
+      this.emit('play');
+    }
+    metadata(duration) {
+      if (duration !== undefined) this.duration = duration;
+      this.readyState = 1;
+      this.emit('loadedmetadata');
+    }
+  }
+  class MediaSource {
+    static isTypeSupported(type) { return type === 'audio/mpeg'; }
+    constructor() {
+      this.sourceBuffers = [];
+      this.readyState = 'open';
+      sources.push(this);
+    }
+    addEventListener(name, fn) { this[name] = fn; }
+    addSourceBuffer() {
+      const buffer = {
+        addEventListener(name, fn) { this[name] = fn; },
+        appendBuffer(bytes) { this.bytes = Array.from(bytes); },
+      };
+      this.sourceBuffers.push(buffer);
+      return buffer;
+    }
+    endOfStream() { this.readyState = 'ended'; }
+  }
+  Object.assign(context, {
+    window: {MediaSource},
+    MediaSource,
+    AbortController,
+    atob,
+    location: {protocol},
+    document: {getElementById: () => null},
+    fetch: fetchImpl || (async () => ({ok: true, arrayBuffer: async () => new Uint8Array([0, 1, 2, 3, 4, 5]).buffer})),
+    URL: {
+      createObjectURL: () => 'blob:' + sources.length,
+      revokeObjectURL: url => revoked.push(url),
+    },
+  });
+  vm.runInContext(
+    fs.readFileSync(new URL('../src/setloom/audition/indexed_mp3.js', import.meta.url), 'utf8'),
+    context
+  );
+  return {context, TrackedMedia, mediaList, sources, revoked};
+}
+
+test('indexed MP3 fallback with offset never writes session time as file time (46 vs 6)', async () => {
+  // Case 1: Fallback during select() before metadata arrives (fetch failure), paused.
+  const h1 = setupIndexedHarness({
+    fetchImpl: async url => {
+      if (url === 'excerpt.mp3') throw new Error('network down');
+      return {ok: true, arrayBuffer: async () => new Uint8Array([0, 1, 2, 3, 4, 5]).buffer};
+    },
+  });
+  const session = {
+    default: 'master',
+    options: [
+      {id: 'master', label: 'Master', path: 'master.mp3', duration: 100, offset: 0, gain: 1},
+      {id: 'excerpt', label: 'Excerpt', path: 'excerpt.mp3', duration: 10, offset: 40, gain: 1},
+    ],
+  };
+  const indices = {master: [2, 0.024], excerpt: [2, 0.012]};
+  const p1 = h1.context.makePlayer(new h1.TrackedMedia(), session, indices);
+  await h1.sources[0].sourceopen();
+  h1.sources[0].sourceBuffers[0].updateend();
+  h1.mediaList[0].metadata(100);
+  p1.seek(46);
+
+  const switching = p1.select('excerpt');
+  const excerptEl = h1.mediaList[1];
+  await h1.sources[1].sourceopen();
+  // Fallback switched src to original without ever writing 46 to currentTime.
+  assert.equal(excerptEl.src, 'excerpt.mp3');
+  assert.equal(excerptEl.preload, 'metadata');
+  assert.deepEqual(excerptEl.currentTimeWrites, []);
+  excerptEl.metadata(10);
+  assert.equal(await switching, true);
+  assert.deepEqual(excerptEl.currentTimeWrites, [6]);
+  assert.equal(p1.now(), 46);
+  assert.equal(excerptEl.playCalls, 0);
+  p1.destroy();
+  // Each blob URL is revoked strictly once (fallback already revoked blob:2).
+  assert.deepEqual(h1.revoked, ['blob:1', 'blob:2']);
+
+  // Case 2: Fallback during playing select() AFTER blob metadata arrived (SourceBuffer error).
+  const h2 = setupIndexedHarness();
+  const p2 = h2.context.makePlayer(new h2.TrackedMedia(), session, indices);
+  await h2.sources[0].sourceopen();
+  h2.sources[0].sourceBuffers[0].updateend();
+  h2.mediaList[0].metadata(100);
+  p2.seek(46);
+  await p2.play();
+
+  const sw2 = p2.select('excerpt');
+  const ex2 = h2.mediaList[1];
+  await h2.sources[1].sourceopen();
+  // Blob fires metadata first, then SourceBuffer errors and triggers fallback.
+  ex2.metadata(10);
+  await Promise.resolve();
+  h2.sources[1].sourceBuffers[0].error();
+  assert.equal(ex2.src, 'excerpt.mp3');
+  assert.equal(ex2.readyState, 0);
+  assert.deepEqual(ex2.currentTimeWrites, []);
+  // Select waits for native metadata before seeking and resuming playback.
+  ex2.metadata(10);
+  assert.equal(await sw2, true);
+  assert.deepEqual(ex2.currentTimeWrites, [6]);
+  assert.equal(p2.now(), 46);
+  assert.equal(p2.state().playing, true);
+  p2.destroy();
+  assert.deepEqual(h2.revoked, ['blob:1', 'blob:2']);
+
+  // Case 3a: Fallback while paused outside loading (!loading) before metadata arrives.
+  const h3a = setupIndexedHarness({
+    fetchImpl: async () => { throw new Error('offline'); },
+  });
+  const offsetOnly = {
+    default: 'excerpt',
+    options: [{id: 'excerpt', label: 'Excerpt', path: 'excerpt.mp3', duration: 10, offset: 40, gain: 1}],
+  };
+  const el3a = new h3a.TrackedMedia();
+  const p3a = h3a.context.makePlayer(el3a, offsetOnly, {excerpt: [2, 0.012]});
+  p3a.seek(46);
+  await h3a.sources[0].sourceopen();
+  assert.equal(el3a.src, 'excerpt.mp3');
+  assert.deepEqual(el3a.currentTimeWrites, []);
+  el3a.metadata(10);
+  assert.deepEqual(el3a.currentTimeWrites, [6]);
+  assert.equal(el3a.playCalls, 0);
+  assert.equal(p3a.now(), 46);
+  p3a.destroy();
+  assert.deepEqual(h3a.revoked, ['blob:1']);
+
+  // Case 3b: Fallback while !loading when a mock keeps readyState >= 1 across src reset.
+  const h3b = setupIndexedHarness({
+    fetchImpl: async () => { throw new Error('offline'); },
+    resetReadyOnSrc: false,
+  });
+  const el3b = new h3b.TrackedMedia();
+  const p3b = h3b.context.makePlayer(el3b, offsetOnly, {excerpt: [2, 0.012]});
+  el3b.metadata(10);
+  p3b.seek(46);
+  el3b.currentTimeWrites.length = 0;
+  await h3b.sources[0].sourceopen();
+  assert.deepEqual(el3b.currentTimeWrites, [6]);
+  assert.equal(el3b.playCalls, 0);
+  assert.equal(p3b.now(), 46);
+  p3b.destroy();
+  assert.deepEqual(h3b.revoked, ['blob:1']);
+});
+
+test('indexed MP3 never mutates caller session or options across concurrent players', async () => {
+  const h = setupIndexedHarness();
+  const session = Object.freeze({
+    default: 'lead',
+    options: Object.freeze([
+      Object.freeze({id: 'lead', label: 'Lead', path: 'lead.mp3', duration: 60, offset: 0, gain: 1}),
+      Object.freeze({id: 'harmony', label: 'Harmony', path: 'harmony.mp3', duration: 60, offset: 0, gain: 1}),
+    ]),
+  });
+  const indices = {lead: [1, 0.01], harmony: [2, 0.02]};
+  const pA = h.context.makePlayer(new h.TrackedMedia(), session, indices);
+  const pB = h.context.makePlayer(new h.TrackedMedia(), session, indices);
+
+  assert.equal(session.options[0].path, 'lead.mp3');
+  assert.equal(session.options[1].path, 'harmony.mp3');
+  assert.equal(h.mediaList[0].src, 'blob:1');
+  assert.equal(h.mediaList[1].src, 'blob:2');
+
+  await h.sources[0].sourceopen();
+  h.sources[0].sourceBuffers[0].updateend();
+  h.mediaList[0].metadata(60);
+  await h.sources[1].sourceopen();
+  h.sources[1].sourceBuffers[0].updateend();
+  h.mediaList[1].metadata(60);
+
+  const selA = pA.select('harmony');
+  await h.sources[2].sourceopen();
+  h.sources[2].sourceBuffers[0].updateend();
+  h.mediaList[2].metadata(60);
+  assert.equal(await selA, true);
+  assert.equal(session.options[1].path, 'harmony.mp3');
+  assert.equal(pB.state().option, 'lead');
+
+  pA.destroy();
+  pB.destroy();
+  assert.deepEqual(h.revoked, ['blob:1', 'blob:3', 'blob:2']);
+});
+
+test('indexed MP3 caches session.default instead of literal mix', async () => {
+  const fetched = [];
+  const h = setupIndexedHarness({
+    fetchImpl: async url => {
+      fetched.push(url);
+      return {ok: true, arrayBuffer: async () => new Uint8Array([0, 1, 2, 3, 4, 5]).buffer};
+    },
+  });
+  const ids = ['master-v2', 'mix', 'bass', 'lead'];
+  const session = {
+    default: 'master-v2',
+    options: ids.map(id => ({id, label: id, path: id + '.mp3', duration: 60, offset: 0, gain: 1})),
+  };
+  const indices = Object.fromEntries(ids.map(id => [id, [1, 0.01]]));
+  const player = h.context.makePlayer(new h.TrackedMedia(), session, indices);
+
+  const finish = async (sourceIdx, mediaIdx) => {
+    await h.sources[sourceIdx].sourceopen();
+    h.sources[sourceIdx].sourceBuffers[0].updateend();
+    h.mediaList[mediaIdx].metadata(60);
+  };
+  await finish(0, 0); // loads master-v2 -> cache: [master-v2]
+
+  for (const [i, id] of ['mix', 'bass', 'lead'].entries()) {
+    const p = player.select(id);
+    await finish(i + 1, i + 1);
+    assert.equal(await p, true);
+  }
+  // Cache limit is 3: master-v2 (session.default) stayed pinned, literal 'mix' was evicted.
+  assert.deepEqual(fetched, ['master-v2.mp3', 'mix.mp3', 'bass.mp3', 'lead.mp3']);
+
+  const backDefault = player.select('master-v2');
+  await finish(4, 4);
+  assert.equal(await backDefault, true);
+  assert.equal(fetched.length, 4); // cache hit for actual session.default
+
+  const backMix = player.select('mix');
+  await finish(5, 5);
+  assert.equal(await backMix, true);
+  assert.deepEqual(fetched, ['master-v2.mp3', 'mix.mp3', 'bass.mp3', 'lead.mp3', 'mix.mp3']);
+  player.destroy();
+});
+
+test('indexed MP3 handles rapid switches, pending seeks, and unindexed native options cleanly', async () => {
+  const gates = new Map();
+  const signals = [];
+  const h = setupIndexedHarness({
+    fetchImpl: async (url, {signal}) => {
+      signals.push({url, signal});
+      const gate = deferred();
+      gates.set(url, gate);
+      await gate.promise;
+      return {ok: true, arrayBuffer: async () => new Uint8Array([0, 1, 2, 3, 4, 5]).buffer};
+    },
+  });
+  const session = {
+    default: 'master',
+    options: [
+      {id: 'master', label: 'Master', path: 'master.mp3', duration: 100, offset: 0, gain: 1},
+      {id: 'stem', label: 'Stem', path: 'stem.mp3', duration: 100, offset: 0, gain: 1},
+      {id: 'excerpt', label: 'Excerpt', path: 'excerpt.mp3', duration: 10, offset: 40, gain: 1},
+      {id: 'native', label: 'Native WAV', path: 'native.wav', duration: 100, offset: 0, gain: 1},
+    ],
+  };
+  const indices = {master: [1, 0.01], stem: [1, 0.01], excerpt: [2, 0.02]};
+  const player = h.context.makePlayer(new h.TrackedMedia(), session, indices);
+
+  const openMaster = h.sources[0].sourceopen();
+  gates.get('master.mp3').resolve();
+  await openMaster;
+  h.sources[0].sourceBuffers[0].updateend();
+  h.mediaList[0].metadata(100);
+
+  // Rapid switch: start stem, seek, immediately switch to offset excerpt and seek to 47.
+  const first = player.select('stem');
+  const openStem = h.sources[1].sourceopen();
+  player.seek(15);
+  const second = player.select('excerpt');
+  player.seek(47);
+  assert.equal(signals[1].signal.aborted, true);
+  gates.get('stem.mp3').resolve();
+  await openStem;
+  assert.equal(await first, false);
+
+  const openExcerpt = h.sources[2].sourceopen();
+  gates.get('excerpt.mp3').resolve();
+  await openExcerpt;
+  h.sources[2].sourceBuffers[0].updateend();
+  h.mediaList[2].metadata(10);
+  assert.equal(await second, true);
+  assert.equal(player.now(), 47);
+  assert.deepEqual(h.mediaList[2].currentTimeWrites, [7]);
+  assert.equal(h.mediaList[2].playCalls, 0);
+
+  // Switch to unindexed native option: revokes previous blob URL and plays natively.
+  const third = player.select('native');
+  assert.equal(h.mediaList[3].src, 'native.wav');
+  assert.equal(h.mediaList[3].preload, 'metadata');
+  h.mediaList[3].metadata(100);
+  assert.equal(await third, true);
+  assert.equal(player.now(), 47);
+  assert.deepEqual(h.mediaList[3].currentTimeWrites, [47]);
+  player.destroy();
+  assert.deepEqual(h.revoked, ['blob:1', 'blob:2', 'blob:3']);
+});
+
+test('minimal options omitting offset and gain default to 0 and 1 in Transport and indexed MP3', async () => {
+  const {context, media, transport} = setup({ready: true});
+  transport.destroy();
+  const raw = Object.freeze({
+    default: 'main',
+    options: Object.freeze([
+      Object.freeze({id: 'main', label: 'Main', path: 'main.mp3', duration: 60}),
+      Object.freeze({id: 'alt', label: 'Alt', path: 'alt.mp3', duration: 60}),
+    ]),
+  });
+  const el = media[0].cloneNode();
+  const t = new context.SetloomAudition.Transport(raw, el);
+  assert.equal(t.now(), 0);
+  assert.deepEqual([...t.state().bounds], [0, 60]);
+  assert.equal(el.volume, 0.7);
+  t.seek(14);
+  await t.select('alt');
+  assert.equal(t.now(), 14);
+  assert.equal(t.media.currentTime, 14);
+  assert.equal(t.media.volume, 0.7);
+  assert.equal('offset' in raw.options[0], false);
+  assert.equal('gain' in raw.options[0], false);
+  t.destroy();
+
+  // Verify indexed MP3 preserves option identity, defaults 0/1, and handles fallback cleanly.
+  const h = setupIndexedHarness({
+    fetchImpl: async url => {
+      if (url === 'alt.mp3') throw new Error('network error');
+      return {ok: true, arrayBuffer: async () => new Uint8Array([0, 1, 2, 3, 4]).buffer};
+    },
+  });
+  const indexedPlayer = h.context.makePlayer(new h.TrackedMedia(), raw, {
+    main: [1, 0.01],
+    alt: [2, 0.02],
+  });
+  assert.equal(indexedPlayer.now(), 0);
+  assert.deepEqual([...indexedPlayer.state().bounds], [0, 60]);
+  assert.equal(h.mediaList[0].volume, 1);
+  assert.equal(h.mediaList[0].src, 'blob:1');
+  await h.sources[0].sourceopen();
+  h.sources[0].sourceBuffers[0].updateend();
+  h.mediaList[0].metadata(60);
+  indexedPlayer.seek(22);
+
+  const sw = indexedPlayer.select('alt');
+  await h.sources[1].sourceopen();
+  assert.equal(h.mediaList[1].src, 'alt.mp3');
+  h.mediaList[1].metadata(60);
+  assert.equal(await sw, true);
+  assert.equal(indexedPlayer.now(), 22);
+  assert.deepEqual(h.mediaList[1].currentTimeWrites, [22]);
+  assert.equal(h.mediaList[1].volume, 1);
+  assert.equal(raw.options[0].path, 'main.mp3');
+  assert.equal(raw.options[1].path, 'alt.mp3');
+  indexedPlayer.destroy();
+  assert.deepEqual(h.revoked, ['blob:1', 'blob:2']);
+});
+
+test('indexed MP3 preserves target seek past truncated blob duration and initializes src without MediaSource', async () => {
+  // Truncated blob metadata reports duration 2s while user targets 46s on offset 40..50.
+  const h = setupIndexedHarness();
+  const session = {
+    default: 'master',
+    options: [
+      {id: 'master', label: 'Master', path: 'master.mp3', duration: 100, offset: 0, gain: 1},
+      {id: 'excerpt', label: 'Excerpt', path: 'excerpt.mp3', duration: 10, offset: 40, gain: 1},
+    ],
+  };
+  const p = h.context.makePlayer(new h.TrackedMedia(), session, {master: [1, 0.01], excerpt: [1, 0.01]});
+  await h.sources[0].sourceopen();
+  h.sources[0].sourceBuffers[0].updateend();
+  h.mediaList[0].metadata(100);
+  p.seek(46);
+
+  const sw = p.select('excerpt');
+  const exEl = h.mediaList[1];
+  await h.sources[1].sourceopen();
+  exEl.metadata(2); // Truncated MSE metadata before SourceBuffer error triggers fallback.
+  await Promise.resolve();
+  h.sources[1].sourceBuffers[0].error();
+  assert.equal(exEl.src, 'excerpt.mp3');
+  assert.deepEqual(exEl.currentTimeWrites, []);
+  exEl.metadata(10); // Native audio has full 10s duration.
+  assert.equal(await sw, true);
+  assert.equal(p.now(), 46);
+  assert.deepEqual(exEl.currentTimeWrites, [6]);
+  p.destroy();
+
+  // Non-MSE browser branch sets media.src when caller leaves it empty.
+  const {context, transport} = setup({ready: false});
+  transport.destroy();
+  context.window = {};
+  vm.runInContext(
+    fs.readFileSync(new URL('../src/setloom/audition/indexed_mp3.js', import.meta.url), 'utf8'),
+    context
+  );
+  const el = new h.TrackedMedia();
+  const nativeP = context.makePlayer(el, session, {master: [1, 0.01]});
+  assert.equal(el.src, 'master.mp3');
+  assert.equal(el.preload, 'metadata');
+  nativeP.destroy();
+});
+
 test('tube morph keeps separate strokes and reproduces a pose after a seek', () => {
   const context = vm.createContext({});
   vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/tube_morph.js', import.meta.url), 'utf8'), context);
@@ -686,4 +1136,486 @@ test('tube morph keeps separate strokes and reproduces a pose after a seek', () 
   assert.notDeepEqual(mid, pose(0));
   assert.notDeepEqual(mid, pose(1));
   assert.deepEqual(mid, pose(.5));
+});
+
+function createFakeAudioContext({initialState = 'suspended', failResume = null} = {}) {
+  const createdSources = [];
+  const createdGains = [];
+  const ctx = {
+    currentTime: 10.0,
+    state: initialState,
+    destination: {kind: 'destination'},
+    resumeCalls: 0,
+    suspendCalls: 0,
+    closeCalls: 0,
+    decodedCalls: 0,
+    createdSources,
+    createdGains,
+    async resume() {
+      this.resumeCalls += 1;
+      if (failResume) throw failResume;
+      this.state = 'running';
+    },
+    async suspend() {
+      this.suspendCalls += 1;
+      this.state = 'suspended';
+    },
+    async close() {
+      this.closeCalls += 1;
+      this.state = 'closed';
+    },
+    createGain() {
+      const node = {
+        gain: {
+          value: 1,
+          events: [],
+          setValueAtTime(v, t) { this.value = v; this.events.push([v, t]); },
+        },
+        connectedTo: null,
+        disconnected: false,
+        connect(target) { this.connectedTo = target; },
+        disconnect() { this.disconnected = true; },
+      };
+      createdGains.push(node);
+      return node;
+    },
+    createBuffer(channels, length, sampleRate) {
+      const data = Array.from({length: channels}, () => new Float32Array(length));
+      return {
+        numberOfChannels: channels,
+        length,
+        sampleRate,
+        duration: length / sampleRate,
+        getChannelData: ch => data[ch],
+      };
+    },
+    async decodeAudioData(arrayBuffer) {
+      this.decodedCalls += 1;
+      const view = new Uint8Array(arrayBuffer);
+      const duration = view[0] > 0 ? view[0] : 8;
+      return this.createBuffer(1, Math.round(duration * 1000), 1000);
+    },
+    createBufferSource() {
+      const src = {
+        buffer: null,
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        playbackRate: {
+          value: 1,
+          events: [],
+          setValueAtTime(v, t) { this.value = v; this.events.push([v, t]); },
+        },
+        startedAt: null,
+        startedOffset: null,
+        startedDuration: null,
+        stopped: false,
+        disconnected: false,
+        onended: null,
+        connectedTo: null,
+        connect(target) { this.connectedTo = target; },
+        disconnect() { this.disconnected = true; },
+        start(when = 0, offset = 0, duration) {
+          this.startedAt = when;
+          this.startedOffset = offset;
+          this.startedDuration = duration;
+        },
+        stop() { this.stopped = true; },
+      };
+      createdSources.push(src);
+      return src;
+    },
+  };
+  return ctx;
+}
+
+function setupMultiSoloHarness(extraOptions = []) {
+  const baseSession = Object.freeze({
+    title: 'Multi-Solo Study',
+    default: 'mix',
+    options: Object.freeze([
+      Object.freeze({id: 'mix', label: 'Full Mix', path: 'mix.wav', offset: 0, gain: 1, duration: 8}),
+      Object.freeze({id: 'excerpt', label: 'Bridge Excerpt', path: 'excerpt.wav', offset: 3, gain: 0.9, duration: 3}),
+      Object.freeze({id: 'kick', label: 'Kick', path: 'kick.wav', offset: 0, gain: 1, duration: 8}),
+      Object.freeze({id: 'bass', label: 'Bass', path: 'bass.wav', offset: 0, gain: 0.8, duration: 8}),
+      Object.freeze({id: 'vocal', label: 'Vocal', path: 'vocal.wav', offset: 0, gain: 0.75, duration: 8}),
+      ...extraOptions,
+    ]),
+  });
+  const h = setup({ready: true});
+  h.transport.destroy();
+  h.context.AbortController = AbortController;
+  vm.runInContext(
+    fs.readFileSync(new URL('../src/setloom/audition/multi_solo.js', import.meta.url), 'utf8'),
+    h.context
+  );
+  const el = h.media[0].cloneNode();
+  const transport = new h.context.SetloomAudition.Transport(baseSession, el);
+  return {...h, transport, baseSession};
+}
+
+test('MultiSolo enforces explicit eligibility, author order, grouping, and bounded cap without mutating config', async () => {
+  const {context, transport} = setupMultiSoloHarness();
+  const MultiSolo = context.MultiSolo;
+
+  assert.throws(() => new MultiSolo(transport, {}), /explicit non-empty stems/i);
+  assert.throws(() => new MultiSolo(transport, {stems: ['mix', 'kick']}), /prepared mix/i);
+  assert.throws(() => new MultiSolo(transport, {stems: ['excerpt', 'kick']}), /offset/i);
+  assert.throws(() => new MultiSolo(transport, {stems: ['kick', 'kick']}), /duplicate/i);
+  assert.throws(() => new MultiSolo(transport, {stems: ['missing']}), /not declared/i);
+  assert.throws(() => new MultiSolo(transport, {stems: ['kick', 'bass'], maxActive: 1}), /at least 2/i);
+
+  const rawStems = Object.freeze([
+    Object.freeze({id: 'vocal', group: 'Lead', role: 'Main line'}),
+    Object.freeze({id: 'kick', group: 'Foundation'}),
+    'bass',
+  ]);
+  const multi = new MultiSolo(transport, {stems: rawStems, maxActive: 2});
+  assert.deepEqual(
+    [...multi.eligibleStems()].map(s => [s.id, s.group]),
+    [['vocal', 'Lead'], ['kick', 'Foundation'], ['bass', '']]
+  );
+  await assert.rejects(() => multi.setStems(['mix']), /not eligible/i);
+  await assert.rejects(() => multi.setStems(['excerpt']), /not eligible/i);
+  await assert.rejects(() => multi.setStems(['vocal', 'kick', 'bass']), /at most 2/i);
+  assert.throws(() => multi.toggleStem('mix'), /not eligible/i);
+  multi.destroy();
+  transport.destroy();
+});
+
+test('MultiSolo uses ONE AudioContext clock for sample-accurate start, native loop, seek, mute, rate, and bounded lazy loads', async () => {
+  const {context, transport} = setupMultiSoloHarness();
+  const fakeCtx = createFakeAudioContext();
+  const loaded = [];
+  const multi = new context.MultiSolo(transport, {
+    stems: [
+      {id: 'kick', group: 'Foundation'},
+      {id: 'bass', group: 'Foundation'},
+      {id: 'vocal', group: 'Lead'},
+    ],
+    maxActive: 3,
+    scheduleLeadSec: 0.015,
+    createContext: () => fakeCtx,
+    loadBuffer: id => {
+      loaded.push(id);
+      return {samples: new Float32Array(8000), sampleRate: 1000};
+    },
+  });
+
+  // Single stem delegates to Transport with zero Web Audio buffer loads.
+  await multi.toggleStem('kick');
+  assert.equal(multi.mode, 'single');
+  assert.deepEqual([...multi.activeStems()], ['kick']);
+  assert.deepEqual(loaded, []);
+  assert.equal(fakeCtx.createdSources.length, 0);
+
+  // Paused switch to Kick + Bass stays paused and loads ONLY those 2 stems (never Vocal).
+  multi.seek(2.5);
+  multi.setVolume(0.6);
+  multi.setPlaybackRate(0.75);
+  multi.setLoop({start: 2, end: 5});
+  await multi.toggleStem('bass');
+
+  assert.equal(multi.mode, 'multi');
+  assert.deepEqual([...multi.activeStems()], ['kick', 'bass']);
+  assert.deepEqual(loaded, ['kick', 'bass']);
+  assert.equal(multi.state().wanted, false);
+  assert.equal(multi.state().playing, false);
+  assert.equal(multi.now(), 2.5);
+  assert.equal(fakeCtx.createdSources.length, 0);
+
+  // Starting playback schedules BOTH sources at the exact same AudioContext timestamp & offset,
+  // with native sample-accurate loop boundaries and per-stem gains.
+  await multi.play();
+  assert.equal(multi.state().playing, true);
+  assert.equal(fakeCtx.createdSources.length, 2);
+  const [kickSrc, bassSrc] = fakeCtx.createdSources;
+  assert.equal(kickSrc.startedAt, 10.015);
+  assert.equal(bassSrc.startedAt, 10.015);
+  assert.equal(kickSrc.startedOffset, 2.5);
+  assert.equal(bassSrc.startedOffset, 2.5);
+  assert.equal(kickSrc.loop, true);
+  assert.equal(bassSrc.loop, true);
+  assert.equal(kickSrc.loopStart, 2);
+  assert.equal(kickSrc.loopEnd, 5);
+  assert.equal(kickSrc.playbackRate.value, 0.75);
+  assert.equal(bassSrc.playbackRate.value, 0.75);
+  // Master gain = 0.6; stem gains = 1.0 (kick) and 0.8 (bass).
+  assert.equal(fakeCtx.createdGains[0].gain.value, 0.6);
+  assert.equal(fakeCtx.createdGains[1].gain.value, 1);
+  assert.equal(fakeCtx.createdGains[2].gain.value, 0.8);
+
+  // Advance shared AudioContext clock across the loop boundary (2.5 + 4s * 0.75 = 5.5 -> wraps to 2.5).
+  fakeCtx.currentTime = 14.015;
+  assert.ok(Math.abs(multi.now() - 2.5) < 1e-6);
+
+  // Mute / unmute controls master gain cleanly.
+  multi.setMuted(true);
+  assert.equal(fakeCtx.createdGains[0].gain.value, 0);
+  multi.setMuted(false);
+  assert.equal(fakeCtx.createdGains[0].gain.value, 0.6);
+
+  // Seek while playing reschedules both stems at the exact same AudioContext time.
+  fakeCtx.currentTime = 15.0;
+  multi.seek(3.25, {keepLoop: true});
+  const [kickSeek, bassSeek] = fakeCtx.createdSources.slice(-2);
+  assert.equal(kickSrc.stopped, true);
+  assert.equal(bassSrc.stopped, true);
+  assert.equal(kickSeek.startedAt, 15.015);
+  assert.equal(bassSeek.startedAt, 15.015);
+  assert.equal(kickSeek.startedOffset, 3.25);
+  assert.equal(bassSeek.startedOffset, 3.25);
+
+  // Return to prepared mix releases all decoded buffers and NEVER suspends caller-owned AudioContext.
+  fakeCtx.currentTime = 16.015; // pos = 3.25 + 1.0 * 0.75 = 4.0
+  assert.equal(await multi.returnToMix(), true);
+  assert.equal(multi.mode, 'single');
+  assert.equal(multi.state().option, 'mix');
+  assert.deepEqual([...multi.activeStems()], []);
+  assert.equal(multi.buffers.size, 0);
+  assert.ok(Math.abs(multi.now() - 4.0) < 0.01);
+  assert.equal(multi.state().wanted, true);
+  assert.equal(fakeCtx.suspendCalls, 0);
+
+  // destroy() NEVER closes caller-owned AudioContext.
+  multi.destroy();
+  assert.equal(fakeCtx.closeCalls, 0);
+  transport.destroy();
+});
+
+test('MultiSolo recovers cleanly when a pending 3rd stem is toggled off from a playing pair', async () => {
+  const {context, transport} = setupMultiSoloHarness();
+  const fakeCtx = createFakeAudioContext({initialState: 'running'});
+  let resolveThird;
+  let thirdAborted = false;
+
+  const multi = new context.MultiSolo(transport, {
+    stems: ['kick', 'bass', 'vocal'],
+    scheduleLeadSec: 0.01,
+    createContext: () => fakeCtx,
+    loadBuffer: (id, _opt, _ctx, signal) => {
+      if (id === 'vocal') {
+        return new Promise((resolve, reject) => {
+          resolveThird = resolve;
+          signal?.addEventListener?.('abort', () => {
+            thirdAborted = true;
+            reject(new Error('aborted'));
+          });
+        });
+      }
+      return {samples: new Float32Array(8000), sampleRate: 1000};
+    },
+  });
+
+  await multi.setStems(['kick', 'bass']);
+  await multi.play();
+  assert.equal(multi.state().playing, true);
+  fakeCtx.currentTime = 12.01; // pos = 2.0s
+
+  // Add pending 3rd stem (Vocal) -> enters loading=true, stops pair during barrier.
+  const addThird = multi.toggleStem('vocal');
+  assert.equal(multi.state().loading, true);
+  assert.equal(multi.state().wanted, true);
+  assert.equal(multi.state().playing, false);
+
+  // Immediately toggle Vocal back off while its loadBuffer is still pending!
+  const cancelResult = await multi.toggleStem('vocal');
+  assert.equal(cancelResult, true);
+  assert.equal(thirdAborted, true);
+  assert.equal(multi.state().loading, false);
+  assert.equal(multi.state().wanted, true);
+  assert.equal(multi.state().playing, true);
+  assert.deepEqual([...multi.activeStems()], ['kick', 'bass']);
+  assert.ok(Math.abs(multi.now() - 2.0) < 0.01);
+
+  // Resolving the stale 3rd promise later must have zero effect.
+  resolveThird?.({samples: new Float32Array(8000), sampleRate: 1000});
+  assert.equal(await addThird, false);
+  assert.equal(multi.state().playing, true);
+  assert.deepEqual([...multi.activeStems()], ['kick', 'bass']);
+
+  multi.destroy();
+  transport.destroy();
+});
+
+test('MultiSolo surfaces Web Audio / createContext errors while staying in single mode and clears on recovery', async () => {
+  const {context, transport} = setupMultiSoloHarness();
+  const observed = [];
+  const multi = new context.MultiSolo(transport, {
+    stems: ['kick', 'bass'],
+    createContext: () => { throw new Error('Web Audio blocked by policy.'); },
+  });
+  multi.subscribe(st => observed.push(st));
+
+  const ok = await multi.setStems(['kick', 'bass']);
+  assert.equal(ok, false);
+  assert.equal(multi.mode, 'single');
+  assert.match(multi.error, /Web Audio blocked by policy/);
+  assert.match(multi.state().error, /Web Audio blocked by policy/);
+  assert.match(observed.at(-1).error, /Web Audio blocked by policy/);
+
+  // Explicit single-source recovery clears the error cleanly.
+  await multi.select('kick');
+  assert.equal(multi.state().error, '');
+  multi.destroy();
+  transport.destroy();
+
+  // Also test missing AudioContext global without createContext.
+  const h2 = setupMultiSoloHarness();
+  h2.context.AudioContext = undefined;
+  h2.context.webkitAudioContext = undefined;
+  const m2 = new h2.context.MultiSolo(h2.transport, {stems: ['kick', 'bass']});
+  assert.equal(await m2.setStems(['kick', 'bass']), false);
+  assert.equal(m2.mode, 'single');
+  assert.match(m2.state().error, /Web Audio support/i);
+  m2.destroy();
+  h2.transport.destroy();
+});
+
+test('MultiSolo fetches original stem path rather than mutated indexed MP3 blob URL and reports file:// unavailability', async () => {
+  const h = setupIndexedHarness();
+  vm.runInContext(
+    fs.readFileSync(new URL('../src/setloom/audition/multi_solo.js', import.meta.url), 'utf8'),
+    h.context
+  );
+  const session = {
+    default: 'mix',
+    options: [
+      {id: 'mix', label: 'Mix', path: 'audio/mix.mp3', duration: 8, offset: 0, gain: 1},
+      {id: 'kick', label: 'Kick', path: 'audio/kick.mp3', duration: 8, offset: 0, gain: 1},
+      {id: 'bass', label: 'Bass', path: 'audio/bass.mp3', duration: 8, offset: 0, gain: 1},
+    ],
+  };
+  const indexed = h.context.makePlayer(new h.TrackedMedia(), session, {
+    mix: [1, 0.01],
+    kick: [1, 0.01],
+    bass: [1, 0.01],
+  });
+  await h.sources[0].sourceopen();
+  h.sources[0].sourceBuffers[0].updateend();
+  h.mediaList[0].metadata(8);
+
+  const fetchedUrls = [];
+  const fakeCtx = createFakeAudioContext({initialState: 'running'});
+  const multi = new h.context.MultiSolo(indexed, {
+    stems: ['kick', 'bass'],
+    createContext: () => fakeCtx,
+    fetch: async url => {
+      fetchedUrls.push(url);
+      return {ok: true, arrayBuffer: async () => new Uint8Array([8, 0, 0, 0]).buffer};
+    },
+  });
+
+  // Switch single-source to indexed stem 'kick', which mutates transport.options.get('kick').path to 'blob:2'.
+  const sel = multi.select('kick');
+  await h.sources[1].sourceopen();
+  h.sources[1].sourceBuffers[0].updateend();
+  h.mediaList[1].metadata(8);
+  assert.equal(await sel, true);
+  assert.match(indexed.options.get('kick').path, /^blob:/);
+
+  // Layering 'bass' on top of 'kick' MUST fetch the original 'audio/kick.mp3' path, NEVER 'blob:2'!
+  assert.equal(await multi.toggleStem('bass'), true);
+  assert.deepEqual(fetchedUrls, ['audio/kick.mp3', 'audio/bass.mp3']);
+  multi.destroy();
+  indexed.destroy();
+
+  // Over file:// with no loadBuffer and no #file-<id> block, report clear unavailable error (never loose followers).
+  const hf = setupMultiSoloHarness();
+  hf.context.location = {protocol: 'file:'};
+  const ownedCtx = createFakeAudioContext();
+  hf.context.AudioContext = function AudioContext() { return ownedCtx; };
+  const mf = new hf.context.MultiSolo(hf.transport, {stems: ['kick', 'bass']});
+  assert.equal(await mf.setStems(['kick', 'bass']), false);
+  assert.match(mf.state().error, /unavailable over file:\/\//i);
+  assert.equal(ownedCtx.createdSources.length, 0);
+  // Owned context suspends on returnToMix and closes on destroy.
+  ownedCtx.state = 'running';
+  await mf.returnToMix();
+  assert.equal(ownedCtx.suspendCalls, 1);
+  mf.destroy();
+  assert.equal(ownedCtx.closeCalls, 1);
+  hf.transport.destroy();
+});
+
+test('MultiSolo handles idempotent play, pause during retry decode, failed createGain cleanup, and unequal-stem fast removal', async () => {
+  // 1. Idempotent play() while already playing must not recreate active nodes.
+  const h = setupMultiSoloHarness();
+  const fakeCtx = createFakeAudioContext({initialState: 'running'});
+  const multi = new h.context.MultiSolo(h.transport, {
+    stems: ['kick', 'bass', 'vocal'],
+    scheduleLeadSec: 0,
+    createContext: () => fakeCtx,
+    loadBuffer: id => ({
+      samples: new Float32Array(id === 'vocal' ? 8000 : 4000),
+      sampleRate: 1000,
+    }),
+  });
+  await multi.setStems(['kick', 'bass', 'vocal']);
+  await multi.play();
+  assert.equal(fakeCtx.createdSources.length, 3);
+  await multi.play();
+  assert.equal(fakeCtx.createdSources.length, 3);
+
+  // Shorter stems (kick, bass = 4s) finish before vocal (8s); removing vocal at 5s must not stay playing over silence.
+  const [kickNode, bassNode] = fakeCtx.createdSources;
+  fakeCtx.currentTime = 15.0;
+  kickNode.onended?.();
+  bassNode.onended?.();
+  assert.equal(multi.nodes.size, 1);
+  await multi.toggleStem('vocal');
+  assert.equal(multi.state().playing, false);
+  assert.equal(multi.state().wanted, false);
+  multi.destroy();
+  h.transport.destroy();
+
+  // 2. pause() during play() decode retry clears loading=false and emits cleanly without starting playback.
+  const h2 = setupMultiSoloHarness();
+  const ctx2 = createFakeAudioContext({initialState: 'running'});
+  let attempt = 0;
+  let resolveRetry;
+  const m2 = new h2.context.MultiSolo(h2.transport, {
+    stems: ['kick', 'bass'],
+    createContext: () => ctx2,
+    loadBuffer: id => {
+      if (id === 'bass') {
+        attempt += 1;
+        if (attempt === 1) return Promise.reject(new Error('transient decode error'));
+        return new Promise(resolve => { resolveRetry = resolve; });
+      }
+      return {samples: new Float32Array(8000), sampleRate: 1000};
+    },
+  });
+  assert.equal(await m2.setStems(['kick', 'bass']), false);
+  assert.match(m2.state().error, /transient decode error/);
+
+  const observed = [];
+  m2.subscribe(st => observed.push(st));
+  const retryPlay = m2.play();
+  assert.equal(m2.state().loading, true);
+  m2.pause();
+  resolveRetry({samples: new Float32Array(8000), sampleRate: 1000});
+  await retryPlay;
+  assert.equal(m2.state().loading, false);
+  assert.equal(m2.state().wanted, false);
+  assert.equal(m2.state().playing, false);
+  assert.equal(observed.at(-1).loading, false);
+  m2.destroy();
+  h2.transport.destroy();
+
+  // 3. createGain() throwing closes an owned context and does not cache a broken _ctx.
+  const h3 = setupMultiSoloHarness();
+  const brokenOwned = createFakeAudioContext();
+  brokenOwned.createGain = () => { throw new Error('gain node failed'); };
+  h3.context.AudioContext = function AudioContext() { return brokenOwned; };
+  const m3 = new h3.context.MultiSolo(h3.transport, {stems: ['kick', 'bass']});
+  assert.equal(await m3.setStems(['kick', 'bass']), false);
+  assert.equal(brokenOwned.closeCalls, 1);
+  assert.equal(m3._ctx, null);
+  assert.match(m3.state().error, /gain node failed/);
+  // No-op select on current single option clears the surfaced error and emits.
+  assert.equal(await m3.select('mix'), true);
+  assert.equal(m3.state().error, '');
+  m3.destroy();
+  h3.transport.destroy();
 });

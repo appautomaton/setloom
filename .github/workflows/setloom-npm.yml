@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Stage Setloom for npm
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    if: startsWith(github.event.release.tag_name, 'setloom-v') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check the release tag and package identity
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const pkg = JSON.parse(readFileSync('packages/setloom/package.json', 'utf8'));
+          assert.equal(pkg.name, '@appautomaton/setloom');
+          assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+          assert.equal(process.env.GITHUB_REF_NAME, 'setloom-v' + pkg.version);
+          JS
+      - name: Test and pack
+        run: |
+          node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs
+          node packages/setloom/scripts/build.mjs --check
+          cd packages/setloom
+          npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Stage for maintainer approval
+        working-directory: packages/setloom
+        run: npm stage publish "$RUNNER_TEMP"/appautomaton-setloom-*.tgz --access public --provenance --registry=https://registry.npmjs.org/

@@ -4,6 +4,19 @@
 
 `setloom.audition` compiles a directly openable `index.html` with inlined CSS, classic JavaScript and display projections while keeping compressed preview audio in relative child paths. Listening requires no server, Python runtime or network access.
 
+For a custom browser layout, [@appautomaton/setloom](../packages/setloom/README.md)
+exposes the same transport as ES modules and a classic browser script. Its
+`mountPlayer` accepts the generated payload's `session` object. Keep media
+paths relative to the listening page. Python builds still inline their own
+scripts and require no Node installation.
+
+[Listening templates](../packages/setloom/README.md#choose-or-extend-a-listening-template)
+offer a wide dark stage (Aperture) and a light split layout (Folio).
+The [example](../packages/setloom/examples/score-plate/) maps the same score
+to both. Its `--page` build inlines classic scripts and CSS for the verifier.
+These layouts are optional browser views. Studio's reconstruction presets
+and Reference/Replay workflow remain available independently.
+
 ## Entry, build and verification
 
 | File | Role |
@@ -78,10 +91,10 @@ Custom templates passed to `build_page(root, session, template=..., styles=..., 
 
 ## Optional browser modules
 
-A custom listening page can include these two classic scripts independently.
+A custom listening page can include these optional classic scripts independently.
 Read them with `importlib.resources.files("setloom.audition").joinpath(name).read_text()`
 and put them before the caller in the `script` argument to `build_page`. The
-standard room does not load either script.
+standard room does not load them automatically.
 
 - [`indexed_mp3.js`](../src/setloom/audition/indexed_mp3.js) provides
   `makePlayer(media, session, indices)`. It extends the standard transport to
@@ -91,6 +104,14 @@ standard room does not load either script.
   For direct-file playback, supply inert Base64 script blocks named
   `file-<option id>` with type `application/octet-stream`. Keep the ordinary
   file paths for browsers without Media Source support for MPEG audio.
+- [`multi_solo.js`](../src/setloom/audition/multi_solo.js) provides
+  `MultiSolo(transport, config)`. It wraps a single-source `Transport` to play
+  an explicit allowlist of independent full-timeline (`offset: 0`) stems
+  together on one Web Audio `AudioContext` clock (default cap `maxActive: 4`),
+  never auto-layering mixes or excerpts and never preloading unselected stems.
+  Zero or one selected stem stays on the wrapped single-source transport. Over
+  HTTP it fetches only selected stems; for direct `file://` pages, provide
+  `loadBuffer` or inert `file-<option id>` Base64 blocks.
 - [`tube_morph.js`](../src/setloom/audition/tube_morph.js) provides
   `tubeMorph(palette, bindings, guides)`. It pairs strokes in a neutral pose
   and interpolates them by arc length. The palette gives the outer, middle
@@ -107,3 +128,13 @@ of these modules and the transport.
 - Every local `src`/`href`, audio option, MIDI path, `extra_css_path`, `visual_shader_path` and `extra_script_path` must resolve inside `root` without `..`, `<base>`, external scripts or ES modules.
 - `exports=("source/score.json",)` embeds small `.mid`/`.json` files as Base64 blobs served offline via `SetloomAudition.bindDownloads(payload.exports)`. Studio pages strip lossless audio downloads automatically and cache waveform projections under `.cache/setloom/projections/`.
 - For commissioned Cloudflare Pages previews, `scripts/publish_audition_pages.py` stages referenced assets via same-volume `os.link` hardlinks (zero audio block copies), recursively includes linked same-root HTML subpages such as `estimates/index.html`, enforces the 25 MiB per-file limit, blocks lossless or credential leaks, and deploys with `--deploy` via `tools/cloudflare/node_modules/.bin/wrangler` using gitignored `.env.cloudflare`.
+
+## npm release workflow
+
+The optional `.github/workflows/setloom-npm.yml` runs on a published,
+non-prerelease GitHub Release named by a `setloom-vX.Y.Z` tag. It checks the
+package name and version, runs Node tests and sends a tarball to npm staging.
+The workflow needs a Trusted Publisher entry for the exact repository and
+workflow filename with staging permission. Maintainers approve the staged
+version separately on npm. Normal pushes, merges and song releases do not
+publish the package or deploy Pages.

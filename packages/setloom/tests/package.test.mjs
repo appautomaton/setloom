@@ -1,0 +1,921 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Focused verification for @appautomaton/setloom: ESM zero-global imports,
+// classic browser bundle, scoped CSS, accessible mountPlayer lifecycle, and package metadata.
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST_DIR = path.join(PKG_DIR, 'dist');
+
+// Ensure dist/ is built before module imports.
+execFileSync(process.execPath, [path.join(PKG_DIR, 'scripts', 'build.mjs')], {stdio: 'pipe'});
+
+function createMiniDom() {
+  const raf = new Map();
+  let rafId = 0;
+
+  class ClassList {
+    constructor(node) { this.node = node; this.set = new Set(); }
+    sync() { this.node.attrs.set('class', [...this.set].join(' ')); }
+    add(...names) { for (const n of names) if (n) this.set.add(n); this.sync(); }
+    remove(...names) { for (const n of names) this.set.delete(n); this.sync(); }
+    toggle(name, force) {
+      const next = force === undefined ? !this.set.has(name) : Boolean(force);
+      if (next) this.set.add(name); else this.set.delete(name);
+      this.sync();
+      return next;
+    }
+    contains(name) { return this.set.has(name); }
+  }
+
+  class Node {
+    constructor(tag, doc) {
+      this.tagName = tag.toUpperCase();
+      this.ownerDocument = doc;
+      this.parentNode = null;
+      this.children = [];
+      this.attrs = new Map();
+      this.listeners = new Map();
+      this.classList = new ClassList(this);
+      this.style = {
+        props: new Map(),
+        setProperty(k, v) { this.props.set(k, v); },
+        getPropertyValue(k) { return this.props.get(k) || ''; },
+      };
+      this.textContent = '';
+      this.value = '';
+      this.min = '';
+      this.max = '';
+      this.hidden = false;
+    }
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attrs.set(name, str);
+      if (name === 'class') {
+        this.classList.set = new Set(str.split(/\s+/).filter(Boolean));
+      } else if (name === 'hidden') {
+        this.hidden = true;
+      } else if (name === 'value' || name === 'min' || name === 'max') {
+        this[name] = str;
+      }
+    }
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+    removeAttribute(name) {
+      this.attrs.delete(name);
+      if (name === 'hidden') this.hidden = false;
+      if (name === 'src') this.src = '';
+    }
+    toggleAttribute(name, force) {
+      const has = this.attrs.has(name);
+      const next = force === undefined ? !has : Boolean(force);
+      if (next) this.setAttribute(name, '');
+      else this.removeAttribute(name);
+      return next;
+    }
+    appendChild(child) {
+      if (child.parentNode) child.remove();
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    replaceWith(next) {
+      if (!this.parentNode) return;
+      const parent = this.parentNode;
+      const idx = parent.children.indexOf(this);
+      if (idx >= 0) {
+        next.parentNode = parent;
+        parent.children[idx] = next;
+        this.parentNode = null;
+      }
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
+    dispatch(type, event = {}) {
+      for (const fn of [...(this.listeners.get(type) || [])]) fn(event);
+    }
+    focus() {
+      this.ownerDocument.activeElement = this;
+      this.dispatch('focus', {});
+    }
+    click() { this.dispatch('click', {}); }
+    query(pred) {
+      for (const child of this.children) {
+        if (pred(child)) return child;
+        const hit = child.query(pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    queryAll(pred, out = []) {
+      for (const child of this.children) {
+        if (pred(child)) out.push(child);
+        child.queryAll(pred, out);
+      }
+      return out;
+    }
+    byClass(cls) { return this.query(n => n.classList.contains(cls)); }
+    allByClass(cls) { return this.queryAll(n => n.classList.contains(cls)); }
+  }
+
+  const audioElements = [];
+  class AudioNode extends Node {
+    constructor(doc) {
+      super('audio', doc);
+      this.readyState = 1;
+      this.duration = 100;
+      this._currentTime = 0;
+      this.currentTimeWrites = [];
+      this.paused = true;
+      this.ended = false;
+      this.muted = false;
+      this.seeking = false;
+      this.volume = 1;
+      this.playbackRate = 1;
+      this.playCalls = 0;
+      this.src = '';
+      audioElements.push(this);
+    }
+    get currentTime() { return this._currentTime; }
+    set currentTime(v) { this.currentTimeWrites.push(v); this._currentTime = v; }
+    load() {}
+    cloneNode() {
+      const copy = new AudioNode(this.ownerDocument);
+      copy.readyState = this.readyState;
+      copy.duration = this.duration;
+      return copy;
+    }
+    pause() { const wasPlaying = !this.paused; this.paused = true; if (wasPlaying) this.dispatch('pause'); }
+    async play() { this.playCalls += 1; this.paused = false; this.dispatch('play'); }
+  }
+
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      const lower = tag.toLowerCase();
+      if (lower === 'audio') return new AudioNode(doc);
+      const node = new Node(tag, doc);
+      if (lower === 'canvas') {
+        node.width = 0;
+        node.height = 0;
+        node.getContext = type => (type === '2d'
+          ? {canvas: node, clearRect() {}, save() {}, restore() {}}
+          : null);
+      }
+      return node;
+    },
+    createElementNS(_ns, tag) { return new Node(tag, doc); },
+  };
+
+  return {
+    doc,
+    audioElements,
+    createHost: () => new Node('div', doc),
+    raf,
+    installRaf() {
+      const prevR = globalThis.requestAnimationFrame;
+      const prevC = globalThis.cancelAnimationFrame;
+      globalThis.requestAnimationFrame = fn => { const id = ++rafId; raf.set(id, fn); return id; };
+      globalThis.cancelAnimationFrame = id => raf.delete(id);
+      return () => {
+        globalThis.requestAnimationFrame = prevR;
+        globalThis.cancelAnimationFrame = prevC;
+      };
+    },
+  };
+}
+
+test('single-source build skips unchanged writes, rejects unexpected entries, and keeps --check read-only', () => {
+  const buildScript = path.join(PKG_DIR, 'scripts', 'build.mjs');
+  const runBuild = (...args) => spawnSync(process.execPath, [buildScript, ...args], {encoding: 'utf8'});
+
+  const checkOk = runBuild('--check');
+  assert.equal(checkOk.status, 0, checkOk.stderr);
+
+  // Second build with unchanged dist/ must write zero files and keep exact mtime/inode.
+  const untouchedFile = path.join(DIST_DIR, 'esm', 'index.js');
+  const origUntouched = fs.statSync(untouchedFile);
+  const sentinelTime = new Date(Date.now() - 15_000);
+  fs.utimesSync(untouchedFile, sentinelTime, sentinelTime);
+  const beforeUntouched = fs.statSync(untouchedFile);
+
+  try {
+    const noopRun = runBuild();
+    assert.equal(noopRun.status, 0, noopRun.stderr);
+    assert.match(noopRun.stdout, /\(0 written, \d+ unchanged\)/);
+    const afterUntouched = fs.statSync(untouchedFile);
+    assert.equal(afterUntouched.mtimeMs, beforeUntouched.mtimeMs);
+    assert.equal(afterUntouched.ino, beforeUntouched.ino);
+
+    // --check must stay read-only when a file is stale, and build rewrites only the stale file.
+    const cssTypesFile = path.join(DIST_DIR, 'types', 'css.d.ts');
+    const originalCssTypes = fs.readFileSync(cssTypesFile, 'utf8');
+    try {
+      fs.writeFileSync(cssTypesFile, '/* stale */\n', 'utf8');
+      const staleCheck = runBuild('--check');
+      assert.notEqual(staleCheck.status, 0);
+      assert.match(staleCheck.stderr, /stale: dist\/types\/css\.d\.ts/);
+      assert.equal(fs.readFileSync(cssTypesFile, 'utf8'), '/* stale */\n');
+
+      const partialBuild = runBuild();
+      assert.equal(partialBuild.status, 0, partialBuild.stderr);
+      assert.match(partialBuild.stdout, /\(1 written, \d+ unchanged\)/);
+      assert.equal(fs.readFileSync(cssTypesFile, 'utf8'), originalCssTypes);
+      const stillUntouched = fs.statSync(untouchedFile);
+      assert.equal(stillUntouched.mtimeMs, beforeUntouched.mtimeMs);
+      assert.equal(stillUntouched.ino, beforeUntouched.ino);
+    } finally {
+      if (fs.readFileSync(cssTypesFile, 'utf8') !== originalCssTypes) {
+        fs.writeFileSync(cssTypesFile, originalCssTypes, 'utf8');
+      }
+    }
+
+    // Unexpected files and empty directories must fail both build and --check without deleting them.
+    const strayFile = path.join(DIST_DIR, 'stray-before-pack.txt');
+    const strayDir = path.join(DIST_DIR, 'stray-empty-dir');
+    try {
+      fs.writeFileSync(strayFile, 'unexpected\n', 'utf8');
+      fs.mkdirSync(strayDir);
+
+      const badBuild = runBuild();
+      assert.notEqual(badBuild.status, 0);
+      assert.match(badBuild.stderr, /dist\/stray-before-pack\.txt/);
+      assert.match(badBuild.stderr, /dist\/stray-empty-dir\//);
+      assert.equal(fs.existsSync(strayFile), true);
+      assert.equal(fs.existsSync(strayDir), true);
+
+      const badCheck = runBuild('--check');
+      assert.notEqual(badCheck.status, 0);
+      assert.match(badCheck.stderr, /unexpected: dist\/stray-before-pack\.txt/);
+      assert.match(badCheck.stderr, /unexpected: dist\/stray-empty-dir\//);
+      assert.equal(fs.existsSync(strayFile), true);
+      assert.equal(fs.existsSync(strayDir), true);
+    } finally {
+      fs.rmSync(strayFile, {force: true});
+      fs.rmSync(strayDir, {recursive: true, force: true});
+    }
+  } finally {
+    fs.utimesSync(untouchedFile, origUntouched.atime, origUntouched.mtime);
+  }
+
+  const finalCheck = runBuild('--check');
+  assert.equal(finalCheck.status, 0, finalCheck.stderr);
+});
+
+test('named ESM imports work across all entrypoints with zero global pollution', async () => {
+  assert.equal('SetloomAudition' in globalThis, false);
+  assert.equal('makePlayer' in globalThis, false);
+  assert.equal('tubeMorph' in globalThis, false);
+  assert.equal('mountPlayer' in globalThis, false);
+
+  const rootMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'index.js')).href);
+  const transportMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'transport.js')).href);
+  const indexedMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'indexed-mp3.js')).href);
+  const multiMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'multi-solo.js')).href);
+  const tubeMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'tube-morph.js')).href);
+  const scenesMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'scenes.js')).href);
+  const playerMod = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'player.js')).href);
+
+  assert.equal(rootMod.Transport, transportMod.Transport);
+  assert.equal(rootMod.EditionMatrix, transportMod.EditionMatrix);
+  assert.equal(rootMod.makePlayer, indexedMod.makePlayer);
+  assert.equal(rootMod.MultiSolo, multiMod.MultiSolo);
+  assert.equal(rootMod.tubeMorph, tubeMod.tubeMorph);
+  assert.equal(rootMod.mountScene, scenesMod.mountScene);
+  assert.equal(rootMod.aperture, scenesMod.aperture);
+  assert.equal(rootMod.folio, scenesMod.folio);
+  assert.equal(rootMod.mountPlayer, playerMod.mountPlayer);
+  assert.equal(typeof rootMod.formatTime, 'function');
+  assert.equal(typeof rootMod.mountWaveform, 'function');
+  assert.equal(typeof rootMod.mountScene, 'function');
+  assert.equal(typeof rootMod.aperture, 'function');
+  assert.equal(typeof rootMod.folio, 'function');
+
+  // ESM imports must not pollute globalThis.
+  assert.equal('SetloomAudition' in globalThis, false);
+  assert.equal('makePlayer' in globalThis, false);
+  assert.equal('MultiSolo' in globalThis, false);
+  assert.equal('tubeMorph' in globalThis, false);
+  assert.equal('mountScene' in globalThis, false);
+  assert.equal('aperture' in globalThis, false);
+  assert.equal('folio' in globalThis, false);
+  assert.equal('mountPlayer' in globalThis, false);
+});
+
+test('classic browser bundle exposes SetloomAudition cleanly and CSS stays scoped to .sl-player', () => {
+  const bundle = fs.readFileSync(path.join(DIST_DIR, 'browser', 'setloom.js'), 'utf8');
+  assert.equal(bundle.toLowerCase().includes('</script'), false);
+
+  const sandbox = {console, setTimeout, clearTimeout};
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(bundle, sandbox);
+
+  assert.equal(typeof sandbox.SetloomAudition.Transport, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.EditionMatrix, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.makePlayer, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.MultiSolo, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.tubeMorph, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.mountScene, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.aperture, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.folio, 'function');
+  assert.equal(typeof sandbox.SetloomAudition.mountPlayer, 'function');
+  assert.equal('makePlayer' in sandbox, false);
+  assert.equal('MultiSolo' in sandbox, false);
+  assert.equal('tubeMorph' in sandbox, false);
+  assert.equal('mountScene' in sandbox, false);
+  assert.equal('aperture' in sandbox, false);
+  assert.equal('folio' in sandbox, false);
+  assert.equal('mountPlayer' in sandbox, false);
+
+  // Every CSS selector rule must stay scoped under .sl-player.
+  const css = fs.readFileSync(path.join(DIST_DIR, 'browser', 'setloom.css'), 'utf8');
+  assert.match(css, /--audition-wave-played:\s*var\(--sl-ink\)/);
+  assert.match(css, /--audition-active-accent:\s*var\(--sl-accent\)/);
+  assert.match(css, /\.sl-scrub-wrap\.has-waveform:has\(\.sl-seek:focus-visible\)/);
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{([\s\S]*?\})\s*\}/g, '$1');
+  for (const match of stripped.matchAll(/([^{}]+)\{/g)) {
+    const selectors = match[1].split(',').map(s => s.trim()).filter(Boolean);
+    for (const sel of selectors) {
+      assert.ok(sel.startsWith('.sl-player'), `Unscoped CSS selector found: ${sel}`);
+    }
+  }
+});
+
+test('mountPlayer supports paused startup, minimal options, seek, offset switch, loop, mute, multi-instance, and cleanup', async () => {
+  const {mountPlayer} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'player.js')).href);
+  const dom = createMiniDom();
+  const restoreRaf = dom.installRaf();
+  try {
+    const session = Object.freeze({
+      title: 'Chamber Proof',
+      default: 'master-take',
+      options: Object.freeze([
+        // Intentionally omit offset & gain on master-take to test 0/1 defaults end-to-end.
+        Object.freeze({id: 'master-take', label: 'Full Ensemble', path: 'master-take.wav', duration: 8}),
+        Object.freeze({id: 'reed-solo', label: 'Reed Solo', path: 'reed-solo.wav', duration: 8, offset: 0, gain: 1}),
+        Object.freeze({id: 'bridge-cut', label: 'Bridge Excerpt', path: 'bridge-cut.wav', duration: 3, offset: 3, gain: 0.8}),
+      ]),
+    });
+    const passages = [
+      {name: 'Opening', start: 0, end: 3},
+      {name: 'Bridge', start: 3, end: 6},
+    ];
+
+    const hostA = dom.createHost();
+    const hostB = dom.createHost();
+    const pA = mountPlayer(hostA, session, {passages, theme: 'dark'});
+    const pB = mountPlayer(hostB, session);
+
+    // Paused startup, zero autoplay, minimal defaults (offset=0, gain=1).
+    assert.equal(pA.transport.state().playing, false);
+    assert.equal(pA.transport.now(), 0);
+    assert.deepEqual(pA.transport.state().bounds, [0, 8]);
+    assert.equal(dom.audioElements[0].playCalls, 0);
+    assert.equal(pA.element.getAttribute('data-sl-theme'), 'dark');
+    assert.equal(pA.element.byClass('sl-play').getAttribute('aria-pressed'), 'false');
+
+    // Play, seek to 4.5s, and switch to offset excerpt [3, 6] preserving session position.
+    await pA.play();
+    assert.equal(pA.transport.state().playing, true);
+    assert.equal(pA.element.byClass('sl-play').getAttribute('aria-pressed'), 'true');
+    assert.equal(pB.transport.state().playing, false); // Independent second instance.
+
+    const seekEl = pA.element.byClass('sl-seek');
+    seekEl.value = '4.5';
+    seekEl.dispatch('input');
+    assert.equal(pA.transport.now(), 4.5);
+
+    const optBtns = pA.element.allByClass('sl-option');
+    assert.equal(optBtns.length, 3);
+    assert.equal(optBtns[0].getAttribute('aria-pressed'), 'true');
+    optBtns[2].click();
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(pA.transport.state().option, 'bridge-cut');
+    assert.equal(pA.transport.now(), 4.5);
+    assert.equal(pA.transport.media.currentTime, 1.5);
+    assert.equal(pA.transport.media.volume, 0.8);
+    assert.equal(seekEl.min, '3');
+    assert.equal(seekEl.max, '6');
+    assert.equal(pA.element.byClass('sl-bounds-badge').hidden, false);
+    assert.equal(optBtns[2].getAttribute('aria-pressed'), 'true');
+
+    // Mute must operate on the newly cloned transport.media after select().
+    const muteBtn = pA.element.byClass('sl-mute');
+    muteBtn.click();
+    assert.equal(pA.transport.media.muted, true);
+    assert.equal(muteBtn.getAttribute('aria-pressed'), 'true');
+    muteBtn.click();
+    assert.equal(pA.transport.media.muted, false);
+
+    // Loop toggle on active passage (Bridge: 3-6s) and return to master-take.
+    pA.element.byClass('sl-loop').click();
+    assert.deepEqual(pA.transport.state().loop, {start: 3, end: 6});
+    optBtns[0].click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pA.transport.state().option, 'master-take');
+    assert.equal(pA.transport.now(), 4.5);
+    assert.deepEqual(pA.transport.state().loop, {start: 3, end: 6});
+
+    // Teardown removes DOM cleanly, survives double-destroy, and supports remount.
+    pA.destroy();
+    pA.destroy();
+    assert.equal(hostA.children.length, 0);
+    assert.equal(pA.transport.listeners.size, 0);
+    assert.equal('offset' in session.options[0], false);
+
+    const remounted = mountPlayer(hostA, session, {passages});
+    assert.equal(hostA.children.length, 1);
+    assert.equal(remounted.transport.state().playing, false);
+    assert.equal(remounted.transport.now(), 0);
+    remounted.destroy();
+    pB.destroy();
+    assert.equal(dom.raf.size, 0);
+  } finally {
+    restoreRaf();
+  }
+});
+
+test('mountPlayer validates session before appending to host (zero orphan nodes on throw)', async () => {
+  const {mountPlayer} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'player.js')).href);
+  const dom = createMiniDom();
+  const host = dom.createHost();
+
+  assert.throws(
+    () => mountPlayer(host, {
+      title: 'Missing Default',
+      default: 'nonexistent',
+      options: [{id: 'master', label: 'Master', path: 'master.wav', duration: 8}],
+    }),
+    /default listening view is unavailable/i
+  );
+  assert.equal(host.children.length, 0);
+
+  assert.throws(
+    () => mountPlayer(host, {
+      title: 'Invalid Offset',
+      default: 'master',
+      options: [{id: 'master', label: 'Master', path: 'master.wav', duration: 8, offset: -2}],
+    }),
+    /offset/i
+  );
+  assert.equal(host.children.length, 0);
+
+  // Invalid multiSolo config (including mix or offset excerpt) must also leave zero orphan nodes.
+  assert.throws(
+    () => mountPlayer(host, {
+      title: 'Bad MultiSolo',
+      default: 'master',
+      options: [
+        {id: 'master', label: 'Master', path: 'master.wav', duration: 8},
+        {id: 'cut', label: 'Cut', path: 'cut.wav', duration: 3, offset: 3},
+      ],
+    }, {multiSolo: {stems: ['cut']}}),
+    /offset/i
+  );
+  assert.equal(host.children.length, 0);
+});
+
+test('mountPlayer optional Multi-Solo supports flat & author-grouped rows, cross-group layering, cap, and error display', async () => {
+  const {mountPlayer} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'player.js')).href);
+  const dom = createMiniDom();
+  const restoreRaf = dom.installRaf();
+  const makeFakeCtx = () => ({
+    currentTime: 0,
+    state: 'running',
+    destination: {},
+    async resume() { this.state = 'running'; },
+    async suspend() { this.state = 'suspended'; },
+    async close() { this.state = 'closed'; },
+    createGain: () => ({gain: {value: 1, setValueAtTime(v) { this.value = v; }}, connect() {}, disconnect() {}}),
+    createBuffer: (ch, len, sr) => ({
+      numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr,
+      getChannelData: () => new Float32Array(len),
+    }),
+    createBufferSource: () => ({
+      buffer: null, loop: false, loopStart: 0, loopEnd: 0,
+      playbackRate: {value: 1, setValueAtTime(v) { this.value = v; }},
+      connect() {}, disconnect() {}, start() {}, stop() {}, onended: null,
+    }),
+  });
+
+  const session = {
+    title: 'D Minor Study',
+    default: 'master-take',
+    options: [
+      {id: 'master-take', label: 'Full Ensemble', path: 'master.wav', duration: 8},
+      {id: 'bridge-cut', label: 'Bridge Excerpt', path: 'bridge.wav', duration: 3, offset: 3},
+      {id: 'bass-pulse', label: 'Bass Pulse', path: 'bass.wav', duration: 8},
+      {id: 'pad-stem', label: 'Chord Pad', path: 'pad.wav', duration: 8},
+      {id: 'reed-solo', label: 'Reed Solo', path: 'reed.wav', duration: 8, gain: 0.73},
+    ],
+  };
+
+  try {
+    // 1. Grouped stems (author order, cross-group selection, maxActive=2, showTitle=false).
+    const hostGrouped = dom.createHost();
+    const loaded = [];
+    const p = mountPlayer(hostGrouped, session, {
+      showTitle: false,
+      multiSolo: {
+        stems: [
+          {id: 'bass-pulse', group: 'Foundation', role: 'Low pulse'},
+          {id: 'pad-stem', group: 'Foundation'},
+          {id: 'reed-solo', group: 'Melodic'},
+        ],
+        maxActive: 2,
+        createContext: makeFakeCtx,
+        loadBuffer: id => {
+          loaded.push(id);
+          return {samples: new Float32Array(8000), sampleRate: 1000};
+        },
+      },
+    });
+
+    assert.equal(p.multiSolo !== null, true);
+    assert.equal(p.transport, p.multiSolo);
+    assert.equal(p.element.byClass('sl-header'), null);
+    assert.deepEqual(
+      p.element.allByClass('sl-option').map(b => b.getAttribute('data-sl-option')),
+      ['master-take', 'bridge-cut']
+    );
+    assert.deepEqual(
+      p.element.allByClass('sl-stem-group-label').map(n => n.textContent),
+      ['Foundation', 'Melodic']
+    );
+    const stemBtns = p.element.allByClass('sl-stem-btn');
+    assert.deepEqual(
+      stemBtns.map(b => b.getAttribute('data-sl-stem')),
+      ['bass-pulse', 'pad-stem', 'reed-solo']
+    );
+
+    // Cross-group layering: Foundation (bass-pulse) + Melodic (reed-solo).
+    stemBtns[0].click();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse']);
+    assert.deepEqual(loaded, []); // Single stem stays single-source!
+
+    stemBtns[2].click();
+    await new Promise(r => setImmediate(r));
+    assert.equal(p.multiSolo.mode, 'multi');
+    assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse', 'reed-solo']);
+    assert.deepEqual(loaded, ['bass-pulse', 'reed-solo']);
+    assert.equal(stemBtns[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(stemBtns[2].getAttribute('aria-pressed'), 'true');
+    // Unselected 3rd stem reflects maxActive=2 cap cleanly.
+    assert.equal(stemBtns[1].getAttribute('aria-disabled'), 'true');
+    assert.equal(p.element.byClass('sl-return-mix').hidden, false);
+
+    // Clicking capped 3rd stem while playing shows clear error status and survives playback progress frames.
+    await p.play();
+    stemBtns[1].click();
+    await new Promise(r => setImmediate(r));
+    p.transport.emit(); // Simulated playback progress frame while playing.
+    assert.equal(p.element.classList.contains('has-error'), true);
+    assert.match(p.element.byClass('sl-status').textContent, /at most 2/i);
+    assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse', 'reed-solo']);
+
+    // One-click Return to prepared mix clears layer cleanly.
+    p.element.byClass('sl-return-mix').click();
+    await new Promise(r => setImmediate(r));
+    assert.equal(p.multiSolo.mode, 'single');
+    assert.equal(p.transport.state().option, 'master-take');
+    assert.equal(p.element.byClass('sl-return-mix').hidden, true);
+
+    // S shortcut toggles the mouse-pointed or keyboard-focused stem and ignores key repeat.
+    const prevDoc = globalThis.document;
+    globalThis.document = dom.doc;
+    const pressS = (repeat = false) => {
+      let prevented = false;
+      p.element.dispatch('keydown', {
+        key: 's',
+        code: 'KeyS',
+        repeat,
+        preventDefault() { prevented = true; },
+      });
+      return prevented;
+    };
+    try {
+      // Touch pointermove must not arm S.
+      stemBtns[0].dispatch('pointermove', {pointerType: 'touch'});
+      assert.equal(pressS(), false);
+      assert.deepEqual(p.multiSolo.activeStems(), []);
+
+      // Mouse pointermove arms S; repeat=true must not retrigger; pointerleave disarms.
+      stemBtns[0].dispatch('pointermove', {pointerType: 'mouse'});
+      assert.equal(pressS(), true);
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse']);
+
+      assert.equal(pressS(true), false);
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse']);
+
+      stemBtns[0].dispatch('pointerleave');
+      assert.equal(pressS(), false);
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse']);
+
+      // Keyboard focus on another stem arms S for cross-group layering; repeat=true does not retrigger.
+      stemBtns[2].focus();
+      assert.equal(pressS(), true);
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse', 'reed-solo']);
+
+      assert.equal(pressS(true), false);
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse', 'reed-solo']);
+
+      assert.equal(pressS(), true);
+      await new Promise(r => setImmediate(r));
+      assert.deepEqual(p.multiSolo.activeStems(), ['bass-pulse']);
+    } finally {
+      globalThis.document = prevDoc;
+    }
+
+    p.destroy();
+    assert.equal(hostGrouped.children.length, 0);
+
+    // 2. Ungrouped stems render flat (zero group labels) and surface Web Audio unavailable error in UI.
+    const hostFlat = dom.createHost();
+    const pFlat = mountPlayer(hostFlat, session, {
+      multiSolo: {
+        stems: ['reed-solo', 'bass-pulse'],
+        createContext: () => { throw new Error('AudioContext unavailable'); },
+      },
+    });
+    assert.equal(pFlat.element.allByClass('sl-stem-group-label').length, 0);
+    assert.deepEqual(
+      pFlat.element.allByClass('sl-stem-btn').map(b => b.getAttribute('data-sl-stem')),
+      ['reed-solo', 'bass-pulse']
+    );
+    await pFlat.multiSolo.setStems(['reed-solo', 'bass-pulse']);
+    assert.equal(pFlat.element.classList.contains('has-error'), true);
+    assert.match(pFlat.element.byClass('sl-status').textContent, /AudioContext unavailable/);
+    pFlat.destroy();
+    assert.equal(hostFlat.children.length, 0);
+  } finally {
+    restoreRaf();
+  }
+});
+
+test('mountScene validates scene names, subscribes custom painters to transport time, and cleans up on teardown/remount', async () => {
+  const {mountScene} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'scenes.js')).href);
+  const {Transport} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'transport.js')).href);
+  const dom = createMiniDom();
+  const host = dom.createHost();
+  host.clientWidth = 600;
+  host.clientHeight = 240;
+
+  const session = {
+    title: 'Scene Test',
+    default: 'mix',
+    options: [{id: 'mix', label: 'Mix', path: 'mix.wav', duration: 8}],
+  };
+  const transport = new Transport(session, dom.doc.createElement('audio'));
+
+  const observers = [];
+  const motionListeners = new Set();
+  const motion = {
+    matches: false,
+    addEventListener(type, fn) { if (type === 'change') motionListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'change') motionListeners.delete(fn); },
+  };
+  const prevRO = globalThis.ResizeObserver;
+  const prevMM = globalThis.matchMedia;
+  const prevDPR = globalThis.devicePixelRatio;
+  globalThis.ResizeObserver = class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.observed = [];
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe(target) { this.observed.push(target); }
+    disconnect() { this.disconnected = true; }
+  };
+  globalThis.matchMedia = () => motion;
+  globalThis.devicePixelRatio = 1;
+
+  try {
+    // Unknown scenes throw synchronously without leaving orphan canvas nodes.
+    assert.throws(() => mountScene(host, transport, {scene: 'nonexistent'}), /Unknown Setloom scene/);
+    assert.throws(() => mountScene(host, transport, {scene: null}), /Unknown Setloom scene/);
+    assert.equal(host.children.length, 0);
+
+    assert.throws(() => mountScene(host, transport, {
+      scene() { throw new Error('Bad drawing'); },
+    }), /Bad drawing/);
+    assert.equal(host.children.length, 0);
+    assert.equal(transport.listeners.size, 0);
+    assert.equal(observers.pop().disconnected, true);
+
+    // Custom painter receives clamped cues at current time, resize updates, and reduced-motion changes.
+    const frames = [];
+    const unmount = mountScene(host, transport, {
+      scene: (_ctx, frame) => frames.push(frame),
+      cues: state => ({
+        sustain: state.position / 8,
+        pulse: 2,
+        voice: -1,
+        pitch: 0.5,
+        lift: state.position >= 3 ? 1 : 0,
+      }),
+    });
+    assert.equal(host.children.length, 1);
+    assert.equal(observers.length, 1);
+    assert.deepEqual(observers[0].observed, [host]);
+    assert.equal(motionListeners.size, 1);
+    assert.equal(transport.listeners.size, 1);
+    assert.equal(frames.length, 1);
+    assert.equal(frames.at(-1).state.position, 0);
+    assert.equal(frames.at(-1).width, 600);
+    assert.equal(frames.at(-1).height, 240);
+    assert.equal(frames.at(-1).reducedMotion, false);
+    assert.deepEqual(frames.at(-1).cues, {sustain: 0, pulse: 1, voice: 0, pitch: 0.5, lift: 0});
+
+    transport.seek(4.25);
+    assert.equal(frames.at(-1).state.position, 4.25);
+    assert.equal(frames.at(-1).cues.lift, 1);
+    assert.ok(Math.abs(frames.at(-1).cues.sustain - 4.25 / 8) < 1e-6);
+
+    host.clientWidth = 320;
+    host.clientHeight = 160;
+    observers[0].cb();
+    assert.equal(frames.at(-1).width, 320);
+    assert.equal(frames.at(-1).height, 160);
+
+    motion.matches = true;
+    for (const fn of [...motionListeners]) fn();
+    assert.equal(frames.at(-1).reducedMotion, true);
+
+    // Teardown (idempotent) removes canvas, ResizeObserver, reduced-motion listener, and transport subscription.
+    const countBeforeUnmount = frames.length;
+    unmount();
+    unmount();
+    assert.equal(host.children.length, 0);
+    assert.equal(observers[0].disconnected, true);
+    assert.equal(motionListeners.size, 0);
+    assert.equal(transport.listeners.size, 0);
+    transport.seek(1.5);
+    assert.equal(frames.length, countBeforeUnmount);
+
+    // Clean remount on the same host re-subscribes and cleans up again.
+    const remountedFrames = [];
+    const unmount2 = mountScene(host, transport, {
+      scene: (_ctx, frame) => remountedFrames.push(frame),
+      cues: state => ({sustain: state.position / 8}),
+    });
+    assert.equal(host.children.length, 1);
+    assert.equal(observers.length, 2);
+    assert.equal(motionListeners.size, 1);
+    assert.equal(remountedFrames.at(-1).state.position, 1.5);
+    transport.seek(6.0);
+    assert.equal(remountedFrames.at(-1).state.position, 6.0);
+    unmount2();
+    assert.equal(host.children.length, 0);
+    assert.equal(observers[1].disconnected, true);
+    assert.equal(motionListeners.size, 0);
+    assert.equal(transport.listeners.size, 0);
+  } finally {
+    transport.destroy();
+    globalThis.ResizeObserver = prevRO;
+    globalThis.matchMedia = prevMM;
+    globalThis.devicePixelRatio = prevDPR;
+  }
+});
+
+test('score-plate example derives honest PCM RMS waveforms and cues with real rests and solo isolation', () => {
+  const scoreSrc = fs.readFileSync(path.join(PKG_DIR, 'examples', 'score-plate', 'score.js'), 'utf8');
+  const sandbox = {};
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(scoreSrc, sandbox);
+  const {rmsBins, cuesAt} = sandbox.ScorePlate;
+  const reedBins = rmsBins('reed-solo', 64);
+  const bassBins = rmsBins('bass-pulse', 64);
+  const padBins = rmsBins('pad-stem', 64);
+  const masterBins = rmsBins('master-take', 64);
+
+  assert.equal(reedBins.length, 64);
+  assert.equal(bassBins.length, 64);
+  assert.equal(padBins.length, 64);
+  assert.equal(masterBins.length, 64);
+  // Reed rests for the first second (bins 0..7) and final second (bins 56..63), active in bridge (bins 24..47).
+  assert.ok(reedBins.slice(0, 7).every(v => v === 0));
+  assert.ok(reedBins.slice(24, 47).some(v => v > 0.7));
+  assert.ok(reedBins.slice(57).every(v => v === 0));
+  // Bass pulse is active in opening & bridge and rests at the final coda tail.
+  assert.ok(bassBins.slice(0, 8).some(v => v > 0.5));
+  assert.ok(bassBins.slice(58).every(v => v === 0));
+  // Full ensemble and pad are audible during opening bar 1 while reed rests.
+  assert.ok(padBins.slice(2, 7).some(v => v > 0.2));
+  assert.ok(masterBins.slice(2, 7).some(v => v > 0.2));
+
+  // Score cues reflect real opening/closing rests, bridge lift, and solo/multi-solo isolation.
+  const openFull = cuesAt(0.5, []);
+  assert.equal(openFull.voice, 0);
+  assert.equal(openFull.pitch, 0);
+  assert.equal(openFull.lift, 0);
+  assert.ok(openFull.sustain > 0.9);
+  assert.ok(openFull.pulse > 0);
+
+  const bridgeFull = cuesAt(4.1, []);
+  assert.ok(bridgeFull.sustain > 0.9);
+  assert.ok(bridgeFull.lift > 0.9);
+  assert.ok(bridgeFull.voice > 0.5);
+  assert.ok(bridgeFull.pitch > 0.8);
+  assert.ok(bridgeFull.pulse > 0);
+
+  const codaRest = cuesAt(7.5, []);
+  assert.equal(codaRest.voice, 0);
+  assert.equal(codaRest.pulse, 0);
+  assert.equal(codaRest.lift, 0);
+  assert.ok(codaRest.sustain > 0);
+
+  // Soloing one or two stems silences cues for inactive stems completely.
+  const soloReedOpen = cuesAt(0.5, ['reed-solo']);
+  assert.deepEqual({...soloReedOpen}, {sustain: 0, lift: 0, pulse: 0, voice: 0, pitch: 0});
+
+  const soloReedBridge = cuesAt(4.1, ['reed-solo']);
+  assert.equal(soloReedBridge.sustain, 0);
+  assert.equal(soloReedBridge.lift, 0);
+  assert.equal(soloReedBridge.pulse, 0);
+  assert.ok(soloReedBridge.voice > 0.5);
+  assert.ok(soloReedBridge.pitch > 0.8);
+
+  const soloPadBridge = cuesAt(4.1, ['pad-stem']);
+  assert.equal(soloPadBridge.voice, 0);
+  assert.equal(soloPadBridge.pitch, 0);
+  assert.equal(soloPadBridge.pulse, 0);
+  assert.ok(soloPadBridge.sustain > 0.9);
+  assert.ok(soloPadBridge.lift > 0.9);
+
+  const layerBassReed = cuesAt(4.1, ['bass-pulse', 'reed-solo']);
+  assert.equal(layerBassReed.sustain, 0);
+  assert.equal(layerBassReed.lift, 0);
+  assert.ok(layerBassReed.pulse > 0);
+  assert.ok(layerBassReed.voice > 0.5);
+});
+
+test('package.json maintains zero runtime deps, strict tarball allowlist, valid exports, and AGPL licensing', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8'));
+  assert.equal(pkg.name, '@appautomaton/setloom');
+  assert.equal(pkg.license, 'AGPL-3.0-only');
+  assert.equal(pkg.dependencies, undefined);
+  assert.deepEqual(pkg.files, [
+    'dist/', 'scripts/build.mjs', 'examples/listen.mjs',
+    'examples/score-plate/app.js', 'examples/score-plate/generate-audio.mjs',
+    'examples/score-plate/index.html', 'examples/score-plate/score.js', 'examples/score-plate/style.css',
+    'LICENSE', 'NOTICE', 'README.md',
+  ]);
+  execFileSync(process.execPath, [path.join(PKG_DIR, 'scripts', 'build.mjs'), '--from-package', '--check']);
+
+  for (const required of ['LICENSE', 'NOTICE', 'README.md']) {
+    assert.equal(fs.existsSync(path.join(PKG_DIR, required)), true, `Missing ${required}`);
+  }
+  const license = fs.readFileSync(path.join(PKG_DIR, 'LICENSE'), 'utf8');
+  assert.match(license, /GNU AFFERO GENERAL PUBLIC LICENSE/);
+
+  for (const [subpath, target] of Object.entries(pkg.exports)) {
+    const entries = typeof target === 'string' ? [target] : Object.values(target);
+    for (const rel of entries) {
+      assert.equal(
+        fs.existsSync(path.join(PKG_DIR, rel)),
+        true,
+        `Export ${subpath} -> ${rel} missing from dist/`
+      );
+    }
+  }
+
+  // All CSS aliases expose TypeScript declarations first (for --noUncheckedSideEffectImports)
+  // while keeping runtime/bundler resolution pointed at the corresponding stylesheet.
+  for (const [subpath, targetRel] of [
+    ['./player.css', 'browser/setloom.css'],
+    ['./browser.css', 'browser/setloom.css'],
+    ['./layouts.css', 'browser/layouts.css'],
+  ]) {
+    const entry = pkg.exports[subpath];
+    assert.equal(typeof entry, 'object');
+    assert.equal(Object.keys(entry)[0], 'types', `${subpath} must list "types" condition first`);
+    assert.equal(entry.types, './dist/types/css.d.ts');
+    assert.equal(entry.default, `./dist/${targetRel}`);
+    assert.equal(
+      import.meta.resolve(`@appautomaton/setloom/${subpath.slice(2)}`),
+      pathToFileURL(path.join(DIST_DIR, targetRel)).href
+    );
+  }
+  const cssDts = fs.readFileSync(path.join(DIST_DIR, 'types', 'css.d.ts'), 'utf8');
+  assert.match(cssDts, /^\s*export\s*\{\s*\};/m);
+});

@@ -1,0 +1,509 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Authored exhibition typography and calm gallery polish for D Minor Study.
+   Pairs with Aperture (silver caustic on black) and Folio (folded ginkgo on white)
+   while respecting layouts.css grid architecture and zero network fonts. */
+
+html {
+  background: #0c0d0e;
+}
+
+html:has([data-sl-layout="folio"]) {
+  background: #f8f9f8;
+}
+
+body {
+  margin: 0;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ── Compact exhibition header: quiet mark, poised single title, tailored template switch ── */
+:where(.plate).sl-listening {
+  --sl-rule: rgba(241, 242, 243, 0.13);
+  --sl-secondary: #8c9096;
+  padding-bottom: 44px;
+}
+
+.plate.sl-listening:not([data-sl-type]) {
+  --sl-body-font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sl-serif-font: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+:where(.plate).sl-listening[data-sl-layout="folio"] {
+  --sl-ground: #f8f9f8;
+  --sl-type: #121c18;
+  --sl-secondary: #53605b;
+  --sl-rule: rgba(18, 28, 24, 0.14);
+  --sl-focus: #0a5438;
+}
+
+.plate .sl-masthead {
+  min-height: 56px;
+  gap: 16px;
+  border-bottom: 1px solid var(--sl-rule);
+}
+
+.plate-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 14.5px/1 var(--sl-body-font);
+  letter-spacing: -0.04em;
+  color: var(--sl-type);
+  opacity: 0.72;
+  transition: opacity 0.2s ease;
+  user-select: none;
+}
+
+.plate-brand:hover {
+  opacity: 1;
+}
+
+.plate-brand svg {
+  width: 22px;
+  height: auto;
+  flex-shrink: 0;
+}
+
+.plate .sl-masthead .plate-title {
+  font-size: clamp(17px, 1.5vw, 20px);
+  font-weight: 400;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--sl-type);
+  padding-block: 10px;
+}
+
+.plate[data-sl-layout="folio"] .sl-masthead .plate-title {
+  font: italic 400 clamp(21px, 2.2vw, 26px)/1.1 var(--sl-serif-font);
+  letter-spacing: -0.015em;
+}
+
+/* Tailored native <select> without clunky browser chrome */
+.plate-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+}
+
+.plate-switch::after {
+  content: "";
+  position: absolute;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  color: var(--sl-secondary);
+  transform: translateY(-2px) rotate(45deg);
+  pointer-events: none;
+  transition: color 0.16s ease;
+}
+
+.plate-switch:hover::after {
+  color: var(--sl-type);
+}
+
+.plate #layout {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  color: var(--sl-secondary);
+  border: 0;
+  border-radius: 2px;
+  padding: 0 18px 0 6px;
+  min-height: 44px;
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.plate #layout:hover,
+.plate #layout:focus-visible {
+  color: var(--sl-type);
+}
+
+.plate #layout:focus-visible {
+  outline: 1.5px solid var(--sl-focus);
+  outline-offset: 2px;
+}
+
+.plate #layout option {
+  background-color: var(--sl-ground);
+  color: var(--sl-type);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* ── Stage & Desk vertical poise ── */
+.plate[data-sl-layout="aperture"] .sl-stage {
+  height: clamp(230px, min(42svh, 38vw), 460px);
+  margin-bottom: 6px;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk {
+  padding-block: 24px;
+}
+
+/* ── Refined transport & stem ledger hierarchy inside .plate ── */
+.plate .sl-desk .sl-player {
+  gap: 14px 20px;
+}
+
+.plate .sl-desk .sl-player :is(button, input, summary):focus-visible {
+  outline: 1.5px solid var(--sl-focus);
+  outline-offset: 3px;
+}
+
+.plate .sl-desk .sl-player .sl-play {
+  width: 42px;
+  height: 42px;
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.plate .sl-desk .sl-player .sl-play:hover {
+  transform: scale(1.03);
+  opacity: 0.94;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-play {
+  width: 48px;
+  height: 40px;
+  border-radius: 2px;
+}
+
+.plate .sl-desk .sl-player .sl-time {
+  font: 400 11.5px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+  font-feature-settings: "tnum" 1;
+}
+
+.plate .sl-desk .sl-player .sl-bounds-badge {
+  font: 400 10.5px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 0;
+  color: var(--sl-secondary);
+}
+
+/* Replace harsh underlines with crisp architectural hairline indicators */
+.plate .sl-desk .sl-player :is(.sl-btn, .sl-option, .sl-passage) {
+  position: relative;
+  font: 450 12.5px/1.2 var(--sl-body-font);
+  letter-spacing: 0.005em;
+  text-decoration: none;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.plate .sl-desk .sl-player :is(.sl-btn[aria-pressed="true"], .sl-passage.is-current, .sl-btn:hover, .sl-passage:hover),
+.plate[data-sl-layout="aperture"] .sl-desk .sl-player :is(.sl-option[aria-pressed="true"], .sl-option:hover) {
+  text-decoration: none;
+  color: var(--sl-focus);
+}
+
+.plate[data-sl-layout="aperture"] .sl-desk .sl-player :is(.sl-option[aria-pressed="true"], .sl-passage.is-current, .sl-btn[aria-pressed="true"])::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  height: 1px;
+  background: var(--sl-focus);
+}
+
+.plate[data-sl-layout="aperture"] .sl-desk .sl-player .sl-passage[aria-pressed="true"]::after {
+  height: 2px;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-options {
+  gap: 0;
+  margin-top: 8px;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option {
+  border: 1px solid var(--sl-rule);
+  padding: 0 12px;
+  font: 500 12px/1 var(--sl-body-font);
+  letter-spacing: 0.02em;
+  color: var(--sl-secondary);
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option + .sl-option {
+  border-left: 0;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option:not([aria-pressed="true"]):hover {
+  color: var(--sl-focus);
+  border-color: color-mix(in srgb, var(--sl-focus) 42%, transparent);
+  text-decoration: none;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option[aria-pressed="true"],
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option[aria-pressed="true"]:hover {
+  background: var(--sl-focus);
+  border-color: var(--sl-focus);
+  color: var(--sl-ground);
+  text-decoration: none;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-option[aria-pressed="true"]:hover {
+  opacity: 0.92;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-passage.is-current::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  height: 1.5px;
+  background: var(--sl-focus);
+}
+
+.plate .sl-desk .sl-player .sl-scrub-wrap.has-waveform {
+  min-height: 52px;
+}
+
+.plate .sl-desk .sl-player .sl-waveform {
+  height: 52px;
+}
+
+/* Stem ledger: gallery catalogue clarity */
+.plate .sl-desk .sl-player .sl-stems {
+  padding-top: 18px;
+  margin-top: 4px;
+  gap: 8px;
+}
+
+.plate .sl-desk .sl-player .sl-stems-title {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--sl-secondary);
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-stems-title {
+  font: italic 400 20px/1.1 var(--sl-serif-font);
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--sl-type);
+}
+
+.plate .sl-desk .sl-player .sl-stems-meta {
+  font: 400 11px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+  color: var(--sl-secondary);
+}
+
+.plate .sl-desk .sl-player .sl-return-mix {
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sl-focus);
+}
+
+.plate .sl-desk .sl-player .sl-stem-group-label {
+  font: 500 10px/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.14em;
+  color: var(--sl-secondary);
+  opacity: 0.85;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-stem-group-label {
+  font: italic 400 13.5px/1.25 var(--sl-serif-font);
+  letter-spacing: 0.01em;
+  text-transform: none;
+  opacity: 0.9;
+}
+
+.plate .sl-desk .sl-player .sl-stem-btn {
+  min-height: 52px;
+  padding: 8px 10px;
+}
+
+.plate .sl-desk .sl-player .sl-stem-name {
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+}
+
+.plate[data-sl-layout="folio"] .sl-desk .sl-player .sl-stem-name {
+  font: 400 16.5px/1.3 var(--sl-serif-font);
+}
+
+.plate .sl-desk .sl-player .sl-stem-role {
+  font: 400 11px/1.25 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.02em;
+  color: var(--sl-secondary);
+  opacity: 0.86;
+}
+
+.plate .sl-desk .sl-player .sl-stem-state {
+  min-width: 64px;
+  padding: 5px 9px;
+  border: 1px solid var(--sl-rule);
+  border-radius: 2px;
+  font: 500 10px/1.1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--sl-secondary);
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.plate .sl-desk .sl-player .sl-stem-btn:hover .sl-stem-state {
+  border-color: var(--sl-focus);
+  color: var(--sl-type);
+}
+
+.plate .sl-desk .sl-player .sl-stem-row.is-active .sl-stem-state {
+  border-color: var(--sl-focus);
+  background: var(--sl-focus);
+  color: var(--sl-ground);
+}
+
+/* ── Whisper-quiet collapsible Inspector ── */
+.plate-dev {
+  grid-column: 1 / -1;
+  margin-top: 28px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--sl-rule) 65%, transparent);
+  color: var(--sl-secondary);
+  font: 400 11.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.plate-dev summary {
+  width: fit-content;
+  padding: 10px 0;
+  cursor: pointer;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+  opacity: 0.54;
+  transition: opacity 0.16s ease, color 0.16s ease;
+  list-style: none;
+}
+
+.plate-dev summary::-webkit-details-marker {
+  display: none;
+}
+
+.plate-dev summary::before {
+  content: "+ ";
+  opacity: 0.7;
+}
+
+.plate-dev[open] summary::before {
+  content: "− ";
+}
+
+.plate-dev summary:hover,
+.plate-dev summary:focus-visible,
+.plate-dev[open] summary {
+  opacity: 1;
+  color: var(--sl-type);
+}
+
+.plate-dev summary:focus-visible {
+  outline: 1.5px solid var(--sl-focus);
+  outline-offset: 3px;
+}
+
+.plate-dev-body {
+  display: grid;
+  gap: 10px;
+  padding: 6px 0 8px;
+}
+
+.plate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.plate-btn {
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--sl-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--sl-type);
+  font: 500 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.plate-btn:hover {
+  border-color: var(--sl-focus);
+  background: var(--sl-focus);
+  color: var(--sl-ground);
+}
+
+.plate-btn:focus-visible {
+  outline: 1.5px solid var(--sl-focus);
+  outline-offset: 2px;
+}
+
+.plate-readout {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--sl-secondary);
+}
+
+/* ── Mobile precision: keep Play + full-width waveform in first 390x844 viewport ── */
+@media (max-width: 670px) {
+  .plate .sl-masthead {
+    min-height: 50px;
+    gap: 10px;
+  }
+  .plate[data-sl-layout="aperture"] .sl-stage,
+  .plate[data-sl-layout="folio"] .sl-stage {
+    height: clamp(190px, 31svh, 260px);
+    margin-bottom: 2px;
+  }
+  .plate .sl-desk .sl-player {
+    gap: 8px;
+  }
+  .plate .sl-desk .sl-player .sl-play {
+    width: 44px;
+    height: 44px;
+  }
+  .plate .sl-desk .sl-player .sl-scrub-wrap.has-waveform {
+    min-height: 46px;
+  }
+  .plate .sl-desk .sl-player .sl-waveform {
+    height: 46px;
+  }
+  .plate .sl-desk .sl-player .sl-stems {
+    padding-top: 12px;
+  }
+  .plate .sl-desk .sl-player .sl-stem-btn {
+    min-height: 50px;
+    padding: 7px 6px;
+  }
+}
+
+@media (max-width: 520px) {
+  .plate-brand span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .plate-brand svg {
+    width: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plate,
+  .plate * {
+    transition: none !important;
+  }
+}

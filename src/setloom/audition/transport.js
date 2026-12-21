@@ -36,7 +36,17 @@ globalThis.SetloomAudition = (() => {
 
   class Transport {
     constructor(session, media, {timeoutMs = 15000} = {}) {
-      this.options = new Map(session.options.map(option => [option.id, option]));
+      this.options = new Map(session.options.map(option => {
+        const offset = option.offset ?? 0;
+        const gain = option.gain ?? 1;
+        if (!Number.isFinite(offset) || offset < 0) {
+          throw new Error('Option offset must be finite and non-negative.');
+        }
+        if (!Number.isFinite(gain) || gain <= 0 || gain > 1) {
+          throw new Error('Option gain must be in (0, 1].');
+        }
+        return [option.id, {...option, offset, gain}];
+      }));
       this.option = this.options.get(session.default);
       if (!this.option) throw new Error('The default listening view is unavailable.');
       this.media = media;
@@ -737,13 +747,12 @@ globalThis.SetloomAudition = (() => {
         };
       }
 
-      // Section locator flags along top rail (right-edge guarded so labels never clip)
+      // Keep labels anchored to their section. The playhead runs below the text rail.
       if (sections.length) {
         ctx.font = `500 9.5px ${monoFont}`;
         let lastTextEnd = -20;
-        const cursorPx = progress * width;
         sections.forEach((sec, idx) => {
-          if (sec.end < v0 || sec.start > v1) return;
+          if (sec.end <= v0 || sec.start >= v1) return;
           const sx = ((sec.start - v0) / span) * width;
           if (sx > 1 && sx < width - 1) {
             ctx.strokeStyle = lineColor;
@@ -755,17 +764,7 @@ globalThis.SetloomAudition = (() => {
           }
           const label = `${String(idx + 1).padStart(2, '0')} ${sec.name || sec.label}`;
           const tw = ctx.measureText(label).width;
-          let drawX = Math.max(4, sx + 4);
-          const hitsPlayhead = progress >= 0 && progress <= 1 && drawX < cursorPx + 5 && drawX + tw > cursorPx - 4;
-          if (hitsPlayhead) {
-            if (cursorPx + 7 + tw < width - 8) {
-              drawX = cursorPx + 7;
-            } else if (cursorPx - 7 - tw > Math.max(4, lastTextEnd)) {
-              drawX = cursorPx - 7 - tw;
-            } else {
-              drawX = width;
-            }
-          }
+          const drawX = Math.max(4, sx + 4);
           if (drawX > lastTextEnd && drawX + tw < width - 8) {
             ctx.fillStyle = state.position >= sec.start && state.position < sec.end ? accentColor : mutedColor;
             ctx.fillText(label, drawX, 10);
@@ -789,11 +788,12 @@ globalThis.SetloomAudition = (() => {
       }
       ctx.globalAlpha = 1;
 
+      const cursorTop = sections.length ? topPad : 0;
       if (hoverRatio !== null) {
         const hx = Math.max(0.5, Math.min(width - 0.5, hoverRatio * width));
         ctx.fillStyle = accentColor;
         ctx.globalAlpha = 0.36;
-        ctx.fillRect(hx - 0.5, 0, 1, height);
+        ctx.fillRect(hx - 0.5, cursorTop, 1, height - cursorTop);
         ctx.globalAlpha = 1;
       }
 
@@ -801,9 +801,9 @@ globalThis.SetloomAudition = (() => {
         const cursorX = Math.max(1, Math.min(width - 1, progress * width));
         ctx.fillStyle = accentColor;
         ctx.globalAlpha = 0.24;
-        ctx.fillRect(cursorX - 3, 0, 6, height);
+        ctx.fillRect(cursorX - 3, cursorTop, 6, height - cursorTop);
         ctx.globalAlpha = 1;
-        ctx.fillRect(cursorX - 1, 0, 2, height);
+        ctx.fillRect(cursorX - 1, cursorTop, 2, height - cursorTop);
       }
     };
 
@@ -1836,11 +1836,17 @@ globalThis.SetloomAudition = (() => {
 
   function bindKeyboard(transport, root = globalThis, hooks = {}) {
     const onKeyDown = event => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       const active = globalThis.document?.activeElement;
       if (active?.isContentEditable) return;
       const tag = active?.tagName;
-      if (tag && FORM_TAGS.has(tag)) return;
+      const slider = tag === 'INPUT' && active.type === 'range';
+      const arrow = event.code === 'ArrowRight' || event.code === 'ArrowLeft';
+      if (tag && FORM_TAGS.has(tag) && (!slider || arrow)) return;
+      if (event.repeat && !arrow) {
+        if (event.code === 'Space' && !SPACE_INTERACTIVE_TAGS.has(tag)) event.preventDefault();
+        return;
+      }
       if (event.code === 'Space') {
         if (tag && SPACE_INTERACTIVE_TAGS.has(tag)) return;
         event.preventDefault();
@@ -1857,6 +1863,8 @@ globalThis.SetloomAudition = (() => {
         if (hooks.onToggleLoop) { event.preventDefault(); hooks.onToggleLoop(); }
       } else if (event.key === 'm' || event.key === 'M') {
         if (hooks.onFullMix) { event.preventDefault(); hooks.onFullMix(); }
+      } else if (event.key === 's' || event.key === 'S') {
+        if (hooks.onToggleStem?.()) event.preventDefault();
       } else if (event.key === 'n' || event.key === 'N') {
         if (hooks.onPin) { event.preventDefault(); hooks.onPin(); }
       } else if (event.key === 'z' || event.key === 'Z') {

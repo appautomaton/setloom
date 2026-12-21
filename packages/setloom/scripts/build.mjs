@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Zero-dependency single-source builder for @appautomaton/setloom.
+// Derives ESM, classic browser bundle, scoped CSS, and TypeScript types directly
+// from src/setloom/audition/ and packages/setloom/src/.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const PKG_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_DIR = path.resolve(PKG_DIR, '..', '..');
+const DIST_DIR = path.join(PKG_DIR, 'dist');
+// The npm archive includes the original shared scripts. Its ESM player, scenes,
+// CSS and declarations are already unchanged, editable source files.
+const fromPackage = process.argv.includes('--from-package');
+const PY_AUDITION_DIR = fromPackage
+  ? path.join(DIST_DIR, 'source') : path.join(REPO_DIR, 'src', 'setloom', 'audition');
+const jsDir = fromPackage ? path.join(DIST_DIR, 'esm') : path.join(PKG_DIR, 'src');
+const cssDir = fromPackage ? path.join(DIST_DIR, 'browser') : path.join(PKG_DIR, 'src');
+
+const TRANSPORT_HEADER = 'globalThis.SetloomAudition = (() => {';
+const TRANSPORT_EXPORTS = [
+  'Transport',
+  'EditionMatrix',
+  'read',
+  'bindDownloads',
+  'bindKeyboard',
+  'formatTime',
+  'formatBarBeat',
+  'pitchName',
+  'mountWaveform',
+  'mountStemConsole',
+  'mountPianoRoll',
+  'mountWebGLStage',
+];
+
+function readExact(filePath) {
+  return fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
+}
+
+function replaceOnce(source, target, replacement, label) {
+  const first = source.indexOf(target);
+  if (first === -1 || source.indexOf(target, first + target.length) !== -1) {
+    throw new Error(`Expected exact single marker ${JSON.stringify(target)} in ${label}`);
+  }
+  return source.slice(0, first) + replacement + source.slice(first + target.length);
+}
+
+function stripModuleSyntax(source, label) {
+  const lines = source.split('\n');
+  const body = lines.filter(line => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('import ') && trimmed.endsWith(';')) return false;
+    if (trimmed === 'export { mountPlayer };') return false;
+    return true;
+  });
+  const joined = body.join('\n').trim();
+  if (!joined.includes('function mountPlayer(')) {
+    throw new Error(`Expected mountPlayer function in ${label}`);
+  }
+  return joined;
+}
+
+function generateOutputs() {
+  const transportRaw = readExact(path.join(PY_AUDITION_DIR, 'transport.js'));
+  const indexedRaw = readExact(path.join(PY_AUDITION_DIR, 'indexed_mp3.js'));
+  const multiSoloRaw = readExact(path.join(PY_AUDITION_DIR, 'multi_solo.js'));
+  const tubeRaw = readExact(path.join(PY_AUDITION_DIR, 'tube_morph.js'));
+  const playerRaw = readExact(path.join(jsDir, 'player.js'));
+  const scenes = readExact(path.join(jsDir, 'scenes.js'));
+  const layouts = readExact(path.join(cssDir, 'layouts.css'));
+  const playerCss = readExact(path.join(cssDir, fromPackage ? 'setloom.css' : 'player.css'));
+
+  const transportLocal = replaceOnce(
+    transportRaw,
+    TRANSPORT_HEADER,
+    'const SetloomAudition = (() => {',
+    'src/setloom/audition/transport.js'
+  );
+
+  const esmTransport = [
+    transportLocal.trimEnd(),
+    '',
+    'export const {',
+    ...TRANSPORT_EXPORTS.map(name => `  ${name},`),
+    '} = SetloomAudition;',
+    '',
+  ].join('\n');
+
+  const esmIndexed = [
+    '/* SPDX-License-Identifier: AGPL-3.0-only */',
+    "import { Transport } from './transport.js';",
+    'const SetloomAudition = { Transport };',
+    '',
+    indexedRaw.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, '').trimEnd(),
+    '',
+    'export { makePlayer };',
+    '',
+  ].join('\n');
+
+  const esmMultiSolo = [
+    multiSoloRaw.trimEnd(),
+    '',
+    'export { MultiSolo };',
+    '',
+  ].join('\n');
+
+  const esmTube = [
+    tubeRaw.trimEnd(),
+    '',
+    'export { tubeMorph };',
+    '',
+  ].join('\n');
+
+  const esmIndex = [
+    '/* SPDX-License-Identifier: AGPL-3.0-only */',
+    'export {',
+    ...TRANSPORT_EXPORTS.map(name => `  ${name},`),
+    "} from './transport.js';",
+    "export { makePlayer } from './indexed-mp3.js';",
+    "export { MultiSolo } from './multi-solo.js';",
+    "export { tubeMorph } from './tube-morph.js';",
+    "export { mountScene, aperture, folio } from './scenes.js';",
+    "export { mountPlayer } from './player.js';",
+    '',
+  ].join('\n');
+
+  const playerBody = stripModuleSyntax(
+    playerRaw.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, ''),
+    'packages/setloom/src/player.js'
+  );
+
+  const browserBundle = [
+    '/* SPDX-License-Identifier: AGPL-3.0-only */',
+    "'use strict';",
+    'globalThis.SetloomAudition = (() => {',
+    transportLocal.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, '').replace(/^'use strict';\n?/m, '').trimEnd(),
+    '',
+    indexedRaw.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, '').trimEnd(),
+    '',
+    multiSoloRaw.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, '').replace(/^'use strict';\n?/m, '').trimEnd(),
+    '',
+    tubeRaw.replace(/^\/\* SPDX-License-Identifier:[^\n]*\*\/\n?/, '').replace(/^'use strict';\n?/m, '').trimEnd(),
+    '',
+    'const { Transport, formatTime, mountWaveform, bindKeyboard } = SetloomAudition;',
+    playerBody,
+    replaceOnce(scenes, 'export { mountScene, aperture, folio };', '', 'src/scenes.js'),
+    '',
+    'return { ...SetloomAudition, makePlayer, MultiSolo, tubeMorph, mountPlayer, mountScene, aperture, folio };',
+    '})();',
+    '',
+  ].join('\n');
+
+  if (browserBundle.toLowerCase().includes('</script')) {
+    throw new Error('Browser bundle must not contain a closing </script sequence.');
+  }
+
+  const outputs = new Map([
+    ['source/transport.js', transportRaw],
+    ['source/indexed_mp3.js', indexedRaw],
+    ['source/multi_solo.js', multiSoloRaw],
+    ['source/tube_morph.js', tubeRaw],
+    ['esm/transport.js', esmTransport],
+    ['esm/indexed-mp3.js', esmIndexed],
+    ['esm/multi-solo.js', esmMultiSolo],
+    ['esm/tube-morph.js', esmTube],
+    ['esm/player.js', playerRaw],
+    ['esm/scenes.js', scenes],
+    ['browser/layouts.css', layouts],
+    ['esm/index.js', esmIndex],
+    ['browser/setloom.js', browserBundle],
+    ['browser/setloom.css', playerCss],
+  ]);
+
+  const typesDir = path.join(fromPackage ? DIST_DIR : PKG_DIR, 'types');
+  for (const entry of ['index', 'transport', 'indexed-mp3', 'multi-solo', 'tube-morph', 'player', 'scenes', 'css']) {
+    const name = `${entry}.d.ts`;
+    outputs.set(`types/${name}`, readExact(path.join(typesDir, name)));
+  }
+
+  return outputs;
+}
+
+const checkOnly = process.argv.includes('--check');
+const outputs = generateOutputs();
+
+// Only descend into generated directories. Unknown entries must survive a failed pack.
+const problems = [];
+const existing = new Set();
+const dirs = new Set([...outputs.keys()].map(rel => path.posix.dirname(rel)));
+function inspectOutput(folder, prefix = '') {
+  for (const entry of fs.readdirSync(folder, {withFileTypes: true})) {
+    const rel = prefix + entry.name;
+    if (entry.isDirectory() && dirs.has(rel)) {
+      inspectOutput(path.join(folder, entry.name), rel + '/');
+    } else if (entry.isFile() && outputs.has(rel)) {
+      existing.add(rel);
+    } else {
+      problems.push(`unexpected: dist/${rel}${entry.isDirectory() ? '/' : ''}`);
+    }
+  }
+}
+
+const dist = fs.lstatSync(DIST_DIR, {throwIfNoEntry: false});
+if (dist?.isDirectory()) inspectOutput(DIST_DIR);
+else if (dist) problems.push('unexpected: dist (expected directory)');
+
+let written = 0;
+if (!problems.length || checkOnly) {
+  for (const [rel, content] of outputs) {
+    const file = path.join(DIST_DIR, rel);
+    const present = existing.has(rel);
+    if (present && fs.readFileSync(file, 'utf8') === content) continue;
+    if (checkOnly) {
+      problems.push(`${present ? 'stale' : 'missing'}: dist/${rel}`);
+    } else {
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, content);
+      written++;
+    }
+  }
+}
+if (problems.length) {
+  console.error('Build failed in packages/setloom/\\n' + problems.join('\\n'));
+  process.exitCode = 1;
+} else if (checkOnly) {
+  console.log(`Checked ${outputs.size} generated files in packages/setloom/dist/`);
+} else if (process.env.npm_lifecycle_event !== 'prepack') {
+  // Keep npm pack --json machine-readable even with foreground lifecycle scripts.
+  console.log(`Built ${outputs.size} files (${written} written, ${outputs.size - written} unchanged)`);
+}

@@ -1,0 +1,14 @@
+@appautomaton/setloom
+Copyright AppAutomaton
+
+Licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only).
+See the LICENSE file included in this package for full terms.
+
+This archive includes the corresponding source and build script. The original
+shared scripts are in dist/source/. The player, scenes, CSS and declarations
+are unminified source in dist/esm/, dist/browser/ and dist/types/. Rebuild
+from an extracted copy with node scripts/build.mjs --from-package.
+Project repository: https://github.com/appautomaton/setloom
+
+This package has zero runtime dependencies and does not bundle third-party
+icon sets or audio assets.

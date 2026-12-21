@@ -1,0 +1,71 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>D Minor Study — Setloom</title>
+  <link rel="stylesheet" href="../../dist/browser/setloom.css">
+  <link rel="stylesheet" href="../../dist/browser/layouts.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="plate sl-listening" data-sl-layout="aperture">
+    <header class="sl-masthead">
+      <span class="plate-brand">
+        <svg viewBox="0 0 50 38" aria-hidden="true" width="24" height="18">
+          <path fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round"
+            d="M3 13C11 13 12 5 19 5S31 17 38 9L42 5M3 21C11 21 12 13 19 13S31 25 38 17L47 8M3 29C11 29 12 21 19 21S31 33 38 25L47 16M15 31C22 24 30 41 39 32L47 24"/>
+        </svg>
+        <span>setloom</span>
+      </span>
+      <h1 class="plate-title">D Minor Study</h1>
+      <span class="plate-switch">
+        <select id="layout" aria-label="Visual template">
+          <option value="aperture">Aperture</option>
+          <option value="folio">Folio</option>
+        </select>
+      </span>
+    </header>
+
+    <section id="vj-stage" class="sl-stage" aria-label="Score visual stage"></section>
+
+    <section class="sl-desk" aria-label="Listening player">
+      <div id="player-mount"></div>
+    </section>
+
+    <details class="plate-dev">
+      <summary>Inspector</summary>
+      <div class="plate-dev-body">
+        <div class="plate-actions">
+          <button id="remount-btn" class="plate-btn" type="button">Teardown &amp; remount</button>
+          <button id="return-master-btn" class="plate-btn" type="button">Return to full ensemble</button>
+        </div>
+        <p id="telemetry" class="plate-readout" aria-live="off"></p>
+      </div>
+    </details>
+  </main>
+
+  <script id="setloom-audition-data" type="application/json">
+  {
+    "controller_version": 2,
+    "session": {
+      "title": "D Minor Study",
+      "default": "master-take",
+      "options": [
+        {"id": "master-take", "label": "Full Ensemble", "path": "audio/master-take.wav", "duration": 8},
+        {"id": "bridge-cut", "label": "Bridge Excerpt", "path": "audio/bridge-cut.wav", "duration": 3, "offset": 3, "gain": 0.9},
+        {"id": "bass-pulse", "label": "Bass Pulse", "path": "audio/bass-pulse.wav", "duration": 8},
+        {"id": "pad-stem", "label": "Chord Pad", "path": "audio/pad-stem.wav", "duration": 8},
+        {"id": "reed-solo", "label": "Reed", "path": "audio/reed-solo.wav", "duration": 8, "gain": 0.73}
+      ]
+    },
+    "presentation": {},
+    "exports": {}
+  }
+  </script>
+  <script src="../../dist/browser/setloom.js"></script>
+  <script src="score.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

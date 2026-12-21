@@ -1,0 +1,85 @@
+{
+  "name": "@appautomaton/setloom",
+  "version": "0.1.0",
+  "description": "Build offline and web listening rooms with synchronized stem solos, waveform seeking, passage loops and customizable music visuals.",
+  "license": "AGPL-3.0-only",
+  "author": "AppAutomaton",
+  "homepage": "https://github.com/appautomaton/setloom",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/appautomaton/setloom.git",
+    "directory": "packages/setloom"
+  },
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./dist/browser/setloom.js"
+  ],
+  "main": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js"
+    },
+    "./transport": {
+      "types": "./dist/types/transport.d.ts",
+      "import": "./dist/esm/transport.js"
+    },
+    "./indexed-mp3": {
+      "types": "./dist/types/indexed-mp3.d.ts",
+      "import": "./dist/esm/indexed-mp3.js"
+    },
+    "./multi-solo": {
+      "types": "./dist/types/multi-solo.d.ts",
+      "import": "./dist/esm/multi-solo.js"
+    },
+    "./tube-morph": {
+      "types": "./dist/types/tube-morph.d.ts",
+      "import": "./dist/esm/tube-morph.js"
+    },
+    "./player": {
+      "types": "./dist/types/player.d.ts",
+      "import": "./dist/esm/player.js"
+    },
+    "./scenes": {
+      "types": "./dist/types/scenes.d.ts",
+      "import": "./dist/esm/scenes.js"
+    },
+    "./layouts.css": {
+      "types": "./dist/types/css.d.ts",
+      "default": "./dist/browser/layouts.css"
+    },
+    "./player.css": {
+      "types": "./dist/types/css.d.ts",
+      "default": "./dist/browser/setloom.css"
+    },
+    "./browser": "./dist/browser/setloom.js",
+    "./browser.css": {
+      "types": "./dist/types/css.d.ts",
+      "default": "./dist/browser/setloom.css"
+    }
+  },
+  "files": [
+    "dist/",
+    "scripts/build.mjs",
+    "examples/listen.mjs",
+    "examples/score-plate/app.js",
+    "examples/score-plate/generate-audio.mjs",
+    "examples/score-plate/index.html",
+    "examples/score-plate/score.js",
+    "examples/score-plate/style.css",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check",
+    "test": "node --test tests/package.test.mjs",
+    "prepack": "node scripts/build.mjs"
+  }
+}

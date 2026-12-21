@@ -15,6 +15,10 @@ Deliver a self-contained `index.html` at the song's root that opens directly via
 - Encode preview audio as dynamic-bitrate VBR (`encode_preview`, `encode_preview_array` piped directly from RAM without temp lossless writes, `encode_mp3_preview` at `-q:a 2`, or `encode_aac_preview` with calibrated encoder VBR). Identical previews across sibling rooms share disk blocks automatically via hardlinks. Omit lossless downloads and per-stem download links.
 - Compose shared primitives with song-owned visual identity: pick or customize a dual-polarity preset (`obsidian-club`, `midnight-slate`, `warm-studio`, `linen-acoustic`), `:root` tokens, `extra_css`, `visual_shader`, `visual_fps` (default `24`, sleeping at `0fps` when paused or offscreen), `default_waveform_mode`, or `extra_script` (`SetloomStageRenderer` / `SetloomRoom`) on top of `build_studio_page` (`<song>/audition/build_page.py` or `studio.json`). Use a custom `audition/index.html.in` template only when a study needs a bespoke DOM layout.
 
+For a single mix with no comparison tools, run `node packages/setloom/scripts/build.mjs` and `node packages/setloom/examples/listen.mjs <mix> --title "Song title" --out tmp/<song>/listen` from the repository, then verify that directory. Use a fresh output directory. The bundled page reads a real amplitude envelope and uses no external fonts or scripts.
+
+For a song-led page, [Aperture and Folio](../../../packages/setloom/README.md#choose-or-extend-a-listening-template) pair the same player with different page layouts and score-driven scenes. Choose one for the piece or supply a custom painter. Keep timing, stem groups and cues in song source. For reconstruction, retain the Studio comparison and verification contract.
+
 References:
 
 - [Studio schema, design tokens and custom widgets](references/studio-kit-and-tokens.md): `build_studio_page` parameters, `presentation` schema, token palettes and `SetloomAudition` JS primitives.
