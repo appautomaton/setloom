@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-name: Stage Setloom for npm
+name: Publish Setloom to npm
 on:
   release:
     types: [published]
@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  stage:
+  publish:
     if: startsWith(github.event.release.tag_name, 'setloom-v') && !github.event.release.prerelease
     runs-on: ubuntu-latest
     permissions:
@@ -38,6 +38,6 @@ jobs:
           node packages/setloom/scripts/build.mjs --check
           cd packages/setloom
           npm pack --pack-destination "$RUNNER_TEMP"
-      - name: Stage for maintainer approval
+      - name: Publish
         working-directory: packages/setloom
-        run: npm stage publish "$RUNNER_TEMP"/appautomaton-setloom-*.tgz --access public --provenance --registry=https://registry.npmjs.org/
+        run: npm publish "$RUNNER_TEMP"/appautomaton-setloom-*.tgz --access public --provenance --registry=https://registry.npmjs.org/

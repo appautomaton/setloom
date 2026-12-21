@@ -135,10 +135,12 @@ of these modules and the transport.
 
 ## npm release workflow
 
-The optional `.github/workflows/setloom-npm.yml` runs on a published,
-non-prerelease GitHub Release named by a `setloom-vX.Y.Z` tag. It checks the
-package name and version, runs Node tests and sends a tarball to npm staging.
-The workflow needs a Trusted Publisher entry for the exact repository and
-workflow filename with staging permission. Maintainers approve the staged
-version separately on npm. Normal pushes, merges and song releases do not
+To release a version, set it in `packages/setloom/package.json`, push `main` and
+create a GitHub Release named by a `setloom-vX.Y.Z` tag. The release starts
+`.github/workflows/setloom-npm.yml`, which checks the package name and version,
+runs the Node tests and publishes to npm. Nobody has to approve it on npm, and a
+published version can't be replaced, so finish the review before you create the
+release. The workflow signs in through the package's Trusted Publisher entry on
+npm, which names this repository and workflow file and allows `npm publish`.
+Prereleases, normal pushes, merges and song releases do not
 publish the package or deploy Pages.
