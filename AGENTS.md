@@ -24,23 +24,38 @@ Current user instructions take precedence over historical task contracts.
   offline script convenience. Examine passages for content the current
   explanation misses and revise failed explanations. Pipeline completion does
   not establish musical quality.
-- The primary agent owns musical diagnosis, arrangement decisions and fidelity
-  verdicts. Isolate multi-clip audio listening (`audio-inspect`) and multi-image
-  spectrogram or UI review (`visual-inspect`) into disposable read-only
-  subagents that return concise text findings and are terminated immediately,
-  keeping raw media out of the main conversation context.
-- Keep composition, voice grouping, articulation and sound design in per-track
-  source. Shared code supplies MIDI, DSP, analysis and rendering primitives.
-- Use each modality where it is exact. Read pitches, onsets, durations,
-  rhythmic subdivisions, dropped voices, and harmonic partials visually from
-  adjustable-resolution time-frequency plots (`setloom inspect`, zoomed to the
-  exact bar and register), and reserve auditory perception (`audio-inspect`)
-  for what requires hearing: sample realism, synth timbre, articulation, groove
-  feel, and spatial depth. Viewing plots never replaces hearing timbre, and
-  listening through reverb cannot replace zoomed visual score inspection.
-  Honor playback preferences with no autoplay without authorization.
-- The human directs and listens. Correct demonstrated flaws before auditions;
-  do not require the user to operate the studio or inspect MIDI and charts.
+- The primary agent owns musical diagnosis, arrangement decisions, and fidelity
+  verdicts. **High-resolution zoomed visual inspection (`setloom inspect` at
+  `1 to 2 bars` / `2 to 4 s`, `MediaResolution=high`) is our primary precision
+  microscope**: read exact semitone voicings, linear `0 to 6/12 kHz` harmonic
+  ladders, filter-sweep decay shapes, `Mid`/`Side` reverb tails, and
+  `0 to 500 ms` transient waveforms directly with your own eyes, comparing both
+  the full mix and **each core instrument solo** against the original mix and
+  isolated stems. Because compressed multimodal audio tokens smooth over fine
+  timbral plasticness, harmonic comb gaps, and voicing collisions inside a dense
+  mix, treat direct audio listening strictly as a lean secondary check (sparse,
+  un-normalized `5 to 10 s` same-file `[Orig + 0.25s + Replay]` or solo-stem
+  spot checks after the `1 to 2 bar` visual microscope already matches). Never
+  flood primary context with dozens of MP3 clips, and never let a full-mix audio
+  impression or coarse 5-band RMS table override a flaw visible on a zoomed
+  `1 to 2 bar` plot. Reserve disposable read-only subagents (`visual-inspect`,
+  `audio-inspect`) for bulk multi-clip sweeps, large image folders, or browser
+  UI screenshot loops, and terminate them as soon as they reply.
+- Keep composition, voice grouping, articulation, and sound design in per-track
+  source. Shared code supplies MIDI, DSP, analysis, and rendering primitives.
+- Pair real programmable instruments (`Surge XT`, `SuperCollider`, studio
+  samplers, convolution reverbs) with cleaned MIDI section by section,
+  verifying **each core voice solo** and **every section vertically** on zoomed
+  `1 to 2 bar` visual microscopes before expanding across the full timeline.
+  Lock true relative section loudness against the original recording (never
+  per-clip auto-normalized) and use quantitative diagnostics (`mid_side_balance`,
+  `bar_step_dynamics`, `groove_grid`, `harmonic_comb_profile`) strictly as
+  targeted debugging aids after zoomed visual inspection confirms matching
+  voicings, harmonic ladders, envelopes, and space. Honor playback preferences
+  with no autoplay without authorization.
+- The human directs and listens. Correct demonstrated flaws autonomously before
+  auditions without asking the user to babysit intermediate checkpoints, operate
+  the studio, or inspect MIDI and charts.
 
 ## Context routing
 
@@ -81,6 +96,9 @@ Use `setloom <command> --help` for options. For license/policy changes, read
 - Check actual resource pressure before heavy work. Serialize heavy separation,
   generation, transcription, and rendering jobs across MLX/Metal, which consumes
   unified memory (`setloom.gpu.exclusive_gpu`). Installed RAM is not an allocation budget.
+- Run numeric jobs in one process first. A `multiprocessing.Pool` replaces failed
+  workers forever, so an initializer that raises floods the machine with processes.
+  `os.nice` raises inside the agent sandbox. Test a pool with one worker before scaling.
 - Weights live in gitignored `models/`; `.references/` clones are read-only.
   Do not override `HF_HOME`, which holds the user's login.
 
