@@ -111,7 +111,7 @@
   const PEDALS = [-0.07, 0, 0.07].map(x => face([LYRE[0] + x - 0.013, LYRE[1] - 0.05, 0.095], [LYRE[0] + x + 0.013, LYRE[1] - 0.05, 0.095], [LYRE[0] + x + 0.018, LYRE[1] - 0.19, 0.06],
     [LYRE[0] + x - 0.018, LYRE[1] - 0.19, 0.06])).join('');
   const stand = [
-    {d: POSTS + STANDS + BOX, role: 'body', tier: 1, tube: ''},
+    {d: POSTS + STANDS + BOX, role: 'body', tint: 0.62, tier: 1, tube: ''},
     {d: POSTS + STANDS + BOX, role: 'dusk', tier: 2, o: 0.45},
     {d: FEET.map(([x, y]) => lathe(x, y, POST, 0.62)).join('') + face([LYRE[0] + 0.12, LYRE[1] - 0.05, 0.075], [LYRE[0] + 0.12, LYRE[1] + 0.05, 0.075],
       [LYRE[0] + 0.12, LYRE[1] + 0.05, 0.15], [LYRE[0] + 0.12, LYRE[1] - 0.05, 0.15]), role: 'dusk', tier: 2, o: 0.6},
@@ -169,7 +169,7 @@
     return near.length ? face(...near, ...far) : '';
   })();
   const sail = [
-    {d: face(...LID), role: 'body', tier: 1},
+    {d: face(...LID), role: 'body', tint: 0.84, tier: 1},
     {d: RIMS, role: 'ledge', tier: 2, tube: ''},
     {d: face(...LID), role: 'dusk', tier: 2, o: 1},
     {d: face(...SAIL.filter(p => p[0] > 0.9).map(([r, y]) => lid(Math.min(r, 1.13), y)), ...SAIL.filter(p => p[0] > 0.9).map(([, y]) => lid(0.98, y)).reverse()), role: 'glint', tier: 3,
@@ -216,7 +216,7 @@
   const stool = [
     {d: STOOL.legs, role: 'dark', tier: 2, tube: ''},
     {d: STOOL.legs, role: 'contour', fine: true, tier: 1, tube: ''},
-    {d: STOOL.seat, role: 'body', tier: 2, tube: ''},
+    {d: STOOL.seat, role: 'body', tint: 0.10, tier: 2, tube: ''},
     {d: STOOL.seat, role: 'dusk', tier: 2, o: 0.9},
     {d: STOOL.pad, role: 'glint', tier: 2, o: 1.6},
     {d: STOOL.seat, role: 'contour', fine: true, tier: 1, tube: ''},
@@ -288,6 +288,7 @@
   Loom.forms.piano = {
     about: 'A concert grand with its lid open that plays the song by itself. Each key that goes down is a real note of the song, and its string rings under the lid until it dies away.',
     box: [800, 560], fill: [0.95, 0.96], at: 0.55, ground: 0,
+    shots: [{}, {size: [2.3, 2.1], x: 0.72, sun: {at: 0.22, size: 0.6, high: 0.12}}, {size: 0.42, x: 0.30, sun: {at: 0.60, size: 1.25}}],
     draw({sound, t, grown = 0, full = 0, ebb = 0}) {
       const now = sounding(sound, t), warm = (0.12 + 0.20 * grown + 0.14 * full) * (1 - 0.85 * ebb), out = [floor, ...stand, ...sail, ...warmth(sound, t, true, warm * 0.35)];
       const swing = (place, wide, o, tint, rest) => ({d: SWING, role: 'accent', tier: 2, tint, m: place(wide), o: clip(o), tube: '', ...rest});

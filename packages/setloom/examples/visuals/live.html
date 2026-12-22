@@ -15,7 +15,7 @@
 </style>
 <script src="../../dist/browser/visuals.js"></script>
 <script>
-  // ?look=silk&form=whale&behind=city&palette=tropic&t=40&song=my-song.js&audio=mix.mp3
+  // ?look=silk&form=whale&behind=city&shot=2&palette=tropic&t=40&song=my-song.js&audio=mix.mp3
   // `song` is a script that sets `SONG = {score, recipe}`, such as the song.js that `page` writes. Without one you see the study that comes with the package.
   const q = new URLSearchParams(location.search);
   if (q.get('song')) {
@@ -27,7 +27,7 @@
 <div id="stage"></div>
 <div id="desk"></div>
 <script>
-  const {createStage, study, palettes} = SetloomVisuals, {score, recipe} = globalThis.SONG || study();
+  const {createStage, study, palettes, forms} = SetloomVisuals, {score, recipe} = globalThis.SONG || study();
   const stage = createStage(document.getElementById('stage'), score, recipe), desk = document.getElementById('desk');
   const add = (tag, attrs) => { const n = Object.assign(document.createElement(tag), attrs); desk.append(n); return n; };
 
@@ -46,25 +46,27 @@
   if (audio) clock.seek(from);
 
   const play = add('button', {textContent: 'Play', onclick: clock.toggle});
-  const pickers = {};
+  const pickers = {}, shots = () => forms[stage.scene().form]?.shots || [], framed = way => ({shot: shots()[way - 1]});   // One of the form's own shots, counted from 1.
   const pick = (key, label, names) => {
-    const n = pickers[key] = add('select', {name: key, ariaLabel: label, onchange: () => { stage.set({[key]: n.value || null}); tell(); }});
+    const n = pickers[key] = add('select', {name: key, ariaLabel: label, onchange: () => { stage.set(key === 'shot' ? framed(n.value) : {[key]: n.value || null}); tell(); }});
     for (const [value, text] of names) n.append(new Option(text, value));
   };
   pick('look', 'Look', [['', 'the song chooses'], ...stage.looks.map(k => [k, k])]);
   pick('form', 'Form', [['', 'the song chooses'], ...stage.forms.map(k => [k, k])]);
   pick('behind', 'Behind', [['', 'nothing behind'], ...stage.distances.map(k => [k, `${k} behind`])]);
+  pick('shot', 'Shot', [['', 'the song frames it'], ...[1, 2, 3].map(k => [k, `shot ${k}`])]);
   pick('palette', 'Palette', ['song', ...Object.keys(palettes)].map(k => [k, k]));
   add('button', {textContent: 'Mix', title: 'Invent a palette', onclick: () => { stage.set({palette: `mix-${Math.floor(Math.random() * 10000)}`}); tell(); }});
   const any = list => list[Math.floor(Math.random() * list.length)];
-  add('button', {textContent: 'Shuffle', title: 'Another figure, backdrop, look and palette', onclick: () => { stage.set({look: any(stage.looks.filter(k => k !== 'cloth')), form: any(stage.forms), behind: any(stage.distances), palette: any([...Object.keys(palettes).filter(k => palettes[k].ring), `mix-${Math.floor(Math.random() * 10000)}`])}); tell(); }});
+  add('button', {textContent: 'Shuffle', title: 'Another figure, backdrop, shot, look and palette', onclick: () => { const form = any(stage.forms); stage.set({look: any(stage.looks.filter(k => k !== 'cloth')), form, shot: any(forms[form].shots || [{}]), behind: any(stage.distances), palette: any([...Object.keys(palettes).filter(k => palettes[k].ring), `mix-${Math.floor(Math.random() * 10000)}`])}); tell(); }});
   const bar = add('input', {name: 'position', type: 'range', min: 0, max: score.duration, step: 0.01, ariaLabel: 'Position in seconds', oninput: () => clock.seek(Number(bar.value))});
   // The menus say what is on the stage, and the address bar brings it back.
   function tell() {
     const now = stage.scene();
+    now.shot = String(shots().indexOf(now.shot) + 1 || '');
     if (now.palette.startsWith('mix-') && ![...pickers.palette.options].some(o => o.value === now.palette)) pickers.palette.append(new Option(now.palette, now.palette));
     pickers.behind.options[0].text = now.song ? 'the song chooses' : 'nothing behind';
-    for (const key in pickers) pickers[key].value = now.song && (key === 'form' || key === 'behind') || now.songLook && key === 'look' ? '' : now[key] || '';
+    for (const key in pickers) pickers[key].value = now.song && ['form', 'behind', 'shot'].includes(key) || now.songLook && key === 'look' ? '' : now[key] || '';
     for (const key in pickers) if (pickers[key].value) q.set(key, pickers[key].value); else q.delete(key);
     try { history.replaceState(null, '', `?${q}`); } catch { /* Some browsers refuse this for a page opened from disk. */ }
   }
@@ -74,6 +76,7 @@
   const asked = Object.fromEntries(['look', 'form', 'behind', 'palette'].filter(k => q.get(k)).map(k => [k, q.get(k)]));
   if (!recipe.look && !recipe.forms?.some(c => c.look)) asked.look ??= 'silk';
   stage.set(asked, true);
+  if (q.get('shot')) stage.set(framed(q.get('shot')), true);
   tell();
   stage.follow(clock);
 </script>

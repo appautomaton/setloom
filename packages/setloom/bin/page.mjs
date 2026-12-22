@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One finished song in, one page out that opens from disk. It needs Node, FFmpeg and ffprobe, and the listener only a browser.
-import {execFileSync} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {execFile, execFileSync} from 'node:child_process';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync} from 'node:fs';
+import {availableParallelism} from 'node:os';
 import {basename, dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {parseArgs} from 'node:util';
+import {parseArgs, promisify} from 'node:util';
 import {changes, draftRecipe, looks, makeScore, palette, palettes, readMidi} from '../dist/esm/visuals.js';
 
 const {positionals, values} = parseArgs({allowPositionals: true, options: {
   midi: {type: 'string'}, stems: {type: 'string'}, out: {type: 'string'}, title: {type: 'string'},
-  look: {type: 'string'}, palette: {type: 'string'}, layout: {type: 'string', default: 'aperture'}, shuffle: {type: 'string'},
+  look: {type: 'string'}, palette: {type: 'string'}, layout: {type: 'string'}, shuffle: {type: 'string'}, 'mix-only': {type: 'boolean'},
 }});
 if (positionals.length !== 1 || !values.out) throw new Error('Say which recording and where to: page MIX --out NEW_FOLDER [--midi FILE_OR_FOLDER] [--stems FOLDER] [--title TITLE]');
-if (!['aperture', 'folio'].includes(values.layout)) throw new Error('--layout is aperture or folio.');
+const drawn = !!(values.midi || values.stems), layouts = drawn ? ['cover', 'bare'] : ['aperture', 'folio'], layout = values.layout ?? layouts[0];
+if (!layouts.includes(layout)) throw new Error(`--layout is ${layouts.join(' or ')} for ${drawn ? 'a page with a picture' : 'a mix alone. With --midi or --stems it is cover or bare'}.`);
 if (values.look && values.look !== 'cloth' && !looks[values.look]) throw new Error(`Unknown look "${values.look}". There are: cloth, ${Object.keys(looks).join(', ')}`);
 if (values.palette && !palette(values.palette)) throw new Error(`Unknown palette "${values.palette}". There are: ${Object.keys(palettes).join(', ')}, mix-<number>`);
 if (values.shuffle && !/^\d{1,9}$/.test(values.shuffle)) throw new Error('--shuffle is a whole number, such as 7. Every number gives other scenes.');
@@ -22,12 +24,14 @@ if (!statSync(input, {throwIfNoEntry: false})?.isFile()) throw new Error(`There 
 const MEASURED = '// Everything below is measured from the song.', written = existsSync(join(out, 'song.js')) ? readFileSync(join(out, 'song.js'), 'utf8') : '';
 const before = written.includes(MEASURED) ? written.slice(0, written.indexOf(MEASURED)) : null;
 if (existsSync(out) && before === null) throw new Error(`${out} is there already. Choose a new folder, so nothing of yours is overwritten.`);
-if (before !== null && !/^.*\nconst score = .*\nconst waveform = .*\nreturn \{score, waveform, recipe: SetloomVisuals\.addSong\(.*, recipe\)\};\n\}\)\(\);\s*$/.test(written.slice(before.length))) throw new Error(`Someone changed the measured half of ${join(out, 'song.js')}, which would be lost. Move those changes above the line "${MEASURED}" and run this again.`);
+if (before !== null && !/^.*\nconst score = .*\nconst waveform = .*\n(?:const tracks = .*\nconst begins = .*\n)?return \{score, waveform, (?:tracks, begins, )?recipe: SetloomVisuals\.addSong\(.*, recipe\)\};\n\}\)\(\);\s*$/.test(written.slice(before.length))) throw new Error(`Someone changed the measured half of ${join(out, 'song.js')}, which would be lost. Move those changes above the line "${MEASURED}" and run this again.`);
 if (before !== null && values.shuffle) throw new Error(`The recipe in ${out} stays as it is, so there is nothing to shuffle. Choose a new folder for --shuffle.`);
 if (before !== null && !values.midi && !values.stems) throw new Error(`${out} shows a picture, so say again where its --midi or --stems are.`);
 
+// The tracks a page was given before, so that one which is gone from the song leaves the folder too.
+const had = JSON.parse(/^const tracks = (.*);$/m.exec(before !== null ? written.slice(before.length) : '')?.[1] ?? '[]');
 const read = file => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
-const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
+const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 const called = before !== null && /addSong\(("(?:[^"\\]|\\.)*"), recipe\)/.exec(written)?.[1];
 const title = values.title?.trim() || (called ? JSON.parse(called) : basename(input, extname(input)));
 const run = (tool, args) => {
@@ -37,8 +41,18 @@ const run = (tool, args) => {
 };
 const FFMPEG = ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i'];
 // How loud a recording is in each block of samples, at 24000 samples a second. FFmpeg measures it, so no audio reaches Node.
-const levels = (file, block) => Array.from(run('ffmpeg', [...FFMPEG, file, '-map', '0:a:0', '-af', `aresample=24000,asetnsamples=n=${block}:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`, '-f', 'null', '-'])
-  .matchAll(/RMS_level=(\S+)/g), m => 10 ** (Number(m[1]) / 20) || 0);
+const MEASURE = block => ['-map', '0:a:0', '-af', `aresample=24000,asetnsamples=n=${block}:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`, '-f', 'null', '-'];
+const loudness = printed => Array.from(printed.matchAll(/RMS_level=(\S+)/g), m => 10 ** (Number(m[1]) / 20) || 0), levels = (file, block) => loudness(run('ffmpeg', [...FFMPEG, file, ...MEASURE(block)]));
+// Preserve MP3 frames and strip inherited artwork, metadata and extra streams.
+const asMp3 = (file, to, quality) => ['-map', '0:a:0', '-map_metadata', '-1', ...(extname(file).toLowerCase() === '.mp3' ? ['-c:a', 'copy'] : ['-c:a', 'libmp3lame', '-q:a', String(quality)]), to];
+// Where the sound begins in an MP3 file, in bytes and in seconds. With both the player can jump to any second on a server that only sends whole files.
+const begin = file => { const {packets: [first], streams: [stream]} = JSON.parse(run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-read_intervals', '%+#1', '-show_entries', 'packet=pos:stream=start_time', '-of', 'json', file])); return [Number(first.pos), Number(stream.start_time)]; };
+// Several recordings at once, but never so many that the computer has nothing left for its owner.
+async function eachOf(list, work) {
+  const waiting = list.entries(), done = [];
+  await Promise.all(Array.from({length: Math.max(1, Math.min(4, availableParallelism() >> 1))}, async () => { for (const [i, item] of waiting) done[i] = await work(item, i); }));
+  return done;
+}
 
 // ---- The parts of the song
 
@@ -51,7 +65,8 @@ const inside = (path, types) => {
 };
 const named = file => basename(file, extname(file)).replace(/^\d+[\s_.-]+/, '').replace(/[_-]+/g, ' ').trim() || basename(file);
 
-function partsOf() {
+// With `keep` every stem is also put there as an MP3 file, for a page that plays them.
+async function partsOf(keep) {
   const parts = [];
   let bpm = 120;
   if (values.midi) {
@@ -72,11 +87,22 @@ function partsOf() {
       parts.push({...track, name: whole ? name : named(file)});
     }
   }
-  if (values.stems) for (const file of inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i)) {
-    const row = levels(file, 768), loud = [...row].sort((a, b) => a - b)[Math.floor(row.length * 0.98)];   // 768 samples are 1/31.25 s, the pace of a score.
-    if (!(loud > 1e-4)) continue;   // Silence from beginning to end.
-    const measured = row.map(v => Math.min(1, v / loud) ** 0.7), same = parts.find(p => p.name.toLowerCase() === named(file).toLowerCase());
-    if (same) same.levels = measured; else parts.push({name: named(file), levels: measured});
+  if (values.stems) {
+    const files = inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i), ffmpeg = promisify(execFile);
+    if (keep) mkdirSync(keep);
+    const rows = await eachOf(files, async (file, i) => {
+      const track = keep && join(keep, `${String(i + 1).padStart(2, '0')}-${named(file).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'track'}.mp3`);
+      try {
+        const {stdout} = await ffmpeg('ffmpeg', [...FFMPEG, file, ...MEASURE(768), ...(keep ? asMp3(file, track, 3) : [])], {maxBuffer: 64 * 1024 * 1024});   // 768 samples are 1/31.25 s, the pace of a score.
+        return {row: loudness(stdout), track};
+      } catch (e) { throw new Error(`ffmpeg could not read ${file}:\n${e.stderr}`); }
+    });
+    files.forEach((file, i) => {
+      const {row, track} = rows[i], loud = [...row].sort((a, b) => a - b)[Math.floor(row.length * 0.98)];
+      if (!(loud > 1e-4)) { if (track) rmSync(track); return; }   // Silence from beginning to end.
+      const measured = {levels: row.map(v => Math.min(1, v / loud) ** 0.7), ...(track && {track})}, same = parts.find(p => p.name.toLowerCase() === named(file).toLowerCase() && !p.levels);
+      if (same) Object.assign(same, measured); else parts.push({name: named(file), ...measured});
+    });
   }
   // Parts are called by their names in the recipe, so each needs one of its own.
   const seen = new Map();
@@ -87,6 +113,8 @@ function partsOf() {
 
 const MARK = read('../examples/score-plate/index.html').match(/<svg\b[^>]*viewBox="0 0 50 38"[\s\S]*?<\/svg>/)?.[0] || '';
 const SOURCE = `<a href="https://github.com/appautomaton/setloom" aria-label="Setloom source">${MARK}<span>setloom</span></a>`;
+// The recommended page: the first moment of the film as a cover with one play mark, the title on the water, and the tracks below.
+const film = () => read('film.html').replaceAll(/<!-- put (\w+) -->/g, (_, name) => ({title: () => escaped(title), css: () => `<style>${read('../dist/browser/setloom.css')}</style>`, source: () => SOURCE, setloom: () => read('../dist/browser/setloom.js'), visuals: () => read('../dist/browser/visuals.js')})[name]());
 const page = ({css, body}) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -148,7 +176,7 @@ body {margin:0}
 .sl-masthead svg {width:26px}
 @media(max-width:670px){.sl-masthead a span{display:none}.sl-masthead h1{grid-column:2/-1;word-break:keep-all}}
 `,
-  body: `<main class="sl-listening" data-sl-layout="${values.layout}">
+  body: `<main class="sl-listening" data-sl-layout="${layout}">
 <header class="sl-masthead">${SOURCE}
 <h1>${escaped(title)}</h1></header>
 <div class="sl-stage"></div><section class="sl-desk"></section>
@@ -173,7 +201,7 @@ SetloomAudition.mountScene(room.querySelector('.sl-stage'), player.transport, {
 });
 
 // What the page knows about the song, as one script. The recipe comes first, because that is what someone will change.
-function songScript(score, recipe, waveform, before) {
+function songScript(score, recipe, {waveform, tracks, begins}, before) {
   const show = value => Array.isArray(value) ? `[${value.map(show).join(', ')}]` : value && typeof value === 'object' ? `{${Object.entries(value).map(([k, v]) => `${k}: ${show(v)}`).join(', ')}}` : json(value);
   const list = items => `[\n${items.map(item => `    ${show(item)},`).join('\n')}\n  ]`, line = text => text.replaceAll(/[\r\n\u2028\u2029]+/g, ' ');
   const strong = changes(score).slice(1).sort((a, b) => b.size - a.size).slice(0, 12).sort((a, b) => a.bar - b.bar);
@@ -205,7 +233,9 @@ const recipe = {
   return (before?.replace(/^\/\/ Parts: [^]*?\n(?=\/\/ `npx )/m, () => about) ?? draft()) + `${MEASURED} When the song changes, run \`page\` again with the same folder, and all above stays as it is.
 const score = ${json(score)};
 const waveform = ${json(waveform)};
-return {score, waveform, recipe: SetloomVisuals.addSong(${json(title)}, recipe)};
+const tracks = ${json(tracks)};
+const begins = ${json(begins)};
+return {score, waveform, tracks, begins, recipe: SetloomVisuals.addSong(${json(title)}, recipe)};
 })();
 `;
 }
@@ -214,19 +244,21 @@ mkdirSync(dirname(out), {recursive: true});
 const temp = mkdtempSync(join(dirname(out), '.setloom-'));
 try {
   const audio = join(temp, 'mix.mp3');
-  // Preserve MP3 frames and strip inherited artwork, metadata and extra streams.
-  run('ffmpeg', [...FFMPEG, input, '-map', '0:a:0', '-map_metadata', '-1', ...(extname(input).toLowerCase() === '.mp3' ? ['-c:a', 'copy'] : ['-c:a', 'libmp3lame', '-q:a', '2']), audio]);
+  run('ffmpeg', [...FFMPEG, input, ...asMp3(input, audio, 2)]);
   const duration = Number(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', audio]));
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('No playable audio');
   const bins = levels(audio, 960), peak = bins.reduce((a, b) => Math.max(a, b), 1e-8), envelope = bins.map(v => Math.round(v / peak * 1000) / 1000);
   if (!bins.length) throw new Error('FFmpeg returned no waveform values');
-  const say = [`${join(out, 'index.html')}\n  Open it from disk. Space plays.${values.midi || values.stems ? ' With ?t=60 behind the name it opens at that second.' : ''}`];
-  if (values.midi || values.stems) {
-    const score = makeScore({title, duration, ...partsOf()}), drafted = draftRecipe(score, values.shuffle && {shuffle: Number(values.shuffle)});
+  const say = [`${join(out, 'index.html')}\n  Open it from disk. Space plays.${drawn ? ' With ?t=60 behind the name it opens at that second.' : ''}`];
+  if (drawn) {
+    const {bpm, parts} = await partsOf(values.stems && layout === 'cover' && !values['mix-only'] && join(temp, 'tracks'));
+    const tracks = parts.filter(p => p.track).map(({id, track}) => ({id, path: `tracks/${basename(track)}`, begins: begin(track)}));
+    const score = makeScore({title, duration, bpm, parts: parts.map(({track, ...part}) => part)}), drafted = draftRecipe(score, values.shuffle && {shuffle: Number(values.shuffle)});
     // What someone asks for by name holds for every scene, also when the rest is dealt by chance.
     for (const key of ['look', 'palette']) if (values[key]) { drafted[key] = values[key]; for (const scene of drafted.forms) delete scene[key]; }
-    writeFileSync(join(temp, 'song.js'), songScript(score, drafted, envelope, before));
-    writeFileSync(join(temp, 'index.html'), picture());
+    writeFileSync(join(temp, 'song.js'), songScript(score, drafted, {waveform: envelope, tracks, begins: begin(audio)}, before));
+    writeFileSync(join(temp, 'index.html'), layout === 'cover' ? film() : picture());
+    if (tracks.length) say.push(`${join(out, 'tracks')}\n  ${tracks.length} tracks to hear one by one. Whoever opens the page can also save them. \`--mix-only\` leaves them out.`);
     const live = pathToFileURL(fileURLToPath(new URL('../examples/visuals/live.html', import.meta.url))), song = join(out, 'song.js');
     live.search = new URLSearchParams({song: pathToFileURL(song).pathname, audio: pathToFileURL(join(out, 'mix.mp3')).pathname});
     say.push(before === null ? `${song}\n  The recipe is a first draft made from the notes of ${score.parts.length} parts. Look at the picture, then change it to suit the song.` : `${song}\n  Measured again. The recipe and all you wrote above the measurements stayed as they were.`,
@@ -236,7 +268,13 @@ try {
     say.push('With --midi or --stems the page shows a picture that moves with the notes.');
   }
   chmodSync(temp, 0o755);   // A temporary folder belongs to one user, and this one may go on a server.
-  if (before === null) renameSync(temp, out); else for (const file of readdirSync(temp)) renameSync(join(temp, file), join(out, file));
+  if (before === null) renameSync(temp, out);
+  else {
+    for (const {path} of had) if (/^tracks\/[\w-]+\.mp3$/.test(path)) rmSync(join(out, path), {force: true});
+    if (existsSync(join(temp, 'tracks'))) { mkdirSync(join(out, 'tracks'), {recursive: true}); for (const file of readdirSync(join(temp, 'tracks'))) renameSync(join(temp, 'tracks', file), join(out, 'tracks', file)); rmSync(join(temp, 'tracks'), {recursive: true}); }
+    else if (had.length && !readdirSync(join(out, 'tracks')).length) rmdirSync(join(out, 'tracks'));
+    for (const file of readdirSync(temp)) renameSync(join(temp, file), join(out, file));
+  }
   console.log(say.join('\n\n'));
 } finally {
   rmSync(temp, {recursive: true, force: true});

@@ -7,7 +7,7 @@ Turn a finished song into a web page. The package has two halves that share one 
 - **A player** for a mix and its stems. Switch to a solo, layer a few stems, loop a passage, and stay at the same moment
   in the song.
 - **Pictures** that move with the song's own notes. A piano presses the keys the song plays, a tree grows a branch when
-  a part comes in. Every figure works in every look and every palette.
+  a part comes in, and every note leaves a ring on a wet street. Every figure works in every look and every palette.
 
 Nothing starts by itself, nothing is loaded from elsewhere, and there are no runtime dependencies. You need Node 20 or
 later to build a page and a browser to open it.
@@ -38,15 +38,24 @@ npx @appautomaton/setloom page mix.wav --midi midi/ --title "Nocturne" --out noc
 with the recording. Without MIDI, give `--stems` a folder with a recording of each part. With both, name them alike, and
 the picture shows the right notes as loudly as they were really played.
 
+The page opens on a cover: the first moment of the picture, held still, with the title on it and one play mark in the
+middle. Below the picture lies every stem you gave it, drawn as loud as it is along the song. A click plays one alone,
+and a second click brings the whole song back. This is the page we recommend, and `--layout bare` leaves only the picture
+and the player.
+
+**Whoever opens the page can also save what it plays, so with `--stems` that includes the stems.** `--mix-only` measures
+them for the picture and leaves them out of the page.
+
 You get a folder that opens from disk and also works on any web host:
 
 | File | What it is |
 | --- | --- |
 | `index.html` | The page, with everything it needs inside. |
 | `mix.mp3` | The recording. MP3 stays as it is, and anything else is encoded. Artwork and tags are left out. |
+| `tracks/` | One MP3 for each stem, for the page to play alone. |
 | `song.js` | What the page knows about the song. **The recipe at the top is yours to change**: save it and reload. |
 
-With `--shuffle 7` every scene gets another figure, look and palette by chance, and any other number deals again.
+With `--shuffle 7` every scene gets another figure, framing, look and palette by chance, and any other number deals again.
 
 The first recipe is only a draft. It guesses who leads from the names and the notes of the parts, and puts a new scene
 where the music changes most. Look at the page at several moments, then choose what suits the song. The file lists its
@@ -59,7 +68,8 @@ npx @appautomaton/setloom catalog nocturne/song.js --check   # is everything in 
 ```
 
 When the song changes, run `page` again with the same folder. The recipe and everything else you wrote in `song.js` stay as
-they are, and only the measurements below them are made anew.
+they are, and only the measurements and the tracks are made anew. `index.html` is written again too, so name the
+`--layout` again when you chose one.
 
 With a mix alone, `page mix.wav --out room` makes a quieter page whose abstract stage follows the loudness of the
 recording. `--layout folio` gives it a light layout.
@@ -67,7 +77,7 @@ recording. `--layout folio` gives it a light layout.
 ## In your own page
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.6
+npm install --save-exact @appautomaton/setloom@0.2.7
 ```
 
 ```js
@@ -113,9 +123,9 @@ the pictures.
 On a public site you can load a fixed version instead of copying it:
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.6/dist/browser/setloom.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.6/dist/browser/setloom.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.6/dist/browser/visuals.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/setloom.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/setloom.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/visuals.js"></script>
 ```
 
 ## What is in the package

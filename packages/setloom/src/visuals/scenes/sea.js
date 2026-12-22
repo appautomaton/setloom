@@ -294,8 +294,8 @@ vec3 sea_lit(vec3 col, Scene s, vec2 p, vec3 glow) {
   if (s.deep > .5 && p.y > top) {
     // Each slab of the sun glows a little inside its tube, and the air glows along the rim. It rises as its tubes do.
     vec2 d = vec2(p.x, rise) - sunAt();
-    float rim = abs(length(d) - RADIUS), low = 1. - (rise - ${f(TOP)}) / .75, in_ = 1. - smoothstep(-.004, .004, length(d) - RADIUS), slab = 0.;
-    for (int i = 0; i < ${SLABS.length}; i++) { vec2 e = sea_slabs[i]; slab = max(slab, smoothstep(-.012, .012, rise - e.x) * smoothstep(-.012, .012, e.y - rise)); }
+    float rim = abs(length(d) - RADIUS), low = 1. - (rise - ${f(TOP)}) / .75, in_ = 1. - smoothstep(-.004, .004, length(d) - RADIUS), slab = 0., level = d.y * ${f(SUN[1])} / RADIUS + ${f(SUN[0])};
+    for (int i = 0; i < ${SLABS.length}; i++) { vec2 e = sea_slabs[i]; slab = max(slab, smoothstep(-.012, .012, level - e.x) * smoothstep(-.012, .012, e.y - level)); }
     col += gas * uSea * (in_ * slab * (.030 + .085 * clamp(low, 0., 1.)) + .17 * exp(-rim * 34.) * mix(1., slab, .7) + .050 * exp(-rim * 6.) * (1. + .5 * uVoice));
     return plain_lit(col, s, p, glow);
   }
@@ -411,8 +411,8 @@ vec3 sea_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     return TOP - LENS * (EYE - 5.2 * grow * (0.26 + 0.74 * peak) * (1 + 0.07 * Math.sin(X * 0.27 + side * 7) + 0.03 * Math.sin(X * 0.71 + side * 3))) / far;
   }
   // Glass follows every crest, in pieces as long as a bender could handle, and stops where a nearer wave hides it.
-  function far({t, flow, aspect}) {
-    const waves = rollers(flow), out = [], {through, rand} = Loom.pen, sun = 0.28 * aspect, [middle, radius] = SUN, edge = aspect + 0.1;
+  function far({t, flow, aspect, sun: [sun, above, radius]}) {
+    const waves = rollers(flow), out = [], {through, rand} = Loom.pen, middle = above - 0.47, size = radius / SUN[1], edge = aspect + 0.1;
     const tube = (points, nearer, o, thick = [0]) => {
       let run = [];
       const end = () => { if (run.length > 1) for (const low of thick) out.push({d: through(run.map(([x, y]) => [x, y + low])), role: 'farline', tier: 1, o}); run = []; };
@@ -421,7 +421,8 @@ vec3 sea_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     };
     const along = (y, from, to) => Array.from({length: Math.max(3, Math.ceil((to - from) / 0.05) + 1)}, (_, i, all) => { const x = from + (to - from) * i / Math.max(2, Math.ceil((to - from) / 0.05)); return [x, y(x)]; });
     // The sun: every slab is one tube, bent round the rim and back along its two flat sides.
-    for (const [low, high] of SLABS) {
+    for (const slab of SLABS) {
+      const [low, high] = slab.map(y => middle + (y - SUN[0]) * size);
       const half = y => Math.sqrt(Math.max(0, radius ** 2 - (y - middle) ** 2)), top = Math.min(high, middle + radius), a = Math.asin((low - middle) / radius), b = Math.asin((top - middle) / radius);
       const rim = side => Array.from({length: 25}, (_, i) => { const k = a + (b - a) * i / 24; return [sun + side * radius * Math.cos(k), middle + radius * Math.sin(k)]; });
       for (const side of [-1, 1]) tube(rim(side), waves, 2.1, [0, 0.9]);

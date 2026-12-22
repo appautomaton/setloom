@@ -57,6 +57,7 @@
     {d: `M380 ${TOP}V${TOP - 84}M362 ${TOP - 78}H398M366 ${TOP - 66}H394M370 ${TOP - 54}H390M-250 ${TOP}V${TOP - 46}M-266 ${TOP - 40}H-234`, role: 'seam', tier: 2},
     {d: wall(GABLE) + 'Z', role: 'body', tier: 1},
     {d: wall(TANK + GABLE), role: 'contour', tier: 1},
+    ...Array.from({length: FLOORS}, (_, f) => ({d: box(-EDGE, -(BASE + (f + 1) * RISE), 2 * EDGE, RISE), role: 'coat', tint: 0.62 + 0.11 * f, tier: 2})),
     // Corners of dressed stone, and shade where the wall lies under something.
     {d: both(s => each(15, i => box(s > 0 ? EDGE - 26 - i % 2 * 12 : -EDGE, TOP + 24 + i * 29, 26 + i % 2 * 12, 25))), role: 'dusk', tier: 3, o: 0.26},
     {d: box(-EDGE, TOP + 9, 2 * EDGE, 13) + each(FLOORS, f => box(-EDGE, -(BASE + f * RISE) + 2, 2 * EDGE, 6)), role: 'dusk', tier: 2, o: 0.55},
@@ -91,6 +92,7 @@
   Loom.forms.rooms = {
     about: 'An apartment house at night. Each room belongs to one part: its light comes on while the part plays, and whoever lives there moves.',
     box: [1230, 684], fill: [0.94, 0.95], at: 0.5, ground: 0,
+    shots: [{}, {size: [1.9, 1.7], x: 0.72, sun: {at: 0.12, size: 0.7, high: 0.10}}, {size: 0.5, x: 0.30, sun: {at: 0.64, size: 1.25}}],
     draw({sound, t, kick = 0}) {
       const beat = t * sound.score.bpm / 60, sway = beat * Math.PI / 2, warm = 0.66 + 0.18 * kick, out = [{d: 'M-820 0H820', role: 'ground', tier: 1}, ...shell];
       out.push({d: circle(0, TOP - 34, 13.6), role: 'light', tier: 1, small: true, tint: 0.62, o: 0.55 + 0.45 * kick}, {d: `M0 ${TOP - 50}V${TOP - 18}M-16 ${TOP - 34}H16`, role: 'seam', tier: 3});

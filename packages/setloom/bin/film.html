@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title><!-- put title --></title>
+<!-- put css -->
+<style>
+  /* Change what you like here. The picture itself is in song.js. */
+  :root { --edge: max(20px, 3.4vw); --names: 200px; --rest: 178px; color-scheme: dark; scroll-behavior: smooth }
+  body, #top, #cover, #desk, #cover svg { --ink: #fff; --ground: 5 6 18; --light: .8 }
+  .light-top #top, .light-foot #cover, .light-foot #desk, .light-mid #cover svg { --ink: #17153f; --ground: 243 243 248; --light: .62 }
+  body { margin: 0; background: #05060f; color: #fff; font: 14px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased }
+  a, button { color: inherit; font: inherit; text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 4px }
+  #picture { position: fixed; inset: 0 }
+
+  #top { position: absolute; inset: 0 0 auto; z-index: 2; display: grid; grid-template-columns: 1fr auto 1fr; gap: 20px; align-items: center; padding: 20px var(--edge) 48px; color: var(--ink); background: linear-gradient(rgb(var(--ground) / .62) 40%, transparent); transition: opacity .6s, color .6s }
+  #top > a, #top nav { display: flex; align-items: center; min-height: 44px }
+  #top > a { gap: 10px; font-size: 19px; font-weight: 600; letter-spacing: -.05em; justify-self: start } #top > a svg { width: 28px }
+  #top h1 { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: -.02em; text-align: center; transition: opacity 1.2s }
+  #top nav { gap: 26px; justify-self: end } #top nav button svg { display: block; width: 20px }
+
+  /* The cover is the first moment of the film. Every picture has its horizon at 73.5 % of the height, so the name lies below it. */
+  #cover { position: absolute; inset: 0 0 auto; height: 100svh; width: 100%; z-index: 1; color: var(--ink); transition: opacity 1.2s }
+  #cover::before { content: ""; position: absolute; inset: 74svh 0 0; background: linear-gradient(transparent, rgb(var(--ground) / .55) 30%) }
+  #cover span { position: absolute; left: 50%; top: 85svh; translate: -50% -50%; width: max-content; max-width: 84vw; font-size: min(15svh, 12vw); font-weight: 500; line-height: 1; letter-spacing: -.045em; text-wrap: balance }
+  #cover svg { position: absolute; left: 50%; top: 52svh; translate: -42% -50%; width: clamp(30px, 5.4svh, 60px); fill: var(--ink); filter: drop-shadow(0 1px 14px rgb(var(--ground) / .5)); transition: scale .25s } #cover:is(:hover, :focus-visible) svg { scale: 1.2 }
+  .on #cover { opacity: 0; pointer-events: none }
+  body:not(.on) #top h1, body:not(.on, .moved) #desk :is(.sl-controls-primary, .sl-util, .sl-scrub-wrap) { opacity: 0 }
+  body:not(.on, .moved) #desk .sl-player { background: none }
+
+  /* The package's player. Its bar lies on the foot of the film, and the tracks follow below as the arrangement: the timeline
+     and every track share the middle column, so one line runs through all of them. */
+  #desk { position: relative; z-index: 2; margin-top: calc(100svh - 96px); transition: opacity .6s }
+  #desk.alone { margin-top: calc(100svh - 92px) }
+  #desk .sl-player { --sl-ink: var(--ink); --sl-accent: var(--ink); --sl-accent-ink: rgb(var(--ground)); --sl-muted: color-mix(in srgb, var(--ink) 72%, transparent); --sl-line: color-mix(in srgb, var(--ink) 16%, transparent); --sl-font-mono: inherit;
+    display: grid; grid-template-columns: var(--names) minmax(0, 1fr) var(--rest); gap: 0; align-items: center; padding: 0 var(--edge) 80px; border: 0; color: var(--ink); background: linear-gradient(transparent, rgb(var(--ground) / .62) 78px, rgb(var(--ground) / .84) 180px); font-family: inherit }
+  #desk.alone .sl-player { padding-bottom: 16px }
+  #desk .sl-player::before { content: ""; grid-area: 1 / 1 / 2 / -1; align-self: stretch; margin: 0 calc(-1 * var(--edge)); position: sticky; top: 0; z-index: 1 }
+  .deep #desk .sl-player::before { background: rgb(var(--ground)) }
+  #desk .sl-controls { display: contents }
+  #desk :is(.sl-controls-primary, .sl-util, .sl-scrub-wrap) { position: sticky; top: 0; z-index: 2; height: 76px; grid-row: 1; align-items: center; transition: opacity .6s }
+  #desk .sl-controls-primary { grid-column: 1 } #desk .sl-scrub-wrap { grid-column: 2; display: grid } #desk .sl-util { grid-column: 3; justify-content: flex-end; padding-left: 24px }
+  #desk .sl-play { background: none; border: 0; color: var(--ink); padding: 0; width: 34px; min-width: 0; height: 44px; justify-content: flex-start } #desk .sl-play .sl-icon { width: 20px; height: 20px } #desk :is(.sl-play-text, .sl-options, .sl-stem-state) { display: none }
+  #desk .sl-time { font-size: 14px }
+  #desk .sl-stems { grid-column: 1 / -1; border: 0; padding: 20px 0 0; gap: 14px }
+  #desk .sl-stems-head { min-height: 32px } #desk .sl-stems-title { font: 500 22px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -.02em; text-transform: none } #desk .sl-stems-meta { font: inherit }
+  #desk .sl-stems-list { position: relative }
+  #desk .sl-stems-list::after { content: ""; position: absolute; inset: 0 auto; width: 1.5px; background: var(--ink); left: calc(var(--names) + (100% - var(--names) - var(--rest)) * var(--at, 0)); pointer-events: none }
+  #desk .sl-stem-group { position: relative; margin: 0; padding: 8px 0; border-top: 1px solid var(--sl-line) }
+  #desk .sl-stem-group-label { position: absolute; right: 0; top: 17px; font: inherit; letter-spacing: 0; text-transform: none; padding: 0 }
+  #desk .sl-stem-row { border: 0 !important }
+  #desk .sl-stem-btn { grid-template-columns: var(--names) minmax(0, 1fr) var(--rest); gap: 0; min-height: 36px; padding: 0; border: 0 }
+  #desk .sl-stem-name { font-size: 15px }
+  #desk .sl-stem-preview { height: 26px } #desk .sl-stem-preview-bars { stroke: oklch(from var(--tone) var(--light) c h); stroke-width: 2.7; opacity: .9 } #desk .sl-stem-preview-rail { stroke: none }
+  #desk .sl-stem-btn:hover .sl-stem-preview-bars, #desk .is-active .sl-stem-preview-bars { opacity: 1 }
+  #desk .is-dimmed .sl-stem-btn { opacity: .34 }
+  #desk .sl-status { grid-column: 2 }
+
+  .away { cursor: none } .away :is(#top, #desk) { opacity: 0 }
+  @media (max-width: 760px) {
+    :root { --names: 122px; --rest: 0px } #desk .sl-stem-btn { min-height: 44px }
+    #desk .sl-util, #desk .sl-stem-group-label, #top nav button, #top > a span { display: none }
+    #top { padding-top: 16px } #top h1 { font-size: 18px } #desk .sl-time { font-size: 12px }
+  }
+  @media (prefers-reduced-motion: reduce) { :root { scroll-behavior: auto } * { transition-duration: .01s !important } }
+</style>
+</head>
+<body>
+<div id="picture"></div>
+<header id="top"><!-- put source --><h1><!-- put title --></h1><nav><button id="full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15"/></svg></button></nav></header>
+<button id="cover" aria-label="Play <!-- put title -->"><svg viewBox="0 0 10 13" aria-hidden="true"><path d="M0 0L10 6.5L0 13Z"/></svg><span aria-hidden="true"><!-- put title --></span></button>
+<main id="desk"></main>
+<script><!-- put setloom --></script>
+<script><!-- put visuals --></script>
+<script src="song.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id), {score, recipe, waveform, tracks = []} = SONG, page = document.body, {duration} = score, sound = SetloomVisuals.createSound(score);
+
+  // The player and the tracks. A track shows how loud it is along the song, and a click plays it alone.
+  const heard = i => Array.from({length: 480}, (_, k) => Math.max(...Array.from({length: 24}, (_, n) => sound.level(i, (k + n / 24) / 480 * duration))));
+  const kept = tracks.map(track => ({...track, group: score.parts[sound.row(track.id)].group})), groups = [...new Set(kept.map(t => t.group))], stems = groups.flatMap(group => kept.filter(t => t.group === group));
+  const player = SetloomAudition.mountPlayer($('desk'), {
+    title: score.title, default: 'mix',
+    options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3', duration}, ...stems.map(({id, path}) => ({id, label: id, path, duration}))],
+  }, {
+    showTitle: false, keyboardTarget: window, waveforms: {mix: waveform, ...Object.fromEntries(stems.map(({id}) => [id, heard(sound.row(id))]))},
+    indices: Object.fromEntries([['mix', SONG.begins], ...stems.map(({id, begins}) => [id, begins])].filter(([, begins]) => begins)),
+    ...(stems.length && {multiSolo: {stems: stems.map(({id, group}) => ({id, group})), maxActive: 2}}),
+  }), {transport} = player;
+  if (stems.length) {
+    const count = `${stems.length} track${stems.length > 1 ? 's' : ''}`, {ring} = SetloomVisuals.palettes.prism;
+    $('desk').querySelector('.sl-stems-title').textContent = count;
+    $('desk').querySelector('.sl-stems-meta').replaceWith('Choose one to hear it alone.');
+    // Every track has its own place on the ring of colours, as every part has in the picture.
+    $('desk').querySelectorAll('.sl-stem-row').forEach((row, i, {length}) => { const at = i / length * ring.length, k = Math.floor(at); row.style.setProperty('--tone', `color-mix(in oklch, ${ring[k]}, ${ring[(k + 1) % ring.length]} ${Math.round((at - k) * 100)}%)`); });
+    $('top').querySelector('nav').prepend(Object.assign(document.createElement('a'), {href: '#desk', textContent: count}));
+    // A second click brings the whole song back.
+    $('desk').addEventListener('click', e => { const id = e.target.closest('[data-sl-stem]')?.dataset.slStem; if (id) { e.stopPropagation(); player.select(transport.state().option === id ? 'mix' : id); } }, true);
+  } else $('desk').className = 'alone';
+
+  // The picture. The cover is its first moment, held still until someone presses play.
+  let stage, on = false, alone = 'mix', rest;
+  try { stage = SetloomVisuals.createStage($('picture'), score, recipe); stage.follow(transport); } catch (error) { console.error(error); $('top').after(Object.assign(document.createElement('p'), {textContent: "This browser can't draw the picture. The song still plays.", style: 'position: absolute; inset: 40svh 0 auto; text-align: center'})); }
+  $('cover').onclick = () => player.play();
+  $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : page.requestFullscreen();
+
+  // Looks differ in how bright they are, and so do their skies and grounds. What is written on the picture looks at it first.
+  const probe = Object.assign(document.createElement('canvas'), {width: 8, height: 16}).getContext('2d', {willReadFrequently: true});
+  function look() {
+    if (!stage || document.hidden) return;
+    probe.drawImage(stage.view, 0, 0, 8, 16);
+    for (const [name, ...box] of [['light-top', 0, 0, 8, 2], ['light-mid', 3, 7, 2, 3], ['light-foot', 0, 13, 8, 3]]) {
+      const {data} = probe.getImageData(...box); let sum = 0;
+      for (let i = 0; i < data.length; i += 4) sum += 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
+      const light = sum / data.length * 4 > 150;
+      if (light !== page.classList.contains(name)) { page.classList.toggle(name, light); player.redraw(); }   // The waveform is painted in the same ink.
+    }
+  }
+  setInterval(look, 400);
+
+  // While the film runs and nobody touches anything, only the picture is left.
+  function wake() { page.classList.remove('away'); clearTimeout(rest); rest = setTimeout(() => { if (transport.state().playing && scrollY < 40 && !document.querySelector(':focus-visible')) page.classList.add('away'); }, 2600); }
+  for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin', 'scroll']) addEventListener(type, wake, {passive: true});
+  addEventListener('scroll', () => { page.classList.toggle('deep', stems.length && scrollY > innerHeight - 200); page.classList.toggle('moved', scrollY > 20); }, {passive: true});
+  let playing;
+  transport.subscribe(({position, option, playing: now, wanted}) => {
+    if (!on && (wanted || position > 0)) { on = true; page.classList.add('on'); }
+    if (playing !== now) { playing = now; wake(); }
+    if (alone !== option) { alone = option; stage?.solo(option === 'mix' ? null : [option]); }
+    page.style.setProperty('--at', position / duration);
+  });
+  // index.html?t=118 opens the page at that second.
+  const from = Number(new URLSearchParams(location.search).get('t'));
+  if (from > 0) player.seek(Math.min(from, duration - 1));
+  globalThis.PAGE = {player, stage};
+})();
+</script>
+</body>
+</html>

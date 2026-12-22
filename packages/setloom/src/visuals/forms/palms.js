@@ -43,11 +43,11 @@
     const out = [], wind = Math.sin(flow * Math.PI * 2);
     for (const {crown: [x, y], trunk, shade, stem, rings, back} of trees) {
       const k = back ? 0.74 : 1, far = back ? 1.3 : 0;
-      out.push({d: trunk, role: back ? 'dark' : 'mass', tint: 0.92, tier: 2}, ...(back ? [] : [{d: shade, role: 'shade', flat: true, tier: 2, o: 0.9}]), {d: stem, role: 'limb1', tier: 1}, {d: rings, tube: '', role: 'seam', tier: 2});
+      out.push({d: trunk, role: 'mass', tint: back ? 0.76 : 0.92, tier: 2}, ...(back ? [] : [{d: shade, role: 'shade', flat: true, tier: 2, o: 0.9}]), {d: stem, role: 'limb1', tier: 1}, {d: rings, tube: '', role: 'seam', tier: 2});
       fan.forEach((f, i) => {
         const a = 0.035 * wind + 0.030 * Math.sin(flow * Math.PI * 4 + i * 1.7 + far) + 0.022 * kick * (i % 2 ? 1 : -1);
         const m = [k * Math.cos(a), k * Math.sin(a), -k * Math.sin(a), k * Math.cos(a), x, y];
-        out.push({d: f.leaf, tube: f.tube, role: back || i > 6 ? 'dark' : 'body', tint: (back ? 0.5 : 0.05) + i * 0.05, tier: 2, m}, {d: f.spine, role: 'contour', fine: back, tier: 1, m}, {d: f.spine, role: 'line', tier: 3, m});
+        out.push({d: f.leaf, tube: f.tube, role: i > 6 || back && i % 3 === 2 ? 'dark' : 'body', tint: (back ? 0.5 : 0.05) + i * 0.05, tier: 2, m}, {d: f.spine, role: 'contour', fine: back, tier: 1, m}, {d: f.spine, role: 'line', tier: 3, m});
       });
       out.push({d: nut, role: 'accent', matte: true, tint: 0.15, tier: 2, m: [k, 0, 0, k, x, y]});
     }
@@ -62,6 +62,7 @@
   Loom.forms.palms = {
     about: 'Two coconut palms by the water. The wind follows the bars and the fronds spread on the kick.',
     box: [1000, 690], fill: [0.95, 0.97], at: 0.47, ground: 0,
+    shots: [{}, {size: [1.06, 1.12], x: 0.80, sun: {at: 0.32, size: 0.95}}, {size: 0.55, x: 0.24, sun: {at: 0.60, size: 1.2}}],
     draw(motion) {
       const {flow = 0, t = 0} = motion, out = [{d: 'M-520 0H520', role: 'ground', tier: 1}, sail(flow)];
       out.push({d: [[316, -404, 1], [362, -436, 0.8], [392, -390, 0.62], [-330, -300, 0.7]].map(([x, y, k], i) => gull(x + 24 * Math.sin(flow * 0.9 + i), y + 6 * Math.sin(flow * 1.7 + i), k, t * 5 + i * 2)).join(''), role: 'dark', tier: 2, tube: ''}, ...grove(motion), sand(t));

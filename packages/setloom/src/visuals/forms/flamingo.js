@@ -35,6 +35,7 @@
   Loom.forms.flamingo = {
     about: 'A flamingo standing in shallow water. Its neck sways with the bars and nods on the kick, and the flock is far behind it.',
     box: [760, 612], fill: [0.9, 0.93], at: 0.49, ground: -8, floats: true,
+    shots: [{}, {size: [1.12, 1.2], x: 0.76, sun: {at: 0.34, size: 0.9}}, {size: 0.5, x: 0.26, sun: {at: 0.60, size: 1.25}}],
     draw({flow = 0, kick = 0, lean = 0, t = 0}) {
       const sway = 0.012 * Math.sin(flow * Math.PI * 4), nod = 0.035 * Math.sin(flow * Math.PI * 4 + 0.8) - 0.03 * kick - 0.02 * lean;
       // The whole bird leans from the foot; the neck adds its own bend, more toward the head.

@@ -5,7 +5,8 @@
 // Ingredient: {name, states: {name: {param: number | number[]}}, passes: [{name, scale | size, glsl, when?, mips?, still?}]}
 //   Each pass writes `out vec4 o` and reads earlier passes as `uniform sampler2D <name>`.
 //   `mips` builds smaller copies of a pass, for those that are read blurred. The last pass needs them if the lens blooms.
-//   `still` marks a texture that never changes with time or sound, so it is drawn once per window size.
+//   `still` marks a texture that never changes with time or sound, so it is drawn once per window size, and again when a shot
+//   moves the sun and the texture shows it.
 //   `when` says from the numbers it would get whether a pass has anything to show. Until it does, nothing is made for it
 //   and the passes that read it see black. Two looks that share a pass share its picture too.
 //   The last pass is linear light. The shared lens turns it into the final image.
@@ -252,11 +253,15 @@ void main() {
     return {score, notes: byPart, words: score.words || [], control, row, level, measured, weight, group, after, place, touch, nextSound, story};
   }
 
+  // Where the sun stands, or the moon at night: [across, above the horizon, radius], in half frame heights from the middle of the
+  // horizon. `at` is its share of the way across, `size` 1 is the usual one, and `high` lifts it, by shares of the frame's height.
+  const sunOf = ({at = 0.64, size = 1, high = 0} = {}, aspect) => [(at * 2 - 1) * aspect, 0.48 * size + high * 2, 0.72 * size];
+
   // What a form is given to move by at second `t`. `bars` counts the bars since the song began, `turn` is twice that and `flow` a quarter.
   // `kick` and `lean` follow the low and the lead group of the recipe. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
   function motion(sound, recipe, t, aspect = 16 / 9) {
     const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
-    return {sound, t, aspect, bars, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
+    return {sound, t, aspect, sun: sunOf({}, aspect), bars, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
   }
 
   const samePass = (a, b) => a.name === b.name && a.glsl === b.glsl && a.scale === b.scale && String(a.size) === String(b.size) && a.mips === b.mips && a.precise === b.precise && a.still === b.still;
@@ -269,7 +274,8 @@ void main() {
 
     // Every shader this picture has used stays, so a song can go back and forth between looks. The browser compiles one while the
     // picture goes on. Only the first question about it has to wait, so ask for it early with `prepare`, and a cut is on time.
-    const programs = new Map();
+    const programs = new Map(), patient = gl.getExtension('KHR_parallel_shader_compile');
+    let waiting = [], points = {};
     function start(source) {
       if (programs.has(source)) return programs.get(source);
       const p = gl.createProgram(), shaders = [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, COMMON + source]].map(([type, text]) => {
@@ -284,7 +290,31 @@ void main() {
       return programs.get(source);
     }
     function prepare({ingredient}, numbers) {
-      if (!gl.isContextLost()) for (const {glsl, when} of ingredient.passes) if (!when || when(numbers)) start(glsl);
+      if (!gl.isContextLost()) for (const {glsl, when, precise} of ingredient.passes) if (!when || when(numbers)) waiting.push({made: start(glsl), precise});
+    }
+    // The graphics card finishes a shader only when it draws for the first time, which can hold the picture up for a tenth of a
+    // second. `warm` has one of those that wait draw a single point out of sight. It returns true while there are more.
+    function warm() {
+      while (waiting[0]?.made.drawn) waiting.shift();
+      if (gl.isContextLost() || !waiting.length) return false;
+      const {made, precise} = waiting[0], {p} = made, format = precise ? 'RGBA32F' : 'RGBA16F';
+      if (patient && !gl.getProgramParameter(p, patient.COMPLETION_STATUS_KHR)) return true;
+      waiting.shift();
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return waiting.length > 0;   // `draw` says what is wrong with it, if it is ever needed.
+      if (!points[format]) {
+        points[format] = gl.createFramebuffer();
+        const tex = texture(gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl[format], 1, 1, 0, gl.RGBA, precise ? gl.FLOAT : gl.HALF_FLOAT, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, points[format]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, points[format]);
+      gl.useProgram(p);
+      gl.viewport(0, 0, 1, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, nothing);   // Every sampler reads from here until it is told otherwise.
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return made.drawn = true;
     }
     function program(name, source) {
       const made = start(source), {p, shaders} = made;
@@ -322,6 +352,8 @@ void main() {
       lens = undefined;
       passes = [];
       programs.clear();
+      waiting = [];
+      points = {};
       if (recipe) use(recipe);
     }
     furnish();
@@ -403,6 +435,7 @@ void main() {
       const {toLab, toLinear} = global.Loom.color, {colors, ring, sky, sun, ink, rich, lens: tint} = extra.tone || tone(recipe, 'song', t);
       const arrays = {uPal: colors.flatMap(toLinear), uHue: ring.flatMap(toLab), uSky: sky.flatMap(toLinear), uSun: sun.flatMap(toLinear), uInk: ink.flatMap(toLinear)};
       const run = (prog, inputs, w, h, extra) => {
+        prog.drawn = true;
         gl.useProgram(prog.p);
         gl.viewport(0, 0, w, h);
         let unit = 0;
@@ -425,7 +458,9 @@ void main() {
       for (const pass of passes) {
         if (pass.when && !pass.when(known)) { inputs.push([pass.name, nothing]); continue; }
         fit(pass, width, height);
-        if (!(pass.done && pass.still)) {
+        const sunny = pass.still && pass.prog.uniforms.uSunSpot && String(extra.uSunSpot);
+        if (!(pass.done && pass.still && pass.sunny === sunny)) {
+          pass.sunny = sunny;
           gl.bindFramebuffer(gl.FRAMEBUFFER, pass.fbo);
           run(pass.prog, inputs, pass.w, pass.h, values);
           if (pass.mips) {
@@ -442,7 +477,7 @@ void main() {
       run(lens, [['image', passes[passes.length - 1].tex]], width, height, Object.entries(optics));
     }
 
-    return {gl, sound, use, prepare, draw};
+    return {gl, sound, use, prepare, warm, draw};
   }
 
   // A recipe needs `groups`: which parts are the low end, which are the lead voice and, if there is one, the air above.
@@ -455,5 +490,5 @@ void main() {
     return global.Loom.recipes[name] = {score: name, ingredient: global.Loom.ingredients.silk, ...PLAIN, ...given, groups: {low: {window: 0.06, ...low}, voice: {window: 0.5, ...voice}, air}};
   }
 
-  global.Loom = {createLoom, createSound, motion, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, scenes: {}, recipes: {}};
+  global.Loom = {createLoom, createSound, motion, sunOf, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, scenes: {}, recipes: {}};
 })(globalThis);

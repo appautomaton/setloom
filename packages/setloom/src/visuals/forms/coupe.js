@@ -28,6 +28,7 @@
     {d: BODY, role: 'body', tier: 1},
     // One breath of the pen: nose, roof, tail.
     {d: NOSE + BACK + TAIL, role: 'contour', tier: 1},
+    {d: 'M-258 -14C-140 -16 0 -22 116 -34C176 -40 220 -50 256 -58C232 -36 224 -4 228 40L238 112H-268L-256 62C-254 34 -254 8 -258 -14Z', role: 'coat', tint: 0.92, tier: 2},
     // The flank turns under below the waist, and again above the sill.
     {d: 'M-258 -14C-140 -16 0 -22 116 -34C176 -40 220 -50 256 -58C232 -36 224 -4 228 40L238 112H-268L-256 62C-254 34 -254 8 -258 -14Z', role: 'dusk', tier: 2, o: 0.42},
     {d: 'M-262 78C-120 60 40 54 230 66L238 112H-268Z', role: 'dusk', tier: 2, o: 0.5},
@@ -85,6 +86,7 @@
   Loom.forms.coupe = {
     about: 'A low mid-engined sports car in profile. The wheels turn with the beat and the body settles on the kick.',
     box: [1180, 286], fill: [0.86, 0.74], at: 0.5, ground: 151,
+    shots: [{}, {size: [1.9, 1.75], x: [0.88, 0.74], sun: {at: 0.24, size: 0.7}}, {size: 0.5, x: [0.20, 0.40], sun: {at: 0.64, size: 1.25}}],
     // `turn` is wheel rotation in revolutions, `kick` 0-1, `lean` -1..1.
     draw({turn: revs = 0, kick = 0, lean = 0, flow = 0}) {
       const body = about(0, 60, 0.006 * kick + 0.004 * lean);

@@ -29,8 +29,8 @@ first.
 
 | Page | What you see |
 | --- | --- |
-| `live.html?look=sketch&form=whale&behind=city&palette=tropic&t=40` | The picture moving, with a menu for each choice. It starts paused, and Space plays. |
-| `sheet.html?forms=whale:city,coupe&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2` | A still of every combination you list, with its name below it. `whale:city` puts the city behind the whale. The page title ends in `done` when the last still is drawn, so wait for that before you take a screenshot. It starts with `failed` when a name is wrong. `cloth` shows no figure, so look at it on `live.html`. |
+| `live.html?look=sketch&form=whale&behind=city&shot=2&palette=tropic&t=40` | The picture moving, with a menu for each choice. It starts paused, and Space plays. |
+| `sheet.html?forms=whale:city,coupe&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2` | A still of every combination you list, with its name below it. `whale:city` puts the city behind the whale, and `whale:city:2` takes the second of the whale's own shots. The page title ends in `done` when the last still is drawn, so wait for that before you take a screenshot. It starts with `failed` when a name is wrong. `cloth` shows no figure, so look at it on `live.html`. |
 
 `own-form.html` is a page to copy when you [draw a form](#add-a-piece-of-your-own).
 
@@ -89,6 +89,19 @@ const recipe = addSong('nocturne', {
   into the next over 1.6 seconds. `over` sets another time, and `over: 0` is a cut, which suits a drop. `catalog song.js`
   prints good moments for a change. A scene may also bring a `look` and a `palette`, which stay until another one does:
   `{ at: 126, form: 'whale', behind: 'stars', look: 'neon', palette: 'prism', over: 0 }`.
+- **`shot`** on a scene says how it is framed, and does more for a picture than any other choice. Without one, every scene
+  has its figure in the middle at the same size. `size` is 1 as the form was drawn, `x` is its place across the frame from
+  0 to 1, and two values for either travel from one to the other while the scene lasts. `sun` moves the sun or the moon:
+  `at` across the frame, `size`, and `high` above its usual place.
+
+  ```js
+  { at: 40, form: 'piano', behind: 'stars', shot: { size: [2.3, 2.1], x: 0.72, sun: { at: 0.22, size: 0.6, high: 0.12 } } }
+  ```
+
+  Every form brings three that suit it, in `forms.piano.shots`: as it was drawn, close, and small under a large moon. Drafts
+  use them, `live.html` has a menu for them, and `sheet.html?forms=piano:stars:1,piano:stars:2,piano:stars:3` shows them side by
+  side. Follow a close one with a small one, and put the sun on the other side of the figure. The horizon stays where it is in
+  every shot, so what lies below it is always free for a title.
 - **`chapters`** is when the colours move on, and `over` is how many seconds they take. Without it a palette stays where
   it starts for the whole song.
 - **`palette`** is any name from the catalogue. You can give `colors` instead, with one set of six for each chapter, in
@@ -97,7 +110,7 @@ const recipe = addSong('nocturne', {
 - `timeline` and `strings` move the open cloth through the states in the catalogue.
 
 `draftRecipe(score)` returns a first version of all this to start from, and `changes(score)` the bars where parts enter
-and leave. `draftRecipe(score, { shuffle: 7 })`, or `page --shuffle 7`, deals another figure, look and palette to every
+and leave. `draftRecipe(score, { shuffle: 7 })`, or `page --shuffle 7`, deals another figure, shot, look and palette to every
 scene by chance and cuts at the drops. Every number deals differently, so try a few and keep what suits the song.
 
 **A song that looks pale usually has six colours.** A palette with `colors`, or a plain one, gives the whole frame one hue
@@ -115,11 +128,12 @@ stage.follow(player.transport);
 ```
 
 `follow` takes anything whose `state()` returns `{position, playing}`. It draws at most 30 times a second, and nothing
-while the picture stands still. On a busy machine it gives up resolution before motion. For someone who asked for less
+while the picture stands still. On a busy machine it gives up resolution before motion. In the first seconds it also
+makes ready every look the song comes to later, so a cut or a jump doesn't stutter. For someone who asked for less
 motion, the picture holds still and moves on every few seconds, or when they seek or pause.
 
 A new stage plays the recipe as it was written. `stage.set({ look: 'ink' })` changes what it is made of. Name a `form`,
-`behind` or `palette` as well and it stays on screen for the whole song. `form: null` and `palette: 'song'` hand them
+`behind`, `shot` or `palette` as well and it stays on screen for the whole song. `form: null` and `palette: 'song'` hand them
 back to the recipe.
 
 - `stage.solo(['bass'])` lights only those parts, for when a listener solos a stem. `stage.solo(null)` brings the rest
@@ -163,8 +177,9 @@ before you draw:
 npx @appautomaton/setloom catalog --roles
 ```
 
-Two of them carry most of the weight. `body` is the main volume, and every form needs one. `contour` is all the sketch
-look draws. `FormPath` and `Form` in `dist/types/visuals.d.ts` explain everything a path and a form can carry, and `pen`
+Three of them carry most of the weight. `body` is the main volume, and every form needs one. `contour` is all the sketch
+look draws. `coat` is a second colour lying on a body, such as the ground floor of a hotel, and only the block look paints
+it. Without coats and tints a form is one flat colour there. `FormPath` and `Form` in `dist/types/visuals.d.ts` explain everything a path and a form can carry, and `pen`
 has helpers that make paths.
 
 | In `motion` | What it is |
@@ -175,12 +190,16 @@ has helpers that make paths.
 | `voice` | The parts of the `voice` group, as places in `sound.notes`. |
 | `grown`, `full`, `ebb`, 0 to 1 | How much of the song has been played, how much of it sounds now, and how far it has died away since its last full moment. |
 | `aspect` | Width over height of the picture. |
+| `sun` | Where the sun stands and its radius, in half frame heights. A shot moves it, so take shadows and reflections from here. |
 | `sound` | Everything else: `sound.notes[part]`, `sound.level(part, t)` and `sound.touch(part, t)`. |
 
 A picture that follows a hand on the desk rises and falls exactly where the sound does. `sound.control('Bass', 74, t)` is
 where controller 74 of that part stands, from 0 to 1, or `null` when it never moves. `catalog song.js` lists the
 controllers your song has. `sound.words` holds the sung syllables as `[second, text, part]`. No picture shows them
 unless you draw them.
+
+Give your form `shots` of its own, or it is always framed as you drew it. One that hovers also names its `middle`, which
+stays in place when a shot comes closer.
 
 `forms/coupe.js` is a good one to read first. `forms/whale.js` follows single parts of the song, `forms/piano.js` single
 notes, and `forms/tree.js` changes over the whole song. A form that also has `far(motion)` can stand behind the others,
@@ -206,7 +225,8 @@ as `city` and `palms` do.
 
   The comment at the top of `scenes/_scene.js` explains the rest: a `still` pass for whatever never changes, which is drawn
   once for each window size, a `paint` of its own for a look, `numbers` for what the shader can't find out by itself, and
-  `floor: true` for a scene that fills the whole frame, such as a room, and paints what lies below the horizon too.
+  `floor: true` for a scene that fills the whole frame, such as the wet `street`, and paints what lies below the horizon too.
+  Ask `sunAt()` where the sun is, because a shot can move it.
   `catalog --check` doesn't run shaders, so look at a new scene in a browser, where a mistake in it shows in the console.
 - **People and the things in their rooms** are in `forms/_people.js`. Each one is a black silhouette that fills a window
   104 wide and 78 high. `people.violinist(sway, strike)` returns the path, and you place it with the `m` of the path you

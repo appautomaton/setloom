@@ -934,6 +934,25 @@ test('every form draws in every part of the study, and the same second gives the
   }
 });
 
+test('a shot frames the figure and the sun, travels while the scene lasts, and is checked', async () => {
+  const {createSound, figures, forms, motion, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const {score, recipe} = study(), sound = createSound(score), at = t => motion(sound, recipe, t, 16 / 9);
+  for (const [name, {shots}] of Object.entries(forms)) assert.equal(shots?.length, 3, `${name} can only be seen in one way`);
+  const cast = (scenes, t) => figures.cast(scenes, t, at, 16 / 9).at(-1), scenes = [{at: 0, form: 'piano', shot: {size: [1, 4], x: [0.2, 0.6], sun: {at: 0.75, size: 0.5, high: 0.1}}}, {at: 20, form: 'whale'}];
+  const [first, half, last] = [0, 10, 19.9].map(t => cast(scenes, t));
+  assert.deepEqual([first.frame, half.frame], [{size: 1, x: 0.2}, {size: 2, x: 0.4}], 'half way it is twice as large, so it comes closer at an even pace');
+  assert.ok(last.frame.size > 3.9 && last.frame.x > 0.59);
+  assert.deepEqual(first.sun.map(v => +v.toFixed(3)), [0.889, 0.44, 0.36]);
+  assert.deepEqual(cast(scenes, 40).sun, at(40).sun, 'a scene without a shot has the sun in its usual place');
+
+  const room = fs.mkdtempSync(path.join(os.tmpdir(), 'setloom-shot-')), file = path.join(room, 'song.mjs');
+  const check = shot => { fs.writeFileSync(file, `import {study} from ${JSON.stringify(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href)};\nexport const {score, recipe} = study();\nrecipe.forms[1].shot = ${JSON.stringify(shot)};`); return spawnSync(process.execPath, [path.join(PKG_DIR, 'bin', 'catalog.mjs'), file, '--check'], {encoding: 'utf8'}).stdout; };
+  try {
+    assert.match(check({size: [2, 1.5], x: 0.3, sun: {at: 0.2}}), /are in order/);
+    for (const [shot, message] of [[{zoom: 2}, /no "zoom"/], [{size: 0}, /larger than 0/], [{x: 'left'}, /`x` of a shot is one number/], [{sun: {y: 1}}, /no "y"/]]) assert.match(check(shot), message);
+  } finally { fs.rmSync(room, {recursive: true, force: true}); }
+});
+
 test('the piano plays the notes of the song, and the tree grows with it', async () => {
   const {forms, makeScore, addSong, createSound, motion, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   const score = makeScore({bpm: 120, duration: 8, parts: [
@@ -996,8 +1015,8 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
   const shaders = [];
   // Just enough of WebGL to count finished pictures. The last thing each one does is draw to the screen.
   const gl = new Proxy({
-    getExtension: () => ({loseContext() {}}), getShaderParameter: () => true, isContextLost: () => false,
-    getProgramParameter: (_, what) => what === 'LINK_STATUS' ? true : 0,
+    getExtension: () => ({loseContext() {}, COMPLETION_STATUS_KHR: 'COMPLETED'}), getShaderParameter: () => true, isContextLost: () => false,
+    getProgramParameter: (_, what) => what === 'LINK_STATUS' || what === 'COMPLETED' ? true : 0,
     bindFramebuffer: (_, target) => { if (target === null) frames++; },
     shaderSource: (_, text) => shaders.push(text),
   }, {get: (own, key) => own[key] ?? (/^[A-Z0-9_]+$/.test(key) ? key : () => ({}))});
@@ -1019,6 +1038,8 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
     // The screen offers 120 frames a second.
     const run = seconds => { const before = frames; for (let i = 0; i < seconds * 120; i++) { now += 1000 / 120; if (player.playing) player.position += 1 / 120; const due = [...raf.values()]; raf.clear(); due.forEach(fn => fn(now)); } return frames - before; };
 
+    // Only the last scene of this song has a backdrop that is a scene.
+    recipe.forms = recipe.forms.map((cue, i, {length}) => ({...cue, behind: i === length - 1 ? 'mountains' : undefined}));
     const stage = createStage(box, score, recipe);
     stage.set({look: 'silk'}, true);
     stage.follow({state: () => ({...player})});
@@ -1043,10 +1064,12 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
     stage.view.dispatch('webglcontextrestored');
     assert.equal(run(1), 1, 'and a graphics card that comes back');
 
-    // A scene costs nothing until someone asks for it, and two looks share the work it has done.
+    // What the song comes to later is made ready while it is paused. Any other scene costs nothing until someone asks for it, and
+    // two looks share the work it has done.
     const {scenes} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
     for (const [name, {glsl}] of Object.entries(scenes)) {
       const made = () => shaders.filter(text => text.endsWith(glsl)).length;
+      if (name === 'mountains') { assert.ok(made() > 0, 'a scene at the end of the song is not ready'); continue; }
       assert.equal(made(), 0);
       stage.set({look: 'silk', form: 'coupe', behind: name}, true);
       assert.equal(run(1), 1);
@@ -1199,13 +1222,14 @@ test('one command turns a recording and its MIDI into a page', {skip: spawnSync(
 
     const made = run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--title', 'A "poem" </script>', '--look', 'ink', '--out', at('out'));
     assert.equal(made.status, 0, made.stderr);
-    assert.deepEqual(fs.readdirSync(at('out')).sort(), ['index.html', 'mix.mp3', 'song.js']);
+    assert.deepEqual(fs.readdirSync(at('out')).sort(), ['index.html', 'mix.mp3', 'song.js', 'tracks']);
+    assert.deepEqual(fs.readdirSync(at('out/tracks')), ['01-lead.mp3', '02-bass.mp3']);
     const checked = run('catalog', at('out/song.js'), '--check'), {parts} = JSON.parse(run('catalog', at('out/song.js'), '--json').stdout);
     assert.equal(checked.status, 0, checked.stdout + checked.stderr);
     assert.deepEqual(parts.map(p => p.id), ['Lead', 'Kick', 'Bass'], 'a stem with the name of a track belongs to it');
     assert.deepEqual([parts[0].notes, parts[0].lowest, parts[0].highest, parts[1].in, parts[0].sounds.length], [3, 72, 79, ['low'], 40]);
     const page = fs.readFileSync(at('out/index.html'), 'utf8'), song = fs.readFileSync(at('out/song.js'), 'utf8');
-    assert.ok(page.includes('<h1>A "poem" &lt;/script&gt;</h1>') && !song.includes('"A \\"poem\\" </script>'));
+    assert.ok(page.includes('<h1>A &quot;poem&quot; &lt;/script&gt;</h1>') && page.includes('aria-label="Play A &quot;poem&quot;') && !page.includes('<!-- put') && !song.includes('"A \\"poem\\" </script>'));
     assert.match(song, /look: "ink"/);
     assert.equal(fs.statSync(at('out')).mode & 0o777, 0o755);
 
@@ -1223,18 +1247,27 @@ test('one command turns a recording and its MIDI into a page', {skip: spawnSync(
     assert.equal(again.status, 0, again.stderr);
     assert.ok(renewed.includes('look: "neon"') && renewed.includes('// Parts: Lead, Kick\n') && !renewed.includes('Bass'), renewed.slice(0, 900));
     assert.equal(renewed.split('Everything below is measured').length, 2);
-    assert.ok(fs.readFileSync(at('out/index.html'), 'utf8').includes('<h1>A "poem" &lt;/script&gt;</h1>'), 'the title stays too');
+    assert.deepEqual(fs.readdirSync(at('out/tracks')), ['01-lead.mp3'], 'the track of a stem that is gone leaves the page');
+    assert.ok(fs.readFileSync(at('out/index.html'), 'utf8').includes('<h1>A &quot;poem&quot; &lt;/script&gt;</h1>'), 'the title stays too');
 
     fs.writeFileSync(at('out/song.js'), renewed.replace('return {score', 'score.mine = 1;\nreturn {score'));
     assert.match(run('page', at('mix.wav'), '--midi', at('poem.mid'), '--out', at('out')).stderr, /changed the measured half/);
     assert.ok(fs.readFileSync(at('out/song.js'), 'utf8').includes('score.mine = 1'), 'and nothing was lost');
     fs.writeFileSync(at('out/song.js'), renewed);
 
+    // The stems stay out of a page when someone wants that, also when they were in it before.
+    const listed = () => JSON.parse(/^const tracks = (.*);$/m.exec(fs.readFileSync(at('out/song.js'), 'utf8'))[1]);
+    assert.deepEqual(listed().map(({id, path: file}) => [id, file]), [['Lead', 'tracks/01-lead.mp3']]);
+    assert.equal(run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--mix-only', '--out', at('out')).status, 0);
+    assert.deepEqual([listed(), fs.readdirSync(at('out')).filter(f => f === 'tracks')], [[], []]);
+    assert.equal(run('page', at('mix.wav'), '--midi', at('poem.mid'), '--layout', 'bare', '--out', at('out')).status, 0);
+    assert.ok(!fs.readFileSync(at('out/index.html'), 'utf8').includes('id="cover"'));
+
     assert.equal(run('page', at('mix.wav'), '--out', at('quiet')).status, 0);
     assert.deepEqual(fs.readdirSync(at('quiet')).sort(), ['index.html', 'mix.mp3']);
 
     // What someone did wrong is one sentence, and nothing of theirs is overwritten.
-    for (const [args, message] of [[['page', at('mix.wav'), '--out', at('stems')], /is there already/], [['page', at('mix.wav'), '--out', at('out')], /say again where/], [['page', at('no.wav'), '--out', at('x')], /no recording at/], [['page', at('mix.wav'), '--out', at('x'), '--look', 'oil'], /Unknown look "oil"/], [['paint'], /no command "paint"/]]) {
+    for (const [args, message] of [[['page', at('mix.wav'), '--out', at('stems')], /is there already/], [['page', at('mix.wav'), '--out', at('out')], /say again where/], [['page', at('no.wav'), '--out', at('x')], /no recording at/], [['page', at('mix.wav'), '--out', at('x'), '--look', 'oil'], /Unknown look "oil"/], [['page', at('mix.wav'), '--midi', at('poem.mid'), '--layout', 'folio', '--out', at('x')], /--layout is cover or bare/], [['paint'], /no command "paint"/]]) {
       const {status, stderr} = run(...args);
       assert.ok(status === 1 && message.test(stderr) && !/\n\s+at /.test(stderr), stderr);
     }

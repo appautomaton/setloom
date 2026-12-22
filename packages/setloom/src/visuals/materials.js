@@ -7,6 +7,8 @@
   const line = (color, width, opacity = 1) => [{stroke: color, 'stroke-width': width, opacity}];
   const nib = (color, width, opacity = 1) => [{fill: color, nib: width, opacity}];
   const WHITE = '#ffffff', BLACK = '#000000';
+  // The dark of a poster. A warm colour turns to mud when it darkens, so with a ring of hues it comes from the far side of the ring.
+  const night = (c, rich) => rich ? mix(c[1], Loom.color.darker(c[4], 0.25, 0.75), rich * 0.85) : c[1];
   // What a material paints with: the six roles as `c`, and `at(x, plain)`, which is the plain colour
   // in a six-colour palette and the hue at `x` in one that carries a ring. `deep(x)` is the drawing ink.
   function inks({colors, ring, rich, sun, rings, ink}, flow = 0) {
@@ -52,12 +54,13 @@
     block: {
       about: 'Flat cut colour, as on a travel poster. The sky steps outward from the sun in rings that open on the kick.',
       label: 'Block', gl: 'poster', detail: 2, under: c => c[1],
-      numbers: ({c, sun, rich, rings}) => ({uPlanes: [mix(c[2], rings[5], rich), ...Array.from({length: 5}, (_, k) => mix(c[2], rings[k], rich)), rich ? sun[0] : c[3], c[1], rich ? sun[0] : c[3]].flatMap(toLinear)}),
-      style: ({c, of, rich}) => p => {
-        const body = of(p, c[4]);
+      numbers: ({c, sun, rich, rings}) => { const deep = night(c, rich); return {uPlanes: [mix(c[2], mix(rings[5], deep, 0.72), rich), ...Array.from({length: 5}, (_, k) => mix(c[2], mix(rings[k], deep, [0, 0, 0.16, 0.40, 0.58][k]), rich)), rich ? sun[0] : c[3], deep, rich ? sun[0] : c[3]].flatMap(toLinear)}; },
+      // Cut paper lives from many colours side by side. With a ring of hues every role is a sheet of its own, and trim is always the warm one.
+      style: ({c, of, at, rich}) => p => {
+        const deep = night(c, rich), body = of(p, c[4]), trim = mix(c[4], c[3], 0.45), warm = rich ? mix(at(0.16, trim), c[3], 0.35) : trim, second = p.tint === undefined ? at(0.66, body) : body;
         return ({
-          body: fill(body), limb: nib(mix(c[4], c[3], 0.35), 8), mass: fill(mix(body, c[3], rich ? 0.22 : 0.72), p.o), ledge: fill(mix(c[4], c[3], 0.45), p.o), plane: fill(c[1], p.o), dark: fill(mix(body, c[1], 0.62), p.o), tyre: fill(mix(c[0], BLACK, 0.2), p.o), rim: fill(c[3], p.o), spoke: fill(c[2]), glint: fill(mix(c[4], c[3], 0.6), 0.2 * (p.o ?? 1)), accent: fill(mix(c[3], of(p, c[3]), 0.55), p.o),
-          dusk: fill(c[1], (0.36 - 0.20 * rich) * (p.o ?? 1)), shade: fill(c[1], 0.3 * (p.o ?? 1)), light: fill(mix(c[3], of(p, c[3]), 0.2), p.o), far: fill(mix(c[2], c[1], rich ? 0.72 : 0.34)), lamp: fill(mix(c[3], of(p, c[3]), 0.3), p.o), figure: fill(c[1], p.o), seam: nib(mix(c[4], c[1], 0.5), 3), thread: nib(mix(of(p, c[4]), c[3], 0.25), 5),
+          body: fill(body), coat: rich ? fill(of(p, at(0.80, body)), p.o) : undefined, limb: nib(mix(warm, c[3], rich ? 0 : 0.35), 8), mass: fill(mix(rich ? second : body, c[3], rich ? 0.10 : 0.72), p.o), ledge: fill(warm, p.o), plane: fill(deep, p.o), dark: fill(mix(rich ? second : body, deep, rich ? 0.74 : 0.62), p.o), tyre: fill(mix(c[0], BLACK, 0.2), p.o), rim: fill(c[3], p.o), spoke: fill(c[2]), glint: fill(mix(c[4], c[3], 0.6), 0.2 * (p.o ?? 1)), accent: fill(mix(rich ? c[5] : c[3], of(p, rich ? c[5] : c[3]), rich ? 1 : 0.55), p.o),
+          dusk: fill(deep, (0.36 - 0.06 * rich) * (p.o ?? 1)), shade: fill(deep, 0.3 * (p.o ?? 1)), light: fill(mix(c[3], of(p, c[3]), 0.2 + 0.25 * rich), p.o), far: fill(mix(c[2], deep, rich ? 0.72 : 0.34)), lamp: fill(mix(c[3], of(p, c[3]), 0.3), p.o), figure: fill(deep, p.o), seam: nib(mix(c[4], deep, 0.5), 3), thread: nib(mix(of(p, c[4]), c[3], 0.25), 5),
           air: nib(c[3], 6, 0.8 * (p.o ?? 1)),
         })[p.role];
       },

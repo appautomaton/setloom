@@ -26,7 +26,7 @@
       if (cue.look) known('look', cue.look, looks);
       if (cue.palette) wearable(cue.palette);
     }
-    let look, pinned = null, ahead = null, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
+    let look, pinned = null, ahead = null, coming = 0, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
     view.addEventListener('webglcontextrestored', () => { stale = true; });
 
     function dress(next, gently) {
@@ -79,29 +79,34 @@
     function prepare(t) {
       const next = !picked && recipe.forms?.[t < recipe.forms[0].at ? 0 : Loom.figures.cueAt(recipe.forms, t) + 1];
       if (!next || next === ahead) return;
-      ahead = next;
+      ready(ahead = next);
+    }
+    function ready(next) {
       const key = pinned ?? Loom.figures.lookAt(recipe, next.at), needs = Loom.materials[key] ? Loom.recipeFor(recipe, key) : recipe;
       if (needs) loom.prepare(needs, Loom.scenery.amounts(Loom.scenes[next.behind] ? [{scene: next.behind}] : [], {flow: 0}));
     }
 
-    const scene = () => ({look, palette, song: !picked, songLook: !pinned, ...(recipe.forms && (picked || {form: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].form, behind: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].behind}))});
-    // Any of: look, form, behind, palette. `form: null` hands the figures back to the song, `look: null` the look and
+    function scene() {
+      const {form, behind, shot} = picked || recipe.forms?.[Loom.figures.cueAt(recipe.forms, last)] || {};
+      return {look, palette, song: !picked, songLook: !pinned, ...(form && {form, behind}), ...(shot && {shot})};
+    }
+    // Any of: look, form, behind, shot, palette. `shot` is how the figure is framed, as in a recipe, and stays as long as the form does. `form: null` hands the figures back to the song, `look: null` the look and
     // `palette: 'song'` the colours, and `behind: null` clears the backdrop.
     // Every change is animated unless `instant` is true.
     function set(next, instant = false) {
       stale = true;
       if (instant) drawn = false;
-      if ('look' in next) { dress(next.look ?? Loom.figures.lookAt(recipe, last), true); pinned = next.look ?? null; ahead = null; }
+      if ('look' in next) { dress(next.look ?? Loom.figures.lookAt(recipe, last), true); pinned = next.look ?? null; ahead = null; coming = 0; }
       if ('palette' in next && next.palette !== palette) {
         wearable(next.palette);
         tint = instant ? null : {from: palette, began: performance.now()};
         palette = next.palette;
       }
-      if ('form' in next || 'behind' in next) {
-        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : picked?.behind;
+      if ('form' in next || 'behind' in next || 'shot' in next) {
+        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : 'form' in next ? picked?.behind : now.behind, shot = 'shot' in next ? next.shot : form === now.form ? now.shot : undefined;
         if (form) known('form', form, forms);
         if (behind) known('backdrop', behind, distances);
-        picked = form ? {form, behind: behind && behind !== form ? behind : undefined} : null;
+        picked = form ? {form, behind: behind && behind !== form ? behind : undefined, ...(shot && {shot})} : null;
         turn = instant || !onScreen ? null : {from: onScreen, began: performance.now()};
       }
       return scene();
@@ -136,6 +141,8 @@
         frame = requestAnimationFrame(step);
         if (now < due - 2) return;
         due = Math.max(due + 1000 / fps, now);
+        // What the song needs later is made ready one shader at a time, so that a jump is as smooth as a cut.
+        if (drawn && !loom.warm() && !picked && coming < (recipe.forms?.length || 0)) ready(recipe.forms[coming++]);
         const {position, playing} = transport.state(), room = `${box.clientWidth}x${box.clientHeight}`;
         if (!box.clientWidth || !box.clientHeight || position === shown && room === size && !stage.changing()) return;
         // For someone who asked for less motion the picture holds still, and moves on when they seek or pause.

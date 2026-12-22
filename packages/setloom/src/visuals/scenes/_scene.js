@@ -14,19 +14,21 @@
 //     `{uSeaSwells: [...]}` fills `uniform vec4 uSeaSwells[8]`. The looks see them too, so `paint` can use them.
 //   `far(motion)` returns SVG paths as a form's does, for tubes (`farline`) and single lights (`lamp`).
 //     The frame is 1000 units high there, with x = 0 in the middle, y = 0 on the horizon and up negative.
-//     `motion.aspect` is width over height, so the sun is at x = 140 * aspect, y = -240 with a radius of 360.
+//     `motion.aspect` is width over height, and `motion.sun` is where the sun stands and how large it is, as [x, y, radius] in half
+//     frame heights: it is drawn at x = 500 * sun[0], y = -500 * sun[1] with a radius of 500 * sun[2].
 //   `floor: true` says that the scene fills the whole frame. It is then painted over the look's own ground, sunlit path and
 //     reflections as well, as far as its `cover` hides them. Its `paint` can call `figureLod(uv, blur)` to mirror the figure itself.
 //   `u<Name>` is how far the scene has arrived, 0-1, for one that rises, rolls in or fades up in its own way.
 // In a scene, as in every pass: `p` runs from -1 to 1 up the frame and wider across, the horizon is at HORIZON,
-// the sun has the radius RADIUS and its middle at `sunAt()`, `uTime` is in seconds and `uBars` in bars of the song.
+// the sun has the radius RADIUS and its middle at `sunAt()`, which a shot may move, `uTime` is in seconds and `uBars` in bars of the song.
 (function () {
   const COMMON = `
-const float HORIZON = -.47, RADIUS = .72;
+const float HORIZON = -.47;
+uniform vec3 uSunSpot;        // Where a shot puts the sun: across and above the horizon, and its radius. In half frame heights.
+#define RADIUS uSunSpot.z
 uniform float uBars, uLow, uVoice, uAir;
 vec2 place() { return (gl_FragCoord.xy * 2. - uRes) / uRes.y; }
-// Where every look puts the sun. It stays the same part of the way across a wide window and a phone.
-vec2 sunAt() { return vec2(.28 * uRes.x / uRes.y, HORIZON + .48); }
+vec2 sunAt() { return vec2(uSunSpot.x, HORIZON + uSunSpot.y); }
 `;
   // What each look starts from. A scene's own version has the same name and arguments, and may call the plain one.
   const PLAIN = {
@@ -79,7 +81,7 @@ vec3 plain_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     // How far each scene in these poses has arrived, 0-1, as the numbers the passes ask for. `uScene` is the furthest of
     // those that end at the horizon, and `uFloor` of those that paint the floor too.
     amounts(poses, {flow}) {
-      const out = {uBars: flow * 4, uNight: 0, uScene: 0, uFloor: 0};
+      const out = {uBars: flow * 4, uNight: 0, uScene: 0, uFloor: 0, uSunSpot: poses.find(p => p.sun)?.sun || [0.5, 0.48, 0.72]};
       for (const name of names()) out[amount(name)] = 0;
       for (const {scene, numbers, rise = 1} of poses) if (scene) {
         Object.assign(out, numbers);

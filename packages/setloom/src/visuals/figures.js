@@ -13,6 +13,7 @@
 // `flat`, a shape lying on another, which never hides it; `small`, too small to be outlined, or to be read if it were painted like a large one; `matte`, an accent that gives no light;
 // `fine`, a contour drawn with the thin pen.
 // On a form: `box` is width and height above the horizon, `fill` how much of the frame they may take,
+// `shots` the ways it can be framed, see `shot` below,
 // `floats` when its parts hang on the body instead of standing on the ground, `far(motion)` how it looks as a distant backdrop.
 (function () {
   // Every role a path can have. `Loom.painted(look, role)` says what a look makes of it.
@@ -23,6 +24,7 @@
     dark: 'Something dark and solid.', figure: 'A person, or anything as black as one.', ledge: 'A bright edge that sticks out.',
     limb: 'A thick line, such as a neck or a leg.', limb1: 'The one line that stands for a whole trunk, for the sparest looks.',
     thread: 'A thin free line, such as a string.', line: 'A bright line on a body.', seam: 'A dark line on a body.',
+    coat: 'A second colour lying on a body, for a look that paints flat. The others leave it out.',
     dusk: 'Shade lying on a body.', shade: 'Shade lying on a mass.', glint: 'A reflection.',
     tyre: 'A tyre.', rim: 'A wheel rim.', spoke: 'A spoke.', ground: 'The line of the ground.', air: 'Wind, or ripples on water.',
     far: 'A distant shape in a backdrop.', farline: 'The outline of a distant shape, for glass.', lamp: 'A light on a distant shape.',
@@ -32,11 +34,18 @@
   const HORIZON = 0.735;
   const SUN = -0.95;   // Where its light comes from, for lines that show it.
   const UNIT = {unit: true, ground: 0};
-  const matrix = ({unit, glsl, box, fill, at, ground}, width, height, rise = 1) => {
+  // A shot says how the figure is framed: `size`, where 1 is as large as its form says, `x`, its place across the frame from 0 to 1,
+  // and `sun`, see `sunOf` in loom.js. Two values for `size` or `x` travel from one to the other for as long as the scene lasts.
+  // Whatever its size, a figure keeps its feet on the horizon. One that hovers names its `middle`, which stays where it is as it comes closer.
+  const framed = ({size = 1, x} = {}, k = 0) => {
+    const [a, b = a] = [size].flat(), [from, to = from] = [x].flat();
+    return {size: a * (b / a) ** k, x: from === undefined ? from : from + (to - from) * k};
+  };
+  const matrix = ({unit, glsl, box, fill, at, ground, middle = 0}, width, height, rise = 1, {size = 1, x = at} = {}) => {
     if (unit) return [height / 1000, 0, 0, height / 1000, 0, 0];
     if (glsl) return [height / 1000, 0, 0, height / 1000 * rise, width / 2, HORIZON * height];   // A scene fills the frame, which is 1000 units high.
-    const k = Math.min(fill[0] * width / box[0], fill[1] * HORIZON * height / box[1]);
-    return [k, 0, 0, k * rise, at * width, HORIZON * height - ground * k * rise];
+    const one = Math.min(fill[0] * width / box[0], fill[1] * HORIZON * height / box[1]), k = size * one;
+    return [k, 0, 0, k * rise, x * width, HORIZON * height - ground * k * rise + middle * Math.max(0, k - one)];
   };
   const times = ([a, b, c, d, e, f], [g, h, i, j, k, l]) => [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
 
@@ -60,8 +69,8 @@
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, w, h);
       ctx.lineCap = ctx.lineJoin = 'round';
-      for (const {form, paths, rise} of poses) {
-        const base = matrix(form, w, h, rise);
+      for (const {form, paths, rise, frame} of poses) {
+        const base = matrix(form, w, h, rise, frame);
         for (const p of paths) {
           const read = (p.matte && reading[p.role + ' matte']) || (p.small && reading[p.role + ' small']) || reading[p.role], d = glass ? p.tube ?? p.d : p.d;
           if (!read || !d || p.tier > detail) continue;
@@ -92,6 +101,8 @@
     return n;
   };
   const HIDES = new Set(['body', 'mass', 'tyre', 'dark', 'ledge', 'plane']);
+  // `pen` remembers what it drew by its exact width. While a shot travels the width moves in small steps, so most of it is still known.
+  const near = px => 2 ** (Math.round(Math.log2(px) * 24) / 24);
   let painters = 0;
   function createPainter(parent) {
     const pool = [], clips = [], paints = [], name = 'under' + painters++;
@@ -109,8 +120,8 @@
     return ({poses, width, height, detail, veil, style, ramp}) => {
       let used = 0, cut = 0, painted = 0;
       for (const key in ramps) ramps[key].forEach((stop, i) => stop.setAttribute('stop-color', ramp[key][i]));
-      for (const {form, paths, rise} of poses) {
-        const base = matrix(form, width, height, rise);
+      for (const {form, paths, rise, frame} of poses) {
+        const base = matrix(form, width, height, rise, frame);
         for (const p of paths) {
           const d = veil ? p.tube ?? p.d : p.d, looks = d && p.tier <= detail && style(p);
           if (!looks) continue;
@@ -129,7 +140,7 @@
             for (const side of ['fill', 'stroke']) if (ramps[look[side]]) look[side] = mixed[look[side]] ||= paint(look[side], m, width, height, painted++);
             const item = pool[used] ||= {n: node('path', root, {pathLength: 1}), last: {}};
             used++;
-            const next = {fill: 'none', stroke: 'none', 'stroke-width': 0, 'fill-opacity': 1, 'stroke-opacity': 1, opacity: 1, ...look, d: nib ? pen(d, nib * px, p.drawn, lit ? SUN - Math.atan2(m[1], m[0]) : null) : d, transform: `matrix(${(shift ? [...m.slice(0, 4), m[4] + shift[0] * weight(width, height), m[5] + shift[1] * weight(width, height)] : m).map(v => v.toFixed(3)).join(' ')})`, visibility: 'visible', 'clip-path': clip};
+            const next = {fill: 'none', stroke: 'none', 'stroke-width': 0, 'fill-opacity': 1, 'stroke-opacity': 1, opacity: 1, ...look, d: nib ? pen(d, nib * near(px), p.drawn, lit ? SUN - Math.atan2(m[1], m[0]) : null) : d, transform: `matrix(${(shift ? [...m.slice(0, 4), m[4] + shift[0] * weight(width, height), m[5] + shift[1] * weight(width, height)] : m).map((v, i) => v.toFixed(i < 4 ? 5 : 2)).join(' ')})`, visibility: 'visible', 'clip-path': clip};
             next['stroke-dasharray'] = dash ? `${dash[0]} ${dash[1]}` : p.drawn < 1 && !nib && look.stroke ? `${p.drawn.toFixed(3)} 2` : 'none';
             next['stroke-dashoffset'] = dash ? dash[2].toFixed(3) : 0;
             if (next['stroke-width']) next['stroke-width'] = (next['stroke-width'] * px).toFixed(3);
@@ -145,10 +156,14 @@
 
   // What is on screen: an optional backdrop, which is a scene or a form seen from far away, then the figure.
   const distance = (name, motion) => { const scene = Loom.scenes[name], form = scene || Loom.forms[name]; return {form, scene: scene && name, numbers: scene?.numbers?.(motion), paths: form.far?.(motion) || [], far: true}; };
-  const pose = ({form, behind}, motion) => [
-    ...(behind ? [distance(behind, motion)] : []),
-    {form: Loom.forms[form], paths: Loom.forms[form].draw(motion)},
-  ];
+  // `k` is how much of the scene is over, 0-1.
+  const pose = ({form, behind, shot}, motion, k = 0) => {
+    const frame = framed(shot, k), sun = Loom.sunOf(shot?.sun, motion.aspect), seen = {...motion, sun, frame};
+    return [
+      ...(behind ? [{...distance(behind, seen), sun}] : []),
+      {form: Loom.forms[form], paths: Loom.forms[form].draw(seen), frame, sun},
+    ];
+  };
 
   // One scene becoming the next. The outline of the figure bends into the next outline, corner for corner.
   // What was drawn on it folds away first; what belongs to the next one grows, is drawn or lights up in turn.
@@ -167,7 +182,7 @@
   const GROUPS = {body: p => p.role === 'body', line: p => p.role === 'contour' && !p.fine, fine: p => p.role === 'contour' && p.fine};
   const groupOf = p => Object.keys(GROUPS).find(key => GROUPS[key](p));
   function become(from, to, aspect, glass) {
-    const frame = pose => matrix(pose.form, aspect * 1000, 1000), a = front(from), b = front(to), same = a.form === b.form, parts = {}, lifted = [];
+    const frame = pose => matrix(pose.form, aspect * 1000, 1000, 1, pose.frame), a = front(from), b = front(to), same = a.form === b.form, parts = {}, lifted = [];
     if (!same) for (const [key, belongs] of Object.entries(GROUPS)) {
       const outlines = pose => pose.paths.filter(p => belongs(p) && drawnAs(p, glass)).map(p => apply(p.m ? times(frame(pose), p.m) : frame(pose), flatten(drawnAs(p, glass))).map(s => Object.assign(s, {o: p.o})));
       const before = outlines(a).flat(), after = outlines(b), flat = after.flat();
@@ -181,12 +196,14 @@
   }
   function morph({from, a, same, parts, lifted, leaving, under, aspect, glass}, to, x) {
     const b = front(to), kept = behind(to)[0]?.form, stays = kept && kept === behind(from)[0]?.form;
+    // The sun travels to its new place while the figure changes.
+    const was = from.find(p => p.sun)?.sun, will = b.sun, sun = was && will ? will.map((v, i) => was[i] + (v - was[i]) * ease(0, 1, x)) : will, across = p => p.frame.x ?? p.form.at;
     const back = stays ? behind(to) : [
       ...behind(from).map(p => ({...p, rise: (p.rise ?? 1) * (1 - ease(0, 0.5, x))})),
       ...behind(to).map(p => ({...p, rise: (p.rise ?? 1) * settle(0.35, 1, x)})),
-    ].filter(p => p.rise > 0.004);
-    if (same) return [...back, b];
-    const place = pose => { const base = matrix(pose.form, aspect * 1000, 1000); return p => ({...p, m: p.m ? times(base, p.m) : base}); };
+    ].filter(p => p.rise > 0.004).map(p => ({...p, sun}));
+    if (same) return [...back, {...b, sun, frame: b.frame && a.frame && {size: a.frame.size * (b.frame.size / a.frame.size) ** ease(0, 1, x), x: across(a) + (across(b) - across(a)) * ease(0, 1, x)}}];
+    const place = pose => { const base = matrix(pose.form, aspect * 1000, 1000, 1, pose.frame); return p => ({...p, m: p.m ? times(base, p.m) : base}); };
     const out = [], away = 1 - ease(0, 0.34, x), old = place(a), live = place(b), gone = p => old(appear(a.form, p, away, away));
     if (away > 0.01) out.push(...leaving.filter(p => under.has(p)).map(gone));
     const seen = {body: 0, line: 0, fine: 0}, details = b.paths.filter(p => !groupOf(p)).length, bend = x => part => between(part, settle(0.2 * part.delay, 0.8 + 0.2 * part.delay, ease(0, 1, x)));
@@ -204,18 +221,19 @@
       }
     }
     if (away > 0.01) out.push(...lifted.map(p => ({...p, drawn: away})), ...leaving.filter(p => !under.has(p)).map(gone));
-    return [...back, {form: UNIT, paths: out}];
+    return [...back, {form: UNIT, paths: out, sun}];
   }
 
   // The song's own order of scenes. `motionAt(t)` gives the motion at any time, so a change can aim for where it will end.
   // `over` on a cue is how many seconds the change takes, and 0 is a cut.
   const CROSS = 1.6;
   const cueAt = (cues, t) => Math.max(0, cues.findLastIndex(c => t >= c.at));
+  const passed = (cues, i, t, motionAt) => { const {at} = cues[i], end = cues[i + 1]?.at ?? motionAt(t).sound.score.duration; return clamp((t - at) / Math.max(0.1, end - at)); };
   const plans = new WeakMap();
   function cast(cues, t, motionAt, aspect, glass) {
-    const i = cueAt(cues, t), now = cues[i], over = now.over ?? CROSS, x = over ? (t - now.at) / over : 1, live = pose(now, motionAt(t));
+    const i = cueAt(cues, t), now = cues[i], over = now.over ?? CROSS, x = over ? (t - now.at) / over : 1, live = pose(now, motionAt(t), passed(cues, i, t, motionAt));
     if (!i || x >= 1) return live;
-    if (plans.get(now)?.aspect !== aspect || plans.get(now).glass !== glass) plans.set(now, become(pose(cues[i - 1], motionAt(now.at)), pose(now, motionAt(now.at + over)), aspect, glass));
+    if (plans.get(now)?.aspect !== aspect || plans.get(now).glass !== glass) plans.set(now, become(pose(cues[i - 1], motionAt(now.at), 1), pose(now, motionAt(now.at + over), passed(cues, i, now.at + over, motionAt)), aspect, glass));
     return morph(plans.get(now), live, x);
   }
   // A cue may bring a look, which then stays until another cue brings one. It comes at once, however long the figure takes.
