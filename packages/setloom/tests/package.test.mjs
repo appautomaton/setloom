@@ -1214,6 +1214,7 @@ test('the catalogue says which roles a look paints', async () => {
   const table = JSON.parse(execFileSync(process.execPath, [path.join(PKG_DIR, 'bin', 'setloom.mjs'), 'catalog', '--roles', '--json'], {encoding: 'utf8'}));
   assert.deepEqual(Object.keys(table), Object.keys(roles));
   for (const look of Object.keys(looks)) assert.ok(painted(look, 'body') || painted(look, 'contour'), `${look} draws neither the body nor its outline`);
+  for (const [name, {reading, tinted, mirror}] of Object.entries(looks)) assert.ok(reading || tinted || mirror?.body, `${name} hands a wet street nothing to mirror`);
   assert.equal(table.contour.sketch, 'line');
 });
 
