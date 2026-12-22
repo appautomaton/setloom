@@ -6,6 +6,8 @@
 // Roles: body, mass (a second volume), ledge, plane (an opening), pane (an unlit window), light (a lit one),
 // figure (someone in it), dusk (darkness on a body), shade (darkness on a mass), glint, dark, accent, limb,
 // thread, seam, line, tyre, rim, spoke, ground, air, and contour (what a pencil draws; `fine` for its thin lines).
+// `limb1` is a stem for the looks that draw the fewest lines. In a backdrop, `far` is a distant shape, `farline` its outline
+// for glass and `lamp` a light on it.
 // Tier: 1 essential, 2 structural, 3 fine. A material asks for as much detail as it can carry.
 // Optional on a path: `tint`, its place on the palette's ring of hues, 0-1, normally the part it belongs to;
 // `tube`, the same shape as a glass bender would make it ('' to leave it out);

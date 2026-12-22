@@ -10,6 +10,7 @@ export interface PartInput {
   name?: string;
   group?: string;
   role?: string;
+  /** Guessed from the levels when left out. */
   notes?: readonly Note[];
   /** How loud the part is, 0-1, `rate` values a second. Guessed from the notes when left out. */
   levels?: ArrayLike<number>;
@@ -63,6 +64,7 @@ export interface StateCue {
 export interface RecipeInput {
   /** The name of the song this recipe is for, when that is not its own. */
   score?: string;
+  /** A song without a low end or a lead gives that group an empty list. */
   groups: { low: Group; voice: Group; air?: Group };
   /** Which scene comes when. Every look except `cloth` needs it. */
   forms?: readonly { at: number; form: FormName; behind?: BackdropName }[];
@@ -162,6 +164,8 @@ export interface Motion {
   kick: number;
   lean: number;
 }
+/** What a form is given to move by at a moment of the song. */
+export function motion(sound: Sound, recipe: Recipe, seconds: number): Motion;
 export interface FormPath {
   d: string;
   role: string;

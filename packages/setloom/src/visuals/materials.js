@@ -48,7 +48,7 @@
       reading: {body: ['#f00', 0], limb: ['#f00', 7, 'lighter', true], mass: ['#0f0', 0], tyre: ['#0f0', 0], accent: ['#00f', 0], 'accent matte': ['#0f0', 0], light: ['#00f', 0], dusk: ['#bff', 0, 'multiply'], far: ['#400', 0, 'lighten'], lamp: ['#00f', 0]},
       style: ({c, of, rich}) => p => ({
         mass: fill(mix(c[1], of(p, c[2]), 0.62), p.o), ledge: fill(mix(c[2], c[3], 0.7), p.o), plane: fill(mix(c[0], c[4], 0.22), 0.9 * (p.o ?? 1)), glint: fill(c[3], 0.16 * (p.o ?? 1)), dark: fill(c[0], 0.97 * (p.o ?? 1)), accent: fill(mix(c[3], of(p, c[3]), 0.6), p.o),
-        pane: fill(c[0], 0.34 * (p.o ?? 1)), shade: fill(mix(c[0], c[1], 0.3), 0.8 * p.o), light: fill(mix(c[3], of(p, c[5]), 0.22 + 0.4 * rich), p.o), figure: fill(c[0], 0.94 * (p.o ?? 1)),
+        pane: fill(c[0], 0.34 * (p.o ?? 1)), shade: fill(mix(c[0], c[1], 0.3), 0.8 * (p.o ?? 1)), light: fill(mix(c[3], of(p, c[5]), 0.22 + 0.4 * rich), p.o), figure: fill(c[0], 0.94 * (p.o ?? 1)),
         seam: nib(c[0], 2.1, 0.6), thread: nib(mix(of(p, c[2]), c[3], 0.35), 3.2, p.o), line: p.tier === 2 ? nib(c[3], 2.3, 0.66) : nib(c[0], 1.8, 0.55),
         tyre: fill(mix(c[0], BLACK, 0.4), p.o), rim: fill(mix(c[1], c[2], 0.25), p.o), spoke: fill(mix(c[2], c[3], 0.35)), air: nib(c[2], 2.4, 0.6 * (p.o ?? 1)),
       })[p.role],
@@ -82,7 +82,7 @@
         const body = of(p, c[4]);
         return ({
           body: fill(body), limb: nib(mix(c[4], c[3], 0.35), 8), mass: fill(mix(body, c[3], rich ? 0.22 : 0.72), p.o), ledge: fill(mix(c[4], c[3], 0.45), p.o), plane: fill(c[1], p.o), dark: fill(mix(body, c[1], 0.62), p.o), tyre: fill(mix(c[0], BLACK, 0.2), p.o), rim: fill(c[3], p.o), spoke: fill(c[2]), glint: fill(mix(c[4], c[3], 0.6), 0.2 * (p.o ?? 1)), accent: fill(mix(c[3], of(p, c[3]), 0.55), p.o),
-          dusk: fill(c[1], (0.36 - 0.20 * rich) * p.o), shade: fill(c[1], 0.3 * p.o), light: fill(mix(c[3], of(p, c[3]), 0.2), p.o), far: fill(mix(c[2], c[1], rich ? 0.72 : 0.34)), lamp: fill(mix(c[3], of(p, c[3]), 0.3), p.o), figure: fill(c[1], p.o), seam: nib(mix(c[4], c[1], 0.5), 3), thread: nib(mix(of(p, c[4]), c[3], 0.25), 5),
+          dusk: fill(c[1], (0.36 - 0.20 * rich) * (p.o ?? 1)), shade: fill(c[1], 0.3 * (p.o ?? 1)), light: fill(mix(c[3], of(p, c[3]), 0.2), p.o), far: fill(mix(c[2], c[1], rich ? 0.72 : 0.34)), lamp: fill(mix(c[3], of(p, c[3]), 0.3), p.o), figure: fill(c[1], p.o), seam: nib(mix(c[4], c[1], 0.5), 3), thread: nib(mix(of(p, c[4]), c[3], 0.25), 5),
           air: nib(c[3], 6, 0.8 * (p.o ?? 1)),
         })[p.role];
       },

@@ -44,7 +44,7 @@ const VISUALS_OPEN = 'const Loom = (() => {';
 const VISUALS_CLOSE = '\nreturn Loom;\n})();\n';
 const VISUALS_EXPORTS = [
   'createStage', 'addSong', 'makeScore', 'study', 'forms', 'looks', 'palettes', 'palette', 'recipes', 'people', 'ingredients',
-  'createSound', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
+  'createSound', 'motion', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
 ];
 
 function readExact(filePath) {

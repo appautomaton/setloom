@@ -15,8 +15,27 @@
     return out;
   }
 
+  // When a part was struck, guessed from its level: at every quick rise, until it falls silent or is struck again.
+  // The pitch is unknown, so every note gets the same one.
+  function notesOf(levels, rate) {
+    const notes = [], back = Math.max(1, Math.round(rate * 0.1)), apart = 0.12, sounding = 0.06;
+    let open = null;
+    const close = i => { if (open) notes.push([open.at, Math.max(0.05, i / rate - open.at), 60, Math.max(1, Math.round(127 * Math.min(1, open.top)))]); open = null; };
+    for (let i = 0; i < levels.length; i++) {
+      const v = levels[i];
+      let before = v;
+      for (let k = Math.max(0, i - back); k < i; k++) before = Math.min(before, levels[k]);
+      if (open && v < sounding / 2) close(i);
+      if (v >= sounding && (!open || v - before > 0.12 && i / rate - open.at > apart)) { close(i); open = {at: i / rate, top: v}; }
+      if (open) open.top = Math.max(open.top, v);
+    }
+    close(levels.length);
+    return notes;
+  }
+
   // `notes` are [start in seconds, length in seconds, MIDI pitch, velocity 1-127]. `levels` are 0-1, `rate` of them a
   // second, measured from the part's own recording. They show how it was played, so give them when there are stems.
+  // Either one is enough, and the other is then guessed from it.
   Loom.makeScore = function ({title = '', bpm, duration, rate = RATE, parts}) {
     if (!(bpm > 0)) throw new Error('A score needs `bpm`, the tempo in quarter notes a minute.');
     if (!Array.isArray(parts) || !parts.length) throw new Error('A score needs `parts`, a list of {id, name, notes}.');
@@ -34,12 +53,13 @@
       const row = levels || levelsOf(notes, frames, rate);
       for (let k = 0; k < frames; k++) bytes[i * frames + k] = Math.round(255 * Math.max(0, Math.min(1, row[k] || 0)));
     });
+    const played = parts.map(({notes = [], levels}) => notes.length ? notes : notesOf(levels, rate));
     let energy = '';
     for (let i = 0; i < bytes.length; i += 8192) energy += String.fromCharCode(...bytes.subarray(i, i + 8192));
     return {
       title, bpm, rate, duration: long, frames, energy: btoa(energy),
       parts: parts.map(({name, group = '', role = ''}, i) => ({id: ids[i], name: name ?? String(ids[i]), group, role})),
-      notes: parts.flatMap(({notes = []}, i) => notes.map(([a, b, c, d]) => [a, b, c, d, i])).sort((a, b) => a[0] - b[0]),
+      notes: played.flatMap((notes, i) => notes.map(([a, b, c, d]) => [a, b, c, d, i])).sort((a, b) => a[0] - b[0]),
     };
   };
 

@@ -9,7 +9,7 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createSound, forms, ingredients, lines, looks, palette, palettes, study} from '../../dist/esm/visuals.js';
+import {createSound, forms, ingredients, lines, looks, motion as motionOf, palette, palettes, study} from '../../dist/esm/visuals.js';
 
 const list = (of, keep = () => true) => Object.fromEntries(Object.entries(of).filter(([, v]) => keep(v)).map(([k, v]) => [k, v.about || '']));
 const catalog = () => ({
@@ -50,8 +50,7 @@ function check(songs) {
 
     const sound = createSound(score);
     for (const [form, drawing] of Object.entries(forms)) for (let i = 0; i < 9; i++) {
-      const t = score.duration * (i + 0.5) / 9, bars = t * score.bpm / 240, seen = `form ${form} in ${name} at ${t.toFixed(1)} s`;
-      const motion = {sound, t, turn: bars * 2, flow: bars / 4, kick: sound.group(recipe.groups.low.parts, t, 0.06), lean: sound.group(recipe.groups.voice.parts, t, 0.5) * 2 - 1};
+      const t = score.duration * (i + 0.5) / 9, motion = motionOf(sound, recipe, t), seen = `form ${form} in ${name} at ${t.toFixed(1)} s`;
       try {
         const paths = drawing.draw(motion);
         if (!paths.some(p => p.role === 'body')) say(seen, 'has no path with role "body", so it cannot turn into another form');

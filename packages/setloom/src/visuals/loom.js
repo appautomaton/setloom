@@ -187,6 +187,7 @@ void main() {
     }
     // A group follows its loudest members, averaged over a short window so light never flickers.
     function group(ids, t, window) {
+      if (!ids.length) return 0;
       let sum = 0;
       for (let k = 0; k < 6; k++) sum += Math.max(...ids.map(id => level(row(id), t - k * window / 6)));
       return sum / 6;
@@ -215,6 +216,12 @@ void main() {
       return null;
     }
     return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound};
+  }
+
+  // What a form is given to move by at second `t`. A song without a lead voice leans neither way.
+  function motion(sound, recipe, t) {
+    const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
+    return {sound, t, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0};
   }
 
   function createLoom(canvas, score) {
@@ -395,9 +402,9 @@ void main() {
   const PLAIN = {palette: 'tropic', chapters: [{at: 0, over: 1}], timeline: [{state: 'hang'}], strings: [{state: 'sound'}]};
   function addSong(name, given) {
     const {low, voice, air = {...voice, window: 0.4}} = given.groups || {};
-    if (!low || !voice) throw new Error(`The song "${name}" needs \`groups\` with \`low\` and \`voice\`, each as {parts: [ids]}.`);
+    if (!low || !voice) throw new Error(`The song "${name}" needs \`groups\` with \`low\` and \`voice\`, each as {parts: [ids]}. A song without one of them gives an empty list.`);
     return global.Loom.recipes[name] = {score: name, ingredient: global.Loom.ingredients.silk, ...PLAIN, ...given, groups: {low: {window: 0.06, ...low}, voice: {window: 0.5, ...voice}, air}};
   }
 
-  global.Loom = {createLoom, createSound, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, recipes: {}};
+  global.Loom = {createLoom, createSound, motion, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, recipes: {}};
 })(globalThis);

@@ -898,7 +898,7 @@ test('makeScore reads notes and measured levels, and says what is wrong with a s
   ]});
   assert.deepEqual(JSON.parse(JSON.stringify(score)), score);   // It can be stored.
   assert.deepEqual(score.parts.map(p => p.id), ['bass', 2]);
-  assert.deepEqual(score.notes.map(n => n[0]), [0, 2]);
+  assert.deepEqual(score.notes.map(n => [n[4], n[0]]), [[0, 0], [1, 1.92], [0, 2]]);   // The voice has no notes, so its one entry is guessed.
 
   const sound = createSound(score), bass = sound.row('bass'), voice = sound.row(2);
   assert.ok(sound.level(bass, 2.05) > 0.8 && sound.level(bass, 1.6) < 0.02);
@@ -920,15 +920,102 @@ test('every form draws in every part of the study, and the same second gives the
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 
   const listed = JSON.parse(execFileSync(process.execPath, [catalog, '--json'], {encoding: 'utf8'}));
-  const {forms, looks, study, createSound} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const {forms, looks, study, createSound, motion} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   assert.deepEqual(Object.keys(listed.form), Object.keys(forms));
   assert.deepEqual(Object.keys(listed.look), ['cloth', ...Object.keys(looks)]);
 
-  const {score} = study(), at = t => ({sound: createSound(score), t, turn: t, flow: t / 8, kick: 0.4, lean: 0.2});
+  const {score, recipe} = study(), at = t => motion(createSound(score), recipe, t);
   for (const [name, form] of Object.entries(forms)) {
     const first = JSON.stringify(form.draw(at(41.3)));
     form.draw(at(12));
     assert.equal(JSON.stringify(form.draw(at(41.3))), first, `${name} remembers an earlier frame`);
+  }
+});
+
+test('a song with levels and no notes still moves, and a song without a lead still draws', async () => {
+  const {forms, makeScore, addSong, createSound, motion} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const names = ['Drums', 'Bass', 'Piano', 'Voice'], hits = [0.5, 1, 2, 1.5];
+  // Each part is struck every `gap` seconds and dies away, as a stem's level would.
+  const stem = gap => Float32Array.from({length: 1250}, (_, i) => 0.9 * Math.exp(-(i / 31.25 % gap) * 3));
+  const score = makeScore({bpm: 120, parts: names.map((name, i) => ({id: name, name, levels: stem(hits[i])}))});
+  for (const [i, gap] of hits.entries()) {
+    const starts = score.notes.filter(n => n[4] === i).map(n => n[0]);
+    assert.ok(Math.abs(starts.length - 40 / gap) <= 1, `${names[i]} was struck ${40 / gap} times and ${starts.length} were found`);
+    for (const at of starts) assert.ok(Math.min(at % gap, gap - at % gap) < 0.05, `${names[i]} was not struck at ${at}`);
+  }
+  assert.equal(makeScore({bpm: 120, parts: [{levels: new Float32Array(300)}, {notes: [[0, 1, 60, 90]]}]}).notes.length, 1);   // Silence has no notes.
+
+  const recipe = addSong('stems', {groups: {low: {parts: ['Drums', 'Bass']}, voice: {parts: []}}});
+  const seen = (form, role) => forms[form].draw(motion(createSound(score), recipe, 20.1)).filter(p => p.role === role).length;
+  assert.equal(seen('whale', 'accent'), names.length);
+  assert.ok(seen('rooms', 'light') > 2 && seen('city', 'light') > 0 && seen('jellyfish', 'thread') > 0);
+  for (const groups of [recipe.groups, {low: {parts: []}, voice: {parts: []}}]) for (const [name, form] of Object.entries(forms)) {
+    const now = motion(createSound(score), {groups}, 20.1);
+    for (const p of [...form.draw(now), ...(form.far?.(now) || [])]) assert.doesNotMatch([p.d, p.tube, p.m, p.o].join(' '), /NaN|Infinity|undefined/, name);
+  }
+});
+
+test('the stage keeps up with a player, rests while it is paused, and redraws what changed', async () => {
+  const {createStage, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const {doc, createHost, raf, installRaf} = createMiniDom(), restoreRaf = installRaf();
+  let frames = 0, webgl = true;
+  // Just enough of WebGL to count finished pictures. The last thing each one does is draw to the screen.
+  const gl = new Proxy({
+    getExtension: () => ({loseContext() {}}), getShaderParameter: () => true, isContextLost: () => false,
+    getProgramParameter: (_, what) => what === 'LINK_STATUS' ? true : 0,
+    bindFramebuffer: (_, target) => { if (target === null) frames++; },
+  }, {get: (own, key) => own[key] ?? (/^[A-Z0-9_]+$/.test(key) ? key : () => ({}))});
+  const paper = new Proxy({}, {get: (own, key) => own[key] ?? (() => {})});
+  const dress = node => Object.assign(Object.defineProperty(node, 'className', {set: name => node.setAttribute('class', name)}), {
+    append(...list) { for (const n of list) node.appendChild(n); },
+    cloneNode: () => dress(doc.createElement(node.tagName)), innerHTML: '',
+    animate: () => ({finished: new Promise(() => {})}),
+    querySelector: selector => node.byClass(selector.slice(1)), querySelectorAll: selector => node.allByClass(selector.slice(1)),
+    ...(node.tagName === 'CANVAS' && {getContext: type => type === '2d' ? paper : webgl ? gl : null}),
+  });
+  const had = ['document', 'getComputedStyle', 'Path2D', 'devicePixelRatio'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  const put = (name, value) => Object.defineProperty(globalThis, name, {value, configurable: true, writable: true});
+  put('document', {createElement: tag => dress(doc.createElement(tag)), createElementNS: (_, tag) => dress(doc.createElement(tag))});
+  put('getComputedStyle', () => ({position: 'static'})); put('Path2D', class {}); put('devicePixelRatio', 1);
+  try {
+    const box = Object.assign(dress(createHost()), {clientWidth: 640, clientHeight: 360}), {score, recipe} = study();
+    let now = 0, player = {position: 20, playing: false};
+    // The screen offers 120 frames a second.
+    const run = seconds => { const before = frames; for (let i = 0; i < seconds * 120; i++) { now += 1000 / 120; if (player.playing) player.position += 1 / 120; const due = [...raf.values()]; raf.clear(); due.forEach(fn => fn(now)); } return frames - before; };
+
+    const stage = createStage(box, score, recipe);
+    stage.set({look: 'silk'}, true);
+    stage.follow({state: () => ({...player})});
+    assert.equal(run(1), 1, 'one picture when it starts, and none while nothing changes');
+    player.playing = true;
+    const drawn = run(2);
+    assert.ok(drawn >= 58 && drawn <= 61, `${drawn} pictures in two seconds`);
+    player.playing = false;
+    run(0.1);
+    assert.equal(run(1), 0);
+
+    stage.set({look: 'neon'});
+    assert.equal(run(1), 1, 'a new look shows while the player is paused');
+    stage.set({form: 'whale', palette: 'nebula'}, true);
+    assert.equal(run(1), 1, 'so do a form and a palette that change at once');
+    player.position = 40;
+    assert.equal(run(1), 1, 'and a seek');
+    box.clientWidth = 800;
+    assert.equal(run(1), 1, 'and a new window size');
+    stage.view.dispatch('webglcontextrestored');
+    assert.equal(run(1), 1, 'and a graphics card that comes back');
+
+    stage.destroy();
+    player.playing = true;
+    assert.equal(run(1), 0);
+    assert.equal(box.children.length, 0);
+
+    webgl = false;
+    assert.throws(() => createStage(box, score, recipe), /WebGL2/);
+    assert.equal(box.children.length, 0, 'nothing is left lying over the page');
+  } finally {
+    restoreRaf();
+    for (const [name, own] of had) if (own) Object.defineProperty(globalThis, name, own); else delete globalThis[name];
   }
 });
 

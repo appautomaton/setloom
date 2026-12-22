@@ -53,10 +53,7 @@
       ghost.animate([{opacity: 1}, {opacity: 0}], {duration: FADE * 1000, easing: 'cubic-bezier(.4, 0, .3, 1)', fill: 'forwards'}).finished.then(() => ghost.remove(), () => ghost.remove());
     }
 
-    function motionAt(t) {
-      const bars = t * score.bpm / 240, {low, voice} = recipe.groups;
-      return {sound, t, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: sound.group(voice.parts, t, 0.5) * 2 - 1};
-    }
+    const motionAt = t => Loom.motion(sound, recipe, t);
     const glass = () => !!Loom.materials[look]?.glass;
     const live = (t, aspect) => picked ? Loom.figures.pose(picked, motionAt(t)) : Loom.figures.cast(recipe.forms, t, motionAt, aspect, glass());
     // The figure on screen turns into the next one from wherever it is, so quick picks never jump, and it works while paused.

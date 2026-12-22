@@ -14,7 +14,7 @@ local recording, put FFmpeg and ffprobe on your path and choose a new output
 directory. The listener needs only a browser.
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.0
+npm install --save-exact @appautomaton/setloom@0.2.1
 node node_modules/@appautomaton/setloom/examples/listen.mjs mix.wav --title "Nocturne" --out listening-room
 ```
 
@@ -115,9 +115,9 @@ CSS tags above with exact versioned URLs. Keep the recording on the site.
 The optional layout stylesheet belongs after the player stylesheet.
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/setloom.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/layouts.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.0/dist/browser/setloom.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.1/dist/browser/setloom.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.1/dist/browser/layouts.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.1/dist/browser/setloom.js"></script>
 ```
 
 Keep local pages self-contained. The examples above inline the browser files

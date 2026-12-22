@@ -51,8 +51,8 @@ const score = makeScore({
 ```
 
 A note is `[start in seconds, length in seconds, MIDI pitch, velocity 1-127]`. `levels` are values from 0 to 1, 31.25 a
-second, measured from that part's own recording. Without them the levels are guessed from the notes, which is enough to
-see the picture move but doesn't show how the part was really played.
+second, measured from that part's own recording. A part needs only one of the two. Levels guessed from notes are enough to
+see the picture move but don't show how the part was really played, and notes guessed from levels have no pitch.
 
 A recipe says which parts lead and which scene comes when.
 
@@ -66,6 +66,7 @@ const recipe = addSong('nocturne', {
 ```
 
 - **`groups`** is required. It says which parts carry the low end and which carry the lead, by their `id`.
+  A song without a lead gives `voice: { parts: [] }`.
 - **`forms`** is needed for every look except `cloth`, which shows no figure. `at` is in seconds, and one form turns
   into the next over 1.6 seconds. `catalog.mjs my-song.mjs` prints good moments for a change.
 - **`chapters`** is when the colours move on, and `over` is how many seconds they take. Without it a palette stays where
