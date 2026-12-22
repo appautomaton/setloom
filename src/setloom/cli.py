@@ -218,12 +218,50 @@ def _cmd_audition_estimates(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audition_parts(args: argparse.Namespace) -> int:
+    from urllib.parse import unquote
+
+    from setloom.audition.page import read_payload
+
+    target = Path(args.target).resolve()
+    page = target / "index.html" if target.is_dir() else target
+    try:
+        payload = read_payload(page)
+    except (OSError, ValueError) as exc:
+        print(f"audition parts failed: {exc}", file=sys.stderr)
+        return 1
+    view = payload["presentation"]
+    paths = {opt["id"]: unquote(opt["path"]) for opt in payload["session"]["options"]}
+    midi = {part["id"]: part.get("midi") for part in view.get("score", {}).get("parts", ())}
+    group_of = {part_id: group for group in view.get("groups", ()) for part_id in group["parts"]}
+    parts = {part.get("number") or i: part for i, part in enumerate(view.get("parts", ()), 1)}
+    unknown = [number for number in args.numbers if number not in parts]
+    if unknown:
+        print(f"audition parts failed: no part has number {unknown[0]}", file=sys.stderr)
+        return 1
+    for number, part in parts.items():
+        if args.numbers and number not in args.numbers:
+            continue
+        group = group_of.get(part["id"])
+        print(f"{number}  {part['name']}  ({part['id']}{', ' + group['name'] if group else ''})")
+        for edition in view.get("editions", ()):
+            own = part["options"].get(edition["id"])
+            shared = group["options"].get(edition["id"]) if group else None
+            if own:
+                print(f"    {edition['label']}: {paths[own]}")
+            elif shared:
+                print(f"    {edition['label']}: {paths[shared]}, shared by the group")
+            else:
+                print(f"    {edition['label']}: nothing of its own")
+        if midi.get(part["id"]):
+            print(f"    MIDI: {midi[part['id']]}")
+    return 0
+
+
 def _cmd_audition_verify(args: argparse.Namespace) -> int:
-    import json
-    import re
     from urllib.parse import unquote, urlsplit
 
-    from setloom.audition.page import CONTROLLER_VERSION, LocalPage, local_file
+    from setloom.audition.page import CONTROLLER_VERSION, LocalPage, local_file, read_payload
 
     target = Path(args.target).resolve()
     page = target / "index.html" if target.is_dir() else target
@@ -236,14 +274,7 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
         checker = LocalPage(root)
         checker.feed(content)
         checker.close()
-        match = re.search(
-            r'<script id="setloom-audition-data" type="application/json">(.*?)</script>',
-            content,
-            flags=re.S,
-        )
-        if match is None:
-            raise ValueError("missing #setloom-audition-data JSON payload")
-        payload = json.loads(match.group(1))
+        payload = read_payload(page)
         if payload.get("controller_version") != CONTROLLER_VERSION:
             raise ValueError(f"unexpected controller_version: {payload.get('controller_version')}")
         opts = payload.get("session", {}).get("options", [])
@@ -589,6 +620,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="track directory or path to studio.json / build_page.py",
     )
     p_aud_build.set_defaults(func=_cmd_audition_build)
+
+    p_aud_parts = aud_sub.add_parser(
+        "parts",
+        help="say which part a number on the pads stands for, with its recordings and its MIDI file",
+    )
+    p_aud_parts.add_argument("target", help="track directory or assembled index.html")
+    p_aud_parts.add_argument("numbers", nargs="*", type=int, help="only these numbers")
+    p_aud_parts.set_defaults(func=_cmd_audition_parts)
 
     p_aud_verify = aud_sub.add_parser(
         "verify",

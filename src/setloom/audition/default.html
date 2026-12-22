@@ -3,47 +3,40 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{{TITLE}} · Setloom Booth</title><!-- AUDITION_STYLE --></head>
 <body>
-<main id="table">
-  <section id="screen" aria-label="Waveforms">
-    <header>
-      <div id="song"><h1>{{TITLE}}</h1><p id="about"></p></div>
-      <div id="clock"><span id="time">0:00</span><span id="count"><span id="bar"></span><span id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span></span></div>
-      <div id="now"><div><h2 id="now-name"></h2><button id="all" type="button" hidden>Full mix <kbd>Esc</kbd></button></div><p id="now-text"></p></div>
-    </header>
-    <div id="map">
+<main id="booth">
+  <header id="top">
+    <h1>{{TITLE}}</h1>
+    <p id="now"><b id="now-number"></b><strong id="now-name"></strong><span id="now-text"></span></p>
+    <p id="clock"><span id="time">0:00</span><span id="bar"></span></p>
+    <section id="map" aria-label="Whole song">
       <div id="labels"></div>
       <canvas id="wave" tabindex="0" role="slider" aria-label="Position in the song" aria-valuemin="0"></canvas>
-      <i id="played"></i><i id="spot"></i><span id="tip" hidden></span>
-    </div>
-    <div id="strips"><i id="line"></i><div id="spans" role="group" aria-label="Zoom"><button id="out" type="button" aria-label="Zoom out">−</button><span id="span"></span><button id="in" type="button" aria-label="Zoom in">+</button></div></div>
+      <i class="head"></i>
+    </section>
+  </header>
+
+  <section id="view" aria-label="Waveform">
+    <div id="editions" role="group" aria-label="Version"></div>
+    <div id="strip"><canvas id="tape"></canvas><i id="line"></i></div>
   </section>
 
-  <section id="plate" aria-label="Decks and mixer">
-    <div id="deck-a" class="deck"></div>
-    <div id="mixer">
-      <div id="cues" role="group" aria-label="Passages"><div id="banks"></div><div id="pads"></div></div>
-      <div id="run">
-        <div id="looper" role="group" aria-label="Loop"><button id="shorter" type="button" aria-label="Halve the loop">½</button><button id="loop" type="button" aria-pressed="false"></button><button id="longer" type="button" aria-label="Double the loop">2×</button></div>
-        <div id="travel">
-          <button id="prev" type="button" aria-label="Previous passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H8.4V19H6ZM19 5V19L9.4 12Z"/></svg></button>
-          <button id="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-shape" d=""/></svg></button>
-          <button id="next" type="button" aria-label="Next passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.6 5H18V19H15.6ZM5 5L14.6 12L5 19Z"/></svg></button>
-        </div>
-        <label id="tempo"><span>Tempo</span><output id="tempo-name"></output><input id="rate" type="range" min="50" max="100" step="5" value="100"></label>
-      </div>
-      <div id="fader"><div id="editions" role="group" aria-label="Version"></div><button id="slot" type="button" aria-label="Crossfader"><i></i></button></div>
+  <section id="controls" aria-label="Playback">
+    <div id="looper" role="group" aria-label="Loop"><button id="loop" type="button" aria-label="Loop" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7H17A3 3 0 0 1 20 10V11M17 17H7A3 3 0 0 1 4 14V13M9.5 4L6.5 7L9.5 10M14.5 14L17.5 17L14.5 20"/></svg><span id="length"></span></button><button id="shorter" type="button" aria-label="Halve the loop">½</button><button id="longer" type="button" aria-label="Double the loop">2×</button></div>
+    <div id="travel">
+      <button id="prev" type="button" aria-label="Previous passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H8V19H6ZM19 5.5V18.5L9.5 12Z"/></svg></button>
+      <button id="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-shape" d=""/></svg></button>
+      <button id="next" type="button" aria-label="Next passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5H18V19H16ZM5 5.5L14.5 12L5 18.5Z"/></svg></button>
     </div>
-    <div id="deck-b" class="deck"></div>
+    <div id="fine"><button id="all" type="button" hidden>Full mix</button><button id="speed" type="button" aria-label="Speed"></button><button id="out" type="button" aria-label="Show more time">−</button><button id="in" type="button" aria-label="Show less time">+</button></div>
   </section>
 
-  <section id="parts" aria-label="Parts" hidden><div id="names"></div></section>
+  <section id="pads" aria-label="Parts"></section>
+  <section id="tracks" aria-label="Parts over the whole song"><div class="names"></div><div class="forms"><canvas></canvas><i class="head"></i></div></section>
+  <span id="tip" role="tooltip" hidden></span>
 </main>
-<footer id="foot">
-  <nav id="links"></nav>
-  <p id="keys"></p>
-  <p id="footnote"></p>
-  <p id="facts"></p>
-</footer>
+<details id="more"><summary>Keys, files and notes</summary>
+  <p id="keys"></p><p id="footnote"></p><p id="facts"></p><nav id="links"></nav>
+</details>
 <p id="status" role="status"></p>
 <div hidden><!-- AUDITION_AUDIO --></div>
 <!-- AUDITION_PLAYER -->

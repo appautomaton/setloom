@@ -7,6 +7,7 @@ import base64
 import importlib.util
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import mido
@@ -18,6 +19,7 @@ from setloom.audio import measure_loudness
 from setloom.audition import (
     AudioOption,
     EditionSpec,
+    GroupSpec,
     PartSpec,
     PassageSpec,
     Session,
@@ -35,6 +37,7 @@ from setloom.audition import (
     midi_notes_projection,
     prune_estimate_audio,
     spectral_lane_summary,
+    sum_recordings,
     waveform_summary,
 )
 from setloom.cli import main as cli_main
@@ -650,6 +653,122 @@ def test_deck_waveforms_separate_the_bands_and_share_one_scale(tmp_path):
     assert first[0] > 230 and first[2] < 20
     assert second[2] > 230 and second[0] < 20
     assert quiet[20:130, 0].mean() == pytest.approx(first[0] / 2, abs=4)
+
+
+def test_a_group_is_compared_with_one_stem_and_mixed_from_its_parts(tmp_path, capsys):
+    for name, amplitude, pitch in (
+        ("mix", 0.4, 220.0), ("stem", 0.3, 220.0), ("lead", 0.2, 220.0), ("pluck", 0.4, 1500.0), ("bass", 0.2, 60.0)
+    ):
+        sf.write(tmp_path / f"{name}.wav", _sine_stereo(amplitude, pitch, 1.0), 44_100)
+
+    def build(groups, without=None, also=None):
+        parts = [
+            PartSpec("bass", "Bass", stems={"b": "bass.wav"}),
+            PartSpec("lead", "Lead", stems={"b": "lead.wav"}),
+            PartSpec("pluck", "Pluck", stems={"b": "pluck.wav"}, stem_gains={"b": 0.5}),
+        ]
+        parts = [part for part in parts if part.id != without]
+        if also:
+            parts.append(PartSpec(also, also.title(), stems={"b": "lead.wav"}))
+        page = build_studio_page(
+            tmp_path,
+            title="Groups",
+            editions=[EditionSpec("a", "Reference", "mix.wav"), EditionSpec("b", "Replay", "mix.wav")],
+            parts=parts,
+            groups=groups,
+        )
+        return json.loads(page.read_text().split('type="application/json">')[1].split("</script>")[0])
+
+    data = build([
+        GroupSpec("synth", "Synth", ["lead", "pluck"], {"a": "stem.wav"}),
+        GroupSpec("low", "Low", ["bass"], {"a": "stem.wav"}),
+    ])
+    view = data["presentation"]
+    synth, low = view["groups"]
+    assert synth["options"] == {"a": "a:group:synth", "b": "b:group:synth"}
+    assert [part["id"] for part in view["parts"]] == ["lead", "pluck", "bass"]
+    assert [part["number"] for part in view["parts"]] == [1, 2, 3]
+    # A group of one part hands its stem to that part.
+    assert set(low["options"].values()) == {None}
+    assert view["parts"][2]["options"] == {"a": "a:bass", "b": "b:bass"}
+    # Both parts are in the mixture at the gains they play at: 0.2 and half of 0.4.
+    heard = _tones(tmp_path / "audition/group-synth-b.mp3", 220, 1500)
+    assert heard == pytest.approx([0.2, 0.2], abs=0.01)
+    # The stem and the mixture are drawn at one scale.
+    ours, theirs = (
+        np.frombuffer(base64.b64decode(view["partLevels"]["peaks"][f"{ed}:group:synth"]), np.uint8)
+        for ed in "ba"
+    )
+    assert np.median(theirs) / np.median(ours) == pytest.approx(0.75, abs=0.05)
+    capsys.readouterr()
+    assert cli_main(["audition", "parts", str(tmp_path), "2"]) == 0
+    said = capsys.readouterr().out
+    assert "2  Pluck  (pluck, Synth)" in said and "Lead" not in said
+    assert "Reference: stem.wav, shared by the group" in said and "Replay: pluck.wav" in said
+    assert cli_main(["audition", "parts", str(tmp_path), "9"]) == 1
+    # A number stays with its part when the groups change.
+    turned = build([GroupSpec("low", "Low", ["bass"]), GroupSpec("synth", "Synth", ["pluck", "lead"])])
+    numbers = {part["id"]: part["number"] for part in turned["presentation"]["parts"]}
+    assert numbers == {"lead": 1, "pluck": 2, "bass": 3}
+    # A part that has left keeps its number, for when it comes back.
+    fewer = build([GroupSpec("low", "Low", ["bass"])], without="pluck", also="flute")
+    assert {p["id"]: p["number"] for p in fewer["presentation"]["parts"]} == {
+        "bass": 3, "lead": 1, "flute": 4
+    }
+    again = build([])
+    assert {p["id"]: p["number"] for p in again["presentation"]["parts"]}["pluck"] == 2
+    with pytest.raises(ValueError, match="file name"):
+        build([GroupSpec("x/../../../out", "Out", ["lead", "pluck"])])
+    assert not list(tmp_path.parent.glob("out*"))
+    with pytest.raises(ValueError, match="id of its own"):
+        build([], also="lead")
+    for wrong in (["lead", "nobody"], ["lead", "lead"]):
+        with pytest.raises(ValueError, match="known parts"):
+            build([GroupSpec("synth", "Synth", wrong)])
+
+
+def _tones(path, *pitches):
+    """How loud each pitch is in the left channel of a recording, as the amplitude of its sine."""
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "2", "-ar", "44100", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    left = np.frombuffer(raw, "<f4").reshape(-1, 2)[4_410:39_690, 0]
+    time = np.arange(left.size) / 44_100
+    return [2 * abs(np.mean(left * np.exp(-2j * np.pi * hz * time))) for hz in pitches]
+
+
+def test_a_sum_keeps_the_level_of_mono_and_slow_recordings(tmp_path):
+    slow = np.arange(22_050) / 22_050
+    sf.write(tmp_path / "mono.wav", 0.2 * np.sin(2 * np.pi * 330 * slow), 22_050)
+    sf.write(tmp_path / "stereo.wav", _sine_stereo(0.3, 9000.0, 1.0), 44_100)
+    target = tmp_path / "sum.mp3"
+    with ThreadPoolExecutor(4) as pool:
+        sources = [(tmp_path / "mono.wav", 1.0), (tmp_path / "stereo.wav", 0.5)]
+        assert set(pool.map(lambda _: sum_recordings(sources, target), range(4))) == {target}
+    assert sf.info(target).channels == 2 and sf.info(target).samplerate == 44_100
+    assert _tones(target, 330, 9000) == pytest.approx([0.2, 0.15], abs=0.01)
+    assert not list(tmp_path.glob(".*"))  # nothing half-made is left behind
+
+
+def test_a_part_keeps_its_own_gain_in_a_group_of_one_and_a_rare_one_stays_visible(tmp_path):
+    rare = np.zeros((44_100 * 60, 2))
+    rare[44_100:48_510] = 0.3
+    rare[:, 0] += 1e-4
+    sf.write(tmp_path / "rare.wav", rare, 44_100)
+    page = build_studio_page(
+        tmp_path,
+        title="Rare",
+        editions=[EditionSpec("a", "Reference", "rare.wav"), EditionSpec("b", "Replay", "rare.wav")],
+        parts=[PartSpec("hit", "Hit", stems={"a": "rare.wav", "b": "rare.wav"})],
+        groups=[GroupSpec("hits", "Hits", ["hit"], {"a": "rare.wav"}, stem_gains={"a": 0.25})],
+    )
+    data = json.loads(page.read_text().split('type="application/json">')[1].split("</script>")[0])
+    gains = {option["id"]: option["gain"] for option in data["session"]["options"]}
+    assert gains["a:hit"] == 1
+    packed = data["presentation"]["partLevels"]
+    drawn = np.frombuffer(base64.b64decode(packed["peaks"]["a:hit"]), np.uint8)
+    assert drawn[packed["rate"] : packed["rate"] + 5].min() > 200 and np.median(drawn) < 5
 
 
 def test_studio_modularity_extra_css_shader_script_and_fps(tmp_path: Path) -> None:

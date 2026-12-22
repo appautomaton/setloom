@@ -151,6 +151,18 @@ def band_peaks(path: str | Path, *, rate: int = 150, decode_rate: int = 24000) -
     return padded.reshape(3, count, step).max(axis=2).T
 
 
+def level_peaks(path: str | Path, *, rate: int = 75, decode_rate: int = 12000) -> np.ndarray:
+    """Return the peak level of a recording, ``rate`` times a second, linear and not normalized."""
+    if rate < 1 or decode_rate % rate:
+        raise ValueError("decode_rate must be a multiple of rate")
+    samples = np.abs(_decode_mono(path, decode_rate))
+    step = decode_rate // rate
+    count = max(1, -(-samples.size // step))
+    padded = np.zeros(count * step, dtype=np.float32)
+    padded[: samples.size] = samples
+    return padded.reshape(count, step).max(axis=1)
+
+
 def midi_lane_summary(
     notes: Sequence[Sequence[float | int]],
     *,

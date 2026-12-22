@@ -5,20 +5,23 @@
 ## Choose the right surface
 
 1. **The Booth (`build_studio_page` / `setloom audition build`)**:
-   Supply `EditionSpec`, `PartSpec` (with `group`) and `PassageSpec` (with `section` and
-   `focus`), in Python or in `<song>/audition/studio.json`. One edition opens one deck, two
-   open the A/B table. `bpm` and `grid_origin_s` (bar 1, beat 1) draw the beat grid and set
+   Supply `EditionSpec`, `PartSpec`, `GroupSpec` and `PassageSpec` (with `section` and
+   `focus`), in Python or in `<song>/audition/studio.json`, where `groups` takes the same
+   fields. The [skill](../SKILL.md#say-which-stem-became-which-parts) explains the groups.
+   `PartSpec.group`, a plain name, still puts parts together on older pages, but gives them
+   nothing to be compared with. `bpm` and `grid_origin_s` (bar 1, beat 1) draw the beat grid and set
    the loop lengths. Keep `grid_origin_s` distinct from `midi_offset_s`, which stays `0.0`
    when `.mid` files already start at session `0.0s`. It also takes word-clock `lyrics`,
    `estimates_href`, a paused `initial_seek_s` and `downloads`.
-   The page draws both mixes at one scale in three bands (`presentation["bands"]`: blue
-   below 200 Hz, orange to 2 kHz, white above). Keys: `Space` plays, `A` moves the
-   crossfader, `1–9` press the passage pads, `L` loops, `Z` zooms, `R` slows down, and `Esc`
-   brings the full mix back. MIDI and JSON exports up to 64 KB are embedded, and lossless
+   The page draws all versions of the mix at one scale (`presentation["bands"]`), and every
+   part and group at a scale of its own that its versions share (`partLevels`). A louder
+   version therefore also looks larger. The original is white, and our parts have a colour
+   each. Keys: `Space` plays, `A` switches the version, `↑` and `↓` go from passage to
+   passage, `L` loops, `Z` zooms, `R` slows down, and `Esc` brings the full mix back. MIDI and JSON exports up to 64 KB are embedded, and lossless
    downloads are left out.
-   `preset`, `tokens`, `artwork`, `visual_shader`, `visual_fps` and `default_waveform_mode`
-   are still accepted for older songs and for custom templates. They do not change the
-   Booth.
+   `preset`, `tokens`, `artwork`, `visual_shader`, `visual_fps`, `default_waveform_mode` and
+   the `color` of parts and editions are still accepted for older songs and for custom
+   templates. They do not change the Booth.
 2. **Low-level page (`build_page` without custom HTML)**:
    Supply `Session` and optional `presentation` keys. Without `editions`, every option of
    the session becomes a version. What has no data stays hidden.
@@ -63,6 +66,7 @@ presentation = {
     "parts": [
         {
             "id": "lead",
+            "number": 1,  # on the pad; build_studio_page fills it in and keeps it between builds
             "name": "Sequenced lead",
             "role": "Synchronized upper edge and accelerating release",
             "color": "#8fb8de",

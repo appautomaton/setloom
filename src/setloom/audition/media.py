@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -365,6 +365,66 @@ def encode_mp3_preview(
         pending.replace(dst)
     finally:
         pending.unlink(missing_ok=True)
+    return dst
+
+
+def _channels(path: Path) -> int:
+    command = ["ffprobe", "-v", "error", "-select_streams", "a:0"]
+    command += ["-show_entries", "stream=channels", "-of", "csv=p=0", str(path)]
+    said = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return int(said.split()[0].strip(","))
+
+
+def sum_recordings(sources: Sequence[tuple[str | Path, float]], target: str | Path) -> Path:
+    """Play several recordings together, each at its linear gain, and write one VBR MP3.
+
+    They have to start together. The result is stereo at 44.1 kHz, whatever the sources are. It is
+    kept in the cache and made again when a source changes.
+    """
+    if not sources:
+        raise ValueError("sum_recordings needs at least one recording")
+    files = [(Path(path).resolve(strict=True), float(gain)) for path, gain in sources]
+    dst = Path(target)
+    if dst.suffix.lower() != ".mp3":
+        raise ValueError(f"sum_recordings writes MP3: {dst}")
+    stats = [(p, p.stat(), g) for p, g in files]
+    key = "|".join(f"{p}:{s.st_size}:{s.st_mtime_ns}:{g:.6f}" for p, s, g in stats)
+    name = hashlib.blake2b(f"sum-v2|{key}".encode(), digest_size=16).hexdigest()
+    cached = cache_dir() / "previews" / f"{name}.mp3"
+    mine = f".{os.getpid()}.{threading.get_ident()}.tmp"
+    if not cached.is_file():
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        pending = cached.with_suffix(f"{mine}.mp3")
+        # FFmpeg takes 3 dB off a mono recording when it turns it into stereo. Players do not.
+        wide = {True: "pan=stereo|c0=c0|c1=c0,", False: ""}
+        levels = "".join(
+            f"[{i}:a:0]{wide[_channels(p) == 1]}aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"volume={g:.6f}[a{i}];"
+            for i, (p, g) in enumerate(files)
+        )
+        inputs = "".join(f"[a{i}]" for i in range(len(files)))
+        mix = f"{levels}{inputs}amix=inputs={len(files)}:normalize=0:duration=longest"
+        command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+        for path, _ in files:
+            command += ["-i", str(path)]
+        command += ["-filter_complex", mix, "-c:a", "libmp3lame", "-q:a", "2", str(pending)]
+        try:
+            subprocess.run(command, check=True, capture_output=True)
+            pending.replace(cached)
+        finally:
+            pending.unlink(missing_ok=True)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fresh = dst.with_name(f".{dst.name}{mine}")
+    fresh.unlink(missing_ok=True)
+    try:
+        try:
+            os.link(cached, fresh)
+        except OSError:
+            shutil.copyfile(cached, fresh)
+        fresh.replace(dst)
+    finally:
+        # Renaming one link of a file over another link of it leaves both in place.
+        fresh.unlink(missing_ok=True)
     return dst
 
 

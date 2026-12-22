@@ -15,9 +15,10 @@ import hashlib
 import html
 import json
 import os
+import re
 import threading
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,9 +27,11 @@ import numpy as np
 
 from setloom.audio import cache_dir
 
-from .page import AudioOption, Session, build_page, local_file, probe_duration
+from .media import sum_recordings
+from .page import AudioOption, Session, build_page, local_file, probe_duration, read_payload
 from .projections import (
     band_peaks,
+    level_peaks,
     midi_lane_summary,
     midi_notes_projection,
     spectral_lane_summary,
@@ -36,6 +39,7 @@ from .projections import (
 
 MAX_INLINE_EXPORT_BYTES = 65_536
 BAND_RATE = 150
+PART_RATE = 75
 LOSSLESS_AUDIO_SUFFIXES = frozenset({".flac", ".wav", ".aif", ".aiff", ".alac", ".caf"})
 
 STUDIO_PRESETS: dict[str, dict[str, Any]] = {
@@ -272,7 +276,7 @@ STUDIO_PRESETS: dict[str, dict[str, Any]] = {
 
 @dataclass(frozen=True)
 class EditionSpec:
-    """One full-mix version of the song. One opens a single deck, two open the A/B table."""
+    """One full-mix version of the song. With two, the page compares them."""
 
     id: str
     label: str
@@ -301,6 +305,25 @@ class PartSpec:
     change: str | None = None
     unavailable_label: str = "Unavailable"
     group: str | None = None
+
+
+@dataclass(frozen=True)
+class GroupSpec:
+    """Parts that belong together, and what they are compared with.
+
+    Separation often gives one stem for what we play as several parts. Name that stem in ``stems``
+    under the reference edition and list the parts that rebuild it. They are then compared as a
+    whole: the stem against our parts playing together, which the builder mixes when ``stems`` has
+    no recording for an edition and every part has one. A group without parts shows a stem that
+    nobody has rebuilt yet. The id becomes part of a file name.
+    """
+
+    id: str
+    name: str
+    parts: tuple[str, ...] | list[str] = ()
+    stems: dict[str, str | None] = field(default_factory=dict)
+    stem_gains: dict[str, float] = field(default_factory=dict)
+    role: str = ""
 
 
 @dataclass(frozen=True)
@@ -465,6 +488,27 @@ def _normalize_lyrics(lyrics: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
     return out
 
 
+def _part_numbers(page: Path, ids: Sequence[str]) -> dict[str, int]:
+    """Number the parts from 1, and keep the numbers that earlier builds of the page gave out.
+
+    A listener says "number 12" in one round and again in the next, so a new part takes the next
+    free number wherever it stands, and the number of a part that has left is not given away.
+    """
+    known: dict[str, int] = {}
+    if page.is_file():
+        try:
+            before = read_payload(page)["presentation"].get("partNumbers") or {}
+            known = {str(part_id): int(number) for part_id, number in before.items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            known = {}
+    free = max(known.values(), default=0) + 1
+    for part_id in ids:
+        if part_id not in known:
+            known[part_id] = free
+            free += 1
+    return known
+
+
 def build_studio_page(
     root: Path | str,
     *,
@@ -472,6 +516,7 @@ def build_studio_page(
     editions: tuple[EditionSpec, ...] | list[EditionSpec],
     parts: tuple[PartSpec, ...] | list[PartSpec] = (),
     passages: tuple[PassageSpec, ...] | list[PassageSpec] = (),
+    groups: tuple[GroupSpec, ...] | list[GroupSpec] = (),
     default_edition: str | None = None,
     bpm: float | None = None,
     grid_origin_s: float = 0.0,
@@ -524,6 +569,54 @@ def build_studio_page(
 
     primary_mix_file = local_file(root_path, primary_ed.mix_path)
     resolved_duration = float(duration_s) if duration_s is not None else probe_duration(primary_mix_file)
+
+    by_id = {part.id: part for part in parts}
+    grouped = [part_id for group in groups for part_id in group.parts]
+    for kind, ids in (("part", [part.id for part in parts]), ("group", [g.id for g in groups])):
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"Every {kind} needs an id of its own: {ids}")
+    unknown = [part_id for part_id in grouped if part_id not in by_id]
+    if unknown or len(set(grouped)) != len(grouped):
+        raise ValueError(f"Every group needs known parts, each in one group only: {unknown}")
+    joined: list[GroupSpec] = []
+    for group in groups:
+        names = {part_id: replace(by_id[part_id], group=group.name) for part_id in group.parts}
+        if len(names) == 1:
+            # One stem rebuilt by one part: they are compared directly.
+            (only,) = names.values()
+            own = {key: path for key, path in only.stems.items() if path}
+            own_gains = {key: only.stem_gains.get(key, 1.0) for key in own}
+            names = {
+                only.id: replace(
+                    only,
+                    stems={**group.stems, **own},
+                    stem_gains={**group.stem_gains, **own_gains},
+                )
+            }
+            group = replace(group, stems={})
+        elif names:
+            stems, gains = dict(group.stems), dict(group.stem_gains)
+            for ed in editions_list:
+                played = [p for p in names.values() if p.stems.get(ed.id)]
+                if stems.get(ed.id) or len(played) < len(names) or not played:
+                    continue
+                name = f"group-{group.id}-{ed.id}"
+                if not re.fullmatch(r"[\w-][\w. -]*", name):
+                    raise ValueError(f"The id of a group becomes a file name: {group.id!r}")
+                stems[ed.id] = f"audition/{name}.mp3"
+                gains[ed.id] = 1.0
+                sum_recordings(
+                    [
+                        (local_file(root_path, p.stems[ed.id]), p.stem_gains.get(ed.id, 1.0))
+                        for p in played
+                    ],
+                    root_path / stems[ed.id],
+                )
+            group = replace(group, stems=stems, stem_gains=gains)
+        by_id.update(names)
+        joined.append(group)
+    rest = [part.id for part in parts if part.id not in set(grouped)]
+    parts = [by_id[part_id] for part_id in [*grouped, *rest]]
 
     options: list[AudioOption] = []
     editions_ui: list[dict] = []
@@ -581,22 +674,85 @@ def build_studio_page(
             ed_entry["spectral"] = _cached_spectral(mix_file, stem_points)
         editions_ui.append(ed_entry)
 
-    # The two decks are drawn at one scale, so a louder band in one of them also looks larger.
+    def _measured(measure: Any, path: Path, rate: int) -> np.ndarray:
+        try:
+            st = path.stat()
+            key = f"{measure.__name__}-v1|{path.resolve()}|{st.st_size}|{st.st_mtime_ns}|{rate}"
+            name = hashlib.blake2b(key.encode(), digest_size=16).hexdigest()
+            stored = cache_dir() / "projections" / f"{name}.npy"
+            if stored.is_file():
+                return np.load(stored)
+            values = measure(path, rate=rate)
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            pending = stored.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            with pending.open("wb") as file:
+                np.save(file, values)
+            pending.replace(stored)
+            return values
+        except (OSError, ValueError):
+            return measure(path, rate=rate)
+
+    def _packed(values: np.ndarray, scale: Any) -> str:
+        shares = np.clip(values / np.maximum(scale, 1e-6), 0, 1)
+        return base64.b64encode(np.round(255 * shares).astype(np.uint8).tobytes()).decode("ascii")
+
+    # The versions are drawn at one scale, so a louder band in one of them also looks larger.
     peaks = {
-        e.option_id or f"{e.id}:full": band_peaks(local_file(root_path, e.mix_path), rate=BAND_RATE)
+        e.option_id or f"{e.id}:full": _measured(
+            band_peaks, local_file(root_path, e.mix_path), BAND_RATE
+        )
         * e.gain
         for e in editions_list
     }
     scale = np.max([np.percentile(p, 99.5, axis=0) for p in peaks.values()], axis=0)
-    bands = {
-        option: base64.b64encode(
-            np.round(255 * np.clip(p / np.maximum(scale, 1e-6), 0, 1)).astype(np.uint8).tobytes()
-        ).decode("ascii")
-        for option, p in peaks.items()
-    }
+    bands = {option: _packed(p, scale) for option, p in peaks.items()}
+
+    # So is every part and every group, at a scale of its own: a quiet one fills the picture when
+    # it plays alone.
+    part_levels: dict[str, str] = {}
+    compared = [(part.id, part.stems, part.stem_gains) for part in parts]
+    compared += [(f"group:{g.id}", g.stems, g.stem_gains) for g in joined]
+    for key, stems, gains in compared:
+        levels = {
+            f"{ed.id}:{key}": _measured(
+                level_peaks, local_file(root_path, stems[ed.id]), PART_RATE
+            )
+            * float(gains.get(ed.id, 1.0))
+            for ed in editions_list
+            if stems.get(ed.id)
+        }
+        if levels:
+            # A part that plays only once in a song has a percentile of silence, so its peak counts
+            # too. Below -60 dBFS there is nothing to see.
+            loudest = max(
+                max(float(np.percentile(v, 99.8)), 0.5 * float(v.max()), 1e-3)
+                for v in levels.values()
+            )
+            part_levels.update({option: _packed(v, loudest) for option, v in levels.items()})
+
+    groups_ui = []
+    for group in joined:
+        group_options: dict[str, str | None] = {}
+        for ed in editions_list:
+            path = group.stems.get(ed.id)
+            group_options[ed.id] = f"{ed.id}:group:{group.id}" if path else None
+            if path:
+                gain = float(group.stem_gains.get(ed.id, 1.0))
+                label = f"{ed.label} · {group.name}"
+                options.append(AudioOption(group_options[ed.id], label, path, gain=gain))
+        groups_ui.append(
+            {
+                "id": group.id,
+                "name": group.name,
+                "role": group.role,
+                "parts": list(group.parts),
+                "options": group_options,
+            }
+        )
 
     default_opt_id = next(e["mixOption"] for e in editions_ui if e["id"] == primary_ed_id)
 
+    numbers = _part_numbers(root_path / "index.html", [part.id for part in parts])
     parts_ui: list[dict] = []
     score_parts: list[dict] = []
     exports: list[str] = []
@@ -640,6 +796,7 @@ def build_studio_page(
 
         ui_entry: dict[str, Any] = {
             "id": part.id,
+            "number": numbers[part.id],
             "name": part.name,
             "role": part.role,
             "color": part.color,
@@ -694,6 +851,7 @@ def build_studio_page(
         "duration_seconds": resolved_duration,
         "spectralWaveforms": spec_waveforms,
         "bands": {"rate": BAND_RATE, "peaks": bands},
+        "partLevels": {"rate": PART_RATE, "peaks": part_levels},
         "editions": editions_ui,
         "defaultTheme": resolved_theme,
         "visualFps": max(1, min(60, int(visual_fps))),
@@ -720,6 +878,9 @@ def build_studio_page(
         presentation["grid_origin_seconds"] = float(grid_origin_s)
     if parts_ui:
         presentation["parts"] = parts_ui
+        presentation["partNumbers"] = numbers
+    if groups_ui:
+        presentation["groups"] = groups_ui
     if passages_ui:
         presentation["passages"] = passages_ui
     if lyrics:
@@ -803,6 +964,17 @@ def build_studio_from_spec(spec_path: Path | str, *, root: Path | str | None = N
         )
         for p in raw.get("parts", ())
     ]
+    groups = [
+        GroupSpec(
+            id=g["id"],
+            name=g["name"],
+            parts=tuple(g.get("parts", ())),
+            stems=dict(g.get("stems", {})),
+            stem_gains={k: float(v) for k, v in g.get("stem_gains", {}).items()},
+            role=g.get("role", ""),
+        )
+        for g in raw.get("groups", ())
+    ]
     passages = [
         PassageSpec(
             id=ps["id"],
@@ -834,6 +1006,7 @@ def build_studio_from_spec(spec_path: Path | str, *, root: Path | str | None = N
         editions=editions,
         parts=parts,
         passages=passages,
+        groups=groups,
         default_edition=raw.get("default_edition"),
         bpm=raw.get("bpm"),
         grid_origin_s=float(raw.get("grid_origin_seconds", 0.0)),

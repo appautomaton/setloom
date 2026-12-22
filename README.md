@@ -34,7 +34,7 @@ transcription with `uv sync --group anatomy --group transcription`. See
 | Query pitch and onset evidence | `setloom transcribe` uses Basic Pitch for pitch contours or `--engine muscriptor` for instrument-specific notes. |
 | Separate reference audio | [`setloom separate`](docs/tooling.md#separation-and-transcription) writes MP3 by default. Use `--stems` for specific parts, `--triage` to screen estimates before export or `--format wav` for float32 audio. |
 | Edit and perform music | Editable MIDI, [headless Surge XT](docs/tooling.md#the-stack), SuperCollider and DAW instruments. |
-| Review a song | Setloom Booth, built with [`setloom audition`](docs/audition.md), is a DJ table in the browser. Your own song plays on one deck, and a reconstruction runs in step with its reference on two. |
+| Review a song | Setloom Booth, built with [`setloom audition`](docs/audition.md), is a page laid out like a DJ controller, with a pad for every part. It plays your own song, or compares a reconstruction with its reference, stem by stem. |
 | Publish a song | Setloom Show, the [`page` command](packages/setloom/README.md#make-a-page-for-a-song) of the npm package, makes a web page whose picture moves with the song's own notes. |
 | Play a requested file | `setloom play`; honor the user's playback preference. |
 

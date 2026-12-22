@@ -22,5 +22,5 @@ Transcribe a recording into playable multi-track MIDI, expressive controls, and 
 - [Phase 1: Clock, `53stem` residual inventory, and raw decoding](references/gate0-score-and-layers.md): long-span clock fitting, residual spectral coverage check, outward Sound Inventory, acoustic-head bleed screening, and dual-model raw MIDI decoding (`MuScriptor` plus `Basic Pitch`).
 - [Phase 2 and delivery: Vertical section lock, real instruments, and verification](references/gate1-instruments-and-audit.md): building `0:00` and core sections vertically with real `Surge XT` patches, studio kits, and convolution space, avoiding stem-comb traps, checking attacks and fitted numbers, expanding to the full arrangement, and verifying the served audition room.
 - [Vocal reconstruction](../setloom-vocal-reconstruction/SKILL.md): sung phrasing, diction, formant fidelity, and vocal space.
-- [The Booth](../setloom-booth/SKILL.md): the page for comparing the replay with its reference.
+- [The Booth](../setloom-booth/SKILL.md): the page for comparing the replay with its reference. While transcribing, write down which stem each part came from, because the Booth compares them by that.
 - [DAW control](../../../docs/daw-control.md): current Live/Logic bridge capabilities and offline export paths.

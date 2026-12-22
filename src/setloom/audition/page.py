@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import re
 import math
 import subprocess
 import tempfile
@@ -107,6 +108,18 @@ class LocalPage(HTMLParser):
                     continue  # Optional research links are not runtime dependencies.
                 raise ValueError(f"External page dependency: {value}")
             local_file(self.root, unquote(url.path))
+
+
+def read_payload(page: str | Path) -> dict:
+    """Return the session and presentation data that an assembled page carries."""
+    match = re.search(
+        r'<script id="setloom-audition-data" type="application/json">(.*?)</script>',
+        Path(page).read_text(encoding="utf-8"),
+        flags=re.S,
+    )
+    if match is None:
+        raise ValueError("missing #setloom-audition-data JSON payload")
+    return json.loads(match.group(1))
 
 
 def build_page(

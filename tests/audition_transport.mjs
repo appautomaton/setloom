@@ -352,54 +352,127 @@ test('bindKeyboard keeps single-key shortcuts active when a button has focus', (
   transport.destroy();
 });
 
-test('the Booth switches versions in place while playing and brings the full mix back after a solo', async () => {
-  const {transport, media, context, raf} = setup();
+// The page of the Booth on a document that is just large enough for it. `fire` sends an event to an element.
+function booth(presentation) {
+  const {transport, media, context, raf, pageEvents} = setup();
   const elements = new Map(), paint = new Proxy({}, {get: () => () => {}, set: () => true});
   const element = () => ({
-    children: [], dataset: {}, style: {setProperty() {}}, clientWidth: 900, offsetWidth: 60, hidden: false,
-    classList: {toggle() {}}, append(...kids) { this.children.push(...kids); }, replaceChildren(...kids) { this.children = kids; }, remove() {}, querySelector: () => element(),
-    setAttribute(name, value) { this[name] = value; }, addEventListener() {}, querySelectorAll() { return this.children; },
-    getBoundingClientRect: () => ({left: 0, width: 900, height: 90}), getContext: () => paint,
+    children: [], dataset: {}, style: {setProperty() {}}, clientWidth: 900, offsetWidth: 60, hidden: false, on: new Map(), inside: new Map(),
+    classList: {toggle() {}}, append(...kids) { this.children.push(...kids); }, replaceChildren(...kids) { this.children = kids; }, remove() {}, setPointerCapture() {},
+    querySelector(what) { if (!this.inside.has(what)) this.inside.set(what, element()); return this.inside.get(what); }, querySelectorAll: () => [], get lastChild() { return this.children.at(-1); },
+    setAttribute(name, value) { this[name] = value; }, addEventListener(type, listener) { this.on.set(type, listener); },
+    getBoundingClientRect: () => ({left: 0, top: 0, width: 900, height: 90}), getContext: () => paint,
   });
   const byId = id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
-  context.document = {getElementById: byId, createElement: element, createElementNS: element, querySelectorAll: () => [], addEventListener() {}};
+  context.document = {getElementById: byId, createElement: element, querySelectorAll: () => [], addEventListener() {}};
   context.ResizeObserver = class { observe() {} };
+  context.getComputedStyle = () => ({columnGap: '8px', paddingLeft: '20px', paddingRight: '20px', fontSize: '16px'}); context.innerHeight = 800;
   context.performance ??= performance;
   context.SetloomAudition.Transport = class { constructor() { return transport; } };
-  byId('setloom-audition-data').textContent = JSON.stringify({
-    session: {options: [...transport.options.values()]},
-    presentation: {
-      passages: [{name: 'Call', start: 6, end: 8}, {name: 'Answer', start: 11, end: 13}],
-      editions: [{id: 'a', label: 'Reference', mixOption: 'one'}, {id: 'b', label: 'Replay', mixOption: 'two'}],
-      parts: [{id: 'lead', name: 'Lead', options: {a: null, b: 'excerpt'}}],
-    },
-  });
+  const editions = [{id: 'a', label: 'Reference', mixOption: 'one'}, {id: 'b', label: 'Replay', mixOption: 'two'}];
+  byId('setloom-audition-data').textContent = JSON.stringify({session: {options: [...transport.options.values()]}, presentation: {editions, ...presentation}});
   vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
-  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const settle = () => new Promise(resolve => setImmediate(resolve)), fire = (target, type, event = {}) => target.on.get(type)?.({type, button: 0, pointerId: 1, clientX: 450, clientY: 80, ...event});
+  const click = async button => { button.onclick(); await settle(); };
+  return {transport, media, raf, pageEvents, byId, fire, click, settle, editions: byId('editions').children, banks: byId('pads').children};
+}
+const lit = button => button['aria-pressed'] === 'true';
+
+test('the Booth switches versions in place while playing and brings the full mix back after a solo', async () => {
+  const {transport, media, raf, byId, click, editions: [reference, replay], banks} = booth({
+    passages: [{name: 'Call', start: 6, end: 8}, {name: 'Answer', start: 11, end: 13}],
+    parts: [{id: 'lead', name: 'Lead', options: {a: null, b: 'excerpt'}}],
+  });
   await transport.play();
   media[0].currentTime = 7.25;
   for (const [id, frame] of [...raf]) { raf.delete(id); frame(performance.now()); }
   assert.equal(byId('now-name').textContent, 'Call');
-  const [reference, replay] = byId('editions').children, lead = byId('names').children[0].children.at(-1);
+  const lead = banks[0].children[0];
   for (const [button, option] of [[replay, 'two'], [reference, 'one'], [replay, 'two']]) {
-    button.onclick(); await settle();
+    await click(button);
     assert.equal(transport.state().option, option);
     assert.equal(transport.state().playing, true);
     assert.equal(transport.now(), 7.25);
-    assert.equal(button['aria-pressed'], 'true');
+    assert.equal(lit(button), true);
   }
   // Only the replay has the lead alone. From the reference it is played there, and the full mix comes back on the reference.
-  reference.onclick(); await settle();
-  lead.onclick(); await settle();
+  await click(reference);
+  await click(lead);
   assert.equal(transport.state().option, 'excerpt');
   assert.equal(byId('now-name').textContent, 'Lead');
-  assert.match(byId('now-text').textContent, /Reference has no recording of it alone/);
+  assert.equal(reference.children.at(-1).textContent, 'Not here');
   assert.equal(reference.disabled, true);
-  lead.onclick(); await settle();
+  await click(lead);
   assert.equal(transport.state().option, 'one');
-  replay.onclick(); await settle();
+  await click(replay);
   byId('loop').onclick();   // Without a tempo the loop is the passage, here the last one before this moment.
   assert.deepEqual({...transport.state().loop}, {start: 11, end: 13});
+  transport.destroy();
+});
+
+test('one part of a group is held against the stem that the original has for the whole group', async () => {
+  // The group shares its id with one of its parts, as songs do.
+  const {transport, byId, click, editions: [reference, replay], banks} = booth({
+    parts: [{id: 'lead', name: 'Lead', options: {a: null, b: 'excerpt'}}, {id: 'pluck', name: 'Pluck', options: {a: null, b: 'excerpt'}}],
+    groups: [{id: 'lead', name: 'Synth', parts: ['lead', 'pluck'], options: {a: 'one', b: 'two'}}],
+  });
+  const [head, lead] = banks[0].children, [stem, ours] = head.children;
+  await click(replay);
+  await click(lead);
+  assert.equal(transport.state().option, 'excerpt');
+  assert.equal(reference.children.at(-1).textContent, 'Whole Synth stem');
+  await click(reference);
+  assert.equal(transport.state().option, 'one');
+  assert.equal(byId('now-name').textContent, 'Lead');
+  assert.deepEqual([stem, ours, lead].map(lit), [true, false, true]);
+  await click(stem);   // The same recording, now chosen as the stem and no longer as the answer to the lead.
+  assert.equal(transport.state().option, 'one');
+  assert.equal(byId('now-name').textContent, 'Synth');
+  assert.deepEqual([stem, ours, lead].map(lit), [true, false, false]);
+  await click(ours);
+  assert.equal(transport.state().option, 'two');
+  assert.equal(byId('now-name').textContent, 'Synth');
+  assert.deepEqual([stem, ours, lead].map(lit), [false, true, false]);
+  await click(stem);
+  assert.equal(transport.state().option, 'one');
+  await click(byId('all'));
+  assert.equal(byId('all').hidden, true);
+  assert.equal(transport.state().option, 'one');
+  transport.destroy();
+});
+
+test('a group of one part and that part are the same thing on the pads', async () => {
+  const {transport, byId, click, editions: [reference], banks} = booth({
+    parts: [{id: 'ticks', name: 'Fine ticks', number: 15, options: {a: 'one', b: 'excerpt'}}],
+    groups: [{id: 'ticks', name: 'Ticks', parts: ['ticks'], options: {a: null, b: null}}],
+  });
+  const [head, pad] = banks[0].children, [stem, ours] = head.children, row = byId('tracks').querySelector('.names').children[0].children[0];
+  await click(pad);
+  assert.equal(transport.state().option, 'excerpt');
+  assert.deepEqual([stem, ours, pad, row].map(lit), [false, true, true, true]);
+  await click(reference);
+  assert.equal(transport.state().option, 'one');
+  assert.deepEqual([stem, ours, pad, row].map(lit), [true, false, false, true]);
+  await click(ours);
+  assert.equal(transport.state().option, 'excerpt');
+  assert.equal(byId('now-number').textContent, 15);
+  await click(pad);
+  assert.equal(byId('all').hidden, true);
+  transport.destroy();
+});
+
+test('scrolling a touch screen over the Booth changes neither the version nor the position', async () => {
+  const {transport, byId, fire, settle} = booth({parts: [{id: 'lead', name: 'Lead', options: {b: 'excerpt'}}]});
+  transport.seek(30);
+  const tape = byId('tape'), rows = byId('tracks').querySelector('canvas');
+  fire(tape, 'pointerdown'); fire(tape, 'pointermove', {clientY: 20}); fire(tape, 'pointercancel', {clientY: 80}); await settle();
+  assert.equal(transport.state().option, 'one');
+  fire(tape, 'pointerdown'); fire(tape, 'pointerup'); await settle();
+  assert.equal(transport.state().option, 'two');
+  fire(rows, 'pointerdown', {clientX: 810}); fire(rows, 'pointercancel', {clientX: 810});
+  assert.equal(transport.now(), 30);
+  fire(rows, 'click', {clientX: 450});
+  assert.notEqual(transport.now(), 30);
   transport.destroy();
 });
 

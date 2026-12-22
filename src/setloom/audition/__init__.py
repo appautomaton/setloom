@@ -14,6 +14,7 @@ from .media import (
     encode_previews_parallel,
     matched_preview_gains,
     prune_estimate_audio,
+    sum_recordings,
 )
 from .page import AudioOption, Session, build_page
 from .projections import (
@@ -25,6 +26,7 @@ from .projections import (
 from .studio import (
     STUDIO_PRESETS,
     EditionSpec,
+    GroupSpec,
     PassageSpec,
     PartSpec,
     build_studio_from_spec,
@@ -36,6 +38,7 @@ __all__ = [
     "STUDIO_PRESETS",
     "AudioOption",
     "EditionSpec",
+    "GroupSpec",
     "PartSpec",
     "PassageSpec",
     "Session",
@@ -57,6 +60,7 @@ __all__ = [
     "midi_notes_projection",
     "prune_estimate_audio",
     "spectral_lane_summary",
+    "sum_recordings",
     "waveform_summary",
     "write_redirect_page",
 ]
