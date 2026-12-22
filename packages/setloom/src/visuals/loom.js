@@ -274,7 +274,8 @@ void main() {
 
     // Every shader this picture has used stays, so a song can go back and forth between looks. The browser compiles one while the
     // picture goes on. Only the first question about it has to wait, so ask for it early with `prepare`, and a cut is on time.
-    const programs = new Map();
+    const programs = new Map(), patient = gl.getExtension('KHR_parallel_shader_compile');
+    let waiting = [], points = {};
     function start(source) {
       if (programs.has(source)) return programs.get(source);
       const p = gl.createProgram(), shaders = [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, COMMON + source]].map(([type, text]) => {
@@ -289,7 +290,31 @@ void main() {
       return programs.get(source);
     }
     function prepare({ingredient}, numbers) {
-      if (!gl.isContextLost()) for (const {glsl, when} of ingredient.passes) if (!when || when(numbers)) start(glsl);
+      if (!gl.isContextLost()) for (const {glsl, when, precise} of ingredient.passes) if (!when || when(numbers)) waiting.push({made: start(glsl), precise});
+    }
+    // The graphics card finishes a shader only when it draws for the first time, which can hold the picture up for a tenth of a
+    // second. `warm` has one of those that wait draw a single point out of sight. It returns true while there are more.
+    function warm() {
+      while (waiting[0]?.made.drawn) waiting.shift();
+      if (gl.isContextLost() || !waiting.length) return false;
+      const {made, precise} = waiting[0], {p} = made, format = precise ? 'RGBA32F' : 'RGBA16F';
+      if (patient && !gl.getProgramParameter(p, patient.COMPLETION_STATUS_KHR)) return true;
+      waiting.shift();
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return waiting.length > 0;   // `draw` says what is wrong with it, if it is ever needed.
+      if (!points[format]) {
+        points[format] = gl.createFramebuffer();
+        const tex = texture(gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl[format], 1, 1, 0, gl.RGBA, precise ? gl.FLOAT : gl.HALF_FLOAT, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, points[format]);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, points[format]);
+      gl.useProgram(p);
+      gl.viewport(0, 0, 1, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, nothing);   // Every sampler reads from here until it is told otherwise.
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return made.drawn = true;
     }
     function program(name, source) {
       const made = start(source), {p, shaders} = made;
@@ -327,6 +352,8 @@ void main() {
       lens = undefined;
       passes = [];
       programs.clear();
+      waiting = [];
+      points = {};
       if (recipe) use(recipe);
     }
     furnish();
@@ -408,6 +435,7 @@ void main() {
       const {toLab, toLinear} = global.Loom.color, {colors, ring, sky, sun, ink, rich, lens: tint} = extra.tone || tone(recipe, 'song', t);
       const arrays = {uPal: colors.flatMap(toLinear), uHue: ring.flatMap(toLab), uSky: sky.flatMap(toLinear), uSun: sun.flatMap(toLinear), uInk: ink.flatMap(toLinear)};
       const run = (prog, inputs, w, h, extra) => {
+        prog.drawn = true;
         gl.useProgram(prog.p);
         gl.viewport(0, 0, w, h);
         let unit = 0;
@@ -449,7 +477,7 @@ void main() {
       run(lens, [['image', passes[passes.length - 1].tex]], width, height, Object.entries(optics));
     }
 
-    return {gl, sound, use, prepare, draw};
+    return {gl, sound, use, prepare, warm, draw};
   }
 
   // A recipe needs `groups`: which parts are the low end, which are the lead voice and, if there is one, the air above.

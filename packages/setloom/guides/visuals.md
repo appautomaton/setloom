@@ -128,7 +128,8 @@ stage.follow(player.transport);
 ```
 
 `follow` takes anything whose `state()` returns `{position, playing}`. It draws at most 30 times a second, and nothing
-while the picture stands still. On a busy machine it gives up resolution before motion. For someone who asked for less
+while the picture stands still. On a busy machine it gives up resolution before motion. In the first seconds it also
+makes ready every look the song comes to later, so a cut or a jump doesn't stutter. For someone who asked for less
 motion, the picture holds still and moves on every few seconds, or when they seek or pause.
 
 A new stage plays the recipe as it was written. `stage.set({ look: 'ink' })` changes what it is made of. Name a `form`,

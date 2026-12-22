@@ -1015,8 +1015,8 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
   const shaders = [];
   // Just enough of WebGL to count finished pictures. The last thing each one does is draw to the screen.
   const gl = new Proxy({
-    getExtension: () => ({loseContext() {}}), getShaderParameter: () => true, isContextLost: () => false,
-    getProgramParameter: (_, what) => what === 'LINK_STATUS' ? true : 0,
+    getExtension: () => ({loseContext() {}, COMPLETION_STATUS_KHR: 'COMPLETED'}), getShaderParameter: () => true, isContextLost: () => false,
+    getProgramParameter: (_, what) => what === 'LINK_STATUS' || what === 'COMPLETED' ? true : 0,
     bindFramebuffer: (_, target) => { if (target === null) frames++; },
     shaderSource: (_, text) => shaders.push(text),
   }, {get: (own, key) => own[key] ?? (/^[A-Z0-9_]+$/.test(key) ? key : () => ({}))});
@@ -1038,6 +1038,8 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
     // The screen offers 120 frames a second.
     const run = seconds => { const before = frames; for (let i = 0; i < seconds * 120; i++) { now += 1000 / 120; if (player.playing) player.position += 1 / 120; const due = [...raf.values()]; raf.clear(); due.forEach(fn => fn(now)); } return frames - before; };
 
+    // Only the last scene of this song has a backdrop that is a scene.
+    recipe.forms = recipe.forms.map((cue, i, {length}) => ({...cue, behind: i === length - 1 ? 'mountains' : undefined}));
     const stage = createStage(box, score, recipe);
     stage.set({look: 'silk'}, true);
     stage.follow({state: () => ({...player})});
@@ -1062,10 +1064,12 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
     stage.view.dispatch('webglcontextrestored');
     assert.equal(run(1), 1, 'and a graphics card that comes back');
 
-    // A scene costs nothing until someone asks for it, and two looks share the work it has done.
+    // What the song comes to later is made ready while it is paused. Any other scene costs nothing until someone asks for it, and
+    // two looks share the work it has done.
     const {scenes} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
     for (const [name, {glsl}] of Object.entries(scenes)) {
       const made = () => shaders.filter(text => text.endsWith(glsl)).length;
+      if (name === 'mountains') { assert.ok(made() > 0, 'a scene at the end of the song is not ready'); continue; }
       assert.equal(made(), 0);
       stage.set({look: 'silk', form: 'coupe', behind: name}, true);
       assert.equal(run(1), 1);

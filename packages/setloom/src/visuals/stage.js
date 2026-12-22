@@ -26,7 +26,7 @@
       if (cue.look) known('look', cue.look, looks);
       if (cue.palette) wearable(cue.palette);
     }
-    let look, pinned = null, ahead = null, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
+    let look, pinned = null, ahead = null, coming = 0, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
     view.addEventListener('webglcontextrestored', () => { stale = true; });
 
     function dress(next, gently) {
@@ -79,7 +79,9 @@
     function prepare(t) {
       const next = !picked && recipe.forms?.[t < recipe.forms[0].at ? 0 : Loom.figures.cueAt(recipe.forms, t) + 1];
       if (!next || next === ahead) return;
-      ahead = next;
+      ready(ahead = next);
+    }
+    function ready(next) {
       const key = pinned ?? Loom.figures.lookAt(recipe, next.at), needs = Loom.materials[key] ? Loom.recipeFor(recipe, key) : recipe;
       if (needs) loom.prepare(needs, Loom.scenery.amounts(Loom.scenes[next.behind] ? [{scene: next.behind}] : [], {flow: 0}));
     }
@@ -94,7 +96,7 @@
     function set(next, instant = false) {
       stale = true;
       if (instant) drawn = false;
-      if ('look' in next) { dress(next.look ?? Loom.figures.lookAt(recipe, last), true); pinned = next.look ?? null; ahead = null; }
+      if ('look' in next) { dress(next.look ?? Loom.figures.lookAt(recipe, last), true); pinned = next.look ?? null; ahead = null; coming = 0; }
       if ('palette' in next && next.palette !== palette) {
         wearable(next.palette);
         tint = instant ? null : {from: palette, began: performance.now()};
@@ -139,6 +141,8 @@
         frame = requestAnimationFrame(step);
         if (now < due - 2) return;
         due = Math.max(due + 1000 / fps, now);
+        // What the song needs later is made ready one shader at a time, so that a jump is as smooth as a cut.
+        if (drawn && !loom.warm() && !picked && coming < (recipe.forms?.length || 0)) ready(recipe.forms[coming++]);
         const {position, playing} = transport.state(), room = `${box.clientWidth}x${box.clientHeight}`;
         if (!box.clientWidth || !box.clientHeight || position === shown && room === size && !stage.changing()) return;
         // For someone who asked for less motion the picture holds still, and moves on when they seek or pause.

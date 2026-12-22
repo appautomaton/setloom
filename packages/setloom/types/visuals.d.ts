@@ -336,6 +336,8 @@ export function createLoom(canvas: HTMLCanvasElement, score: Score): {
   use(recipe: object): void;
   /** Has the shaders for a recipe compiled while the picture goes on. */
   prepare(recipe: object, numbers: Record<string, unknown>): void;
+  /** Has one of them draw a point out of sight, so that its first picture is on time. Returns true while others wait. */
+  warm(): boolean;
   draw(seconds: number, width?: number, height?: number, extra?: Record<string, unknown>): void;
 };
 export function createFigureLayer(svg: SVGSVGElement): {
