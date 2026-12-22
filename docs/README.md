@@ -10,7 +10,7 @@ Routing index. Skills hold task playbooks and musical craft, while `docs/` holds
 | Reconstruct sung, spoken or electronic vocals | [setloom-vocal-reconstruction](../.agents/skills/setloom-vocal-reconstruction/SKILL.md) |
 | Compose or revise electronic arrangement and sound design | [setloom-expressive-arrangement](../.agents/skills/setloom-expressive-arrangement/SKILL.md) |
 | Build or stage a local HTML listening room | [setloom-audition](../.agents/skills/setloom-audition/SKILL.md) / [audition.md](audition.md) |
-| Give a song a picture that moves with its notes, or add a form, look or palette | [Visuals guide](../packages/setloom/examples/visuals/README.md) |
+| Give a song a picture that moves with its notes, or add a form, look or palette | [Visuals guide](../packages/setloom/guides/visuals.md) |
 | CLI options, Python DSP/MLX APIs, units and storage hygiene | [tooling.md](tooling.md) |
 | Working stages (`tmp/`, `local/`, `music/`) and promotion | [workflow.md](workflow.md) |
 | Ableton Live MCP and Logic Pro control boundaries | [daw-control.md](daw-control.md) |

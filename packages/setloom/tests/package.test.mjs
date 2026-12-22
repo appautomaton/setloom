@@ -2,6 +2,7 @@
 // Focused verification for @appautomaton/setloom: ESM zero-global imports,
 // classic browser bundle, scoped CSS, accessible mountPlayer lifecycle, and package metadata.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import test from 'node:test';
@@ -915,7 +916,7 @@ test('makeScore reads notes and measured levels, and says what is wrong with a s
 });
 
 test('every form draws in every part of the study, and the same second gives the same drawing', async () => {
-  const catalog = path.join(PKG_DIR, 'examples', 'visuals', 'catalog.mjs');
+  const catalog = path.join(PKG_DIR, 'bin', 'catalog.mjs');
   const checked = spawnSync(process.execPath, [catalog, '--check'], {encoding: 'utf8'});
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 
@@ -1066,16 +1067,87 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
   }
 });
 
+// A small MIDI file: a track with the title and two tempos, a melody that gives its status byte only once, and a drum.
+const MIDI = Buffer.concat([[0, 1, 0, 3, 0, 96]].map(head => Buffer.concat([Buffer.from('MThd'), Buffer.from([0, 0, 0, 6]), Buffer.from(head)])).concat([
+  [0, 0xff, 3, 4, ...Buffer.from('Poem'), 0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, 0x83, 0, 0xff, 0x51, 3, 0x0f, 0x42, 0x40, 0, 0xff, 0x2f, 0],   // 120 BPM for four beats, then 60.
+  [0, 0xff, 3, 4, ...Buffer.from('Lead'), 0, 0x90, 72, 90, 96, 72, 0, 0, 76, 80, 0x82, 0x20, 76, 0, 96, 79, 70, 96, 79, 0, 0, 0xff, 0x2f, 0],
+  [0, 0xff, 3, 4, ...Buffer.from('Kick'), 0, 0x99, 36, 100, 48, 0x89, 36, 0, 0x87, 0x10, 0x99, 36, 100, 48, 0x89, 36, 0, 0, 0xff, 0x2f, 0],
+].map(track => Buffer.concat([Buffer.from('MTrk'), Buffer.from([0, 0, 0, track.length]), Buffer.from(track)]))));
+
+test('a MIDI file becomes a score and a recipe that is ready to play', async () => {
+  const {readMidi, makeScore, draftRecipe, changes, addSong, createSound, motion, forms, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const midi = readMidi(MIDI);
+  assert.deepEqual([midi.title, midi.bpm, midi.parts.map(p => [p.name, p.group])], ['Poem', 60, [['Lead', ''], ['Kick', 'Drums']]]);
+  assert.deepEqual(midi.parts[0].notes, [[0, 0.5, 72, 90], [0.5, 1.5, 76, 80], [3, 1, 79, 70]]);
+  assert.deepEqual(readMidi(MIDI.buffer.slice(MIDI.byteOffset, MIDI.byteOffset + MIDI.length)), midi, 'an ArrayBuffer reads the same');
+  assert.throws(() => readMidi(Buffer.from('RIFF....WAVEfmt ')), /not a MIDI file/);
+
+  const score = makeScore(midi), recipe = addSong('poem', draftRecipe(score));
+  assert.deepEqual(recipe.groups.low.parts, [2]);
+  assert.ok(forms[recipe.forms[0].form].draw(motion(createSound(score), recipe, 1)).length);
+
+  const long = study().score, drafted = draftRecipe(long), cuts = drafted.forms.slice(1).map(f => f.at);
+  assert.ok(cuts.length && cuts.every(at => changes(long).some(c => c.at === at)), 'a scene begins where the music changes');
+  assert.deepEqual(drafted.chapters.slice(1).map(c => c.at), cuts);
+});
+
+test('the catalogue says which roles a look paints', async () => {
+  const {looks, roles, painted} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const table = JSON.parse(execFileSync(process.execPath, [path.join(PKG_DIR, 'bin', 'setloom.mjs'), 'catalog', '--roles', '--json'], {encoding: 'utf8'}));
+  assert.deepEqual(Object.keys(table), Object.keys(roles));
+  for (const look of Object.keys(looks)) assert.ok(painted(look, 'body') || painted(look, 'contour'), `${look} draws neither the body nor its outline`);
+  assert.equal(table.contour.sketch, 'line');
+});
+
+test('one command turns a recording and its MIDI into a page', {skip: spawnSync('ffmpeg', ['-version']).error ? 'FFmpeg is not installed' : false}, () => {
+  const room = fs.mkdtempSync(path.join(os.tmpdir(), 'setloom-page-')), at = name => path.join(room, name), cli = path.join(PKG_DIR, 'bin', 'setloom.mjs');
+  const run = (...args) => spawnSync(process.execPath, [cli, ...args], {encoding: 'utf8'});
+  try {
+    fs.mkdirSync(at('stems'));
+    fs.writeFileSync(at('poem.mid'), MIDI);
+    for (const [file, hz] of [['mix.wav', 440], ['stems/01 Lead.wav', 880], ['stems/02 Bass.wav', 55]]) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=9`, at(file)]);
+
+    const made = run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--title', 'A "poem" </script>', '--look', 'ink', '--out', at('out'));
+    assert.equal(made.status, 0, made.stderr);
+    assert.deepEqual(fs.readdirSync(at('out')).sort(), ['index.html', 'mix.mp3', 'song.js']);
+    const checked = run('catalog', at('out/song.js'), '--check'), {parts} = JSON.parse(run('catalog', at('out/song.js'), '--json').stdout);
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+    assert.deepEqual(parts.map(p => p.id), ['Lead', 'Kick', 'Bass'], 'a stem with the name of a track belongs to it');
+    assert.deepEqual([parts[0].notes, parts[0].lowest, parts[0].highest, parts[1].in, parts[0].sounds.length], [3, 72, 79, ['low'], 40]);
+    const page = fs.readFileSync(at('out/index.html'), 'utf8'), song = fs.readFileSync(at('out/song.js'), 'utf8');
+    assert.ok(page.includes('<h1>A "poem" &lt;/script&gt;</h1>') && !song.includes('"A \\"poem\\" </script>'));
+    assert.match(song, /look: "ink"/);
+    assert.equal(fs.statSync(at('out')).mode & 0o777, 0o755);
+
+    // A form written into song.js counts like the package's own, and the check draws it.
+    const own = body => fs.writeFileSync(at('out/song.js'), song.replace('const recipe', `SetloomVisuals.forms.dot = {about: 'A dot.', box: [2, 2], fill: [1, 1], at: 0.5, ground: 0, draw: ({kick}) => [{d: ${body}, role: 'body', tier: 1}]};\nconst recipe`).replace('form: "tree"', 'form: "dot"'));
+    own('`M0 0V${-1 - kick}H1Z`');
+    assert.equal(run('catalog', at('out/song.js'), '--check').status, 0);
+    own('`M0 0V${kick.much}H1Z`');
+    assert.match(run('catalog', at('out/song.js'), '--check').stdout, /form dot .* not a number/);
+
+    assert.equal(run('page', at('mix.wav'), '--out', at('quiet')).status, 0);
+    assert.deepEqual(fs.readdirSync(at('quiet')).sort(), ['index.html', 'mix.mp3']);
+
+    // What someone did wrong is one sentence, and nothing of theirs is overwritten.
+    for (const [args, message] of [[['page', at('mix.wav'), '--out', at('out')], /is there already/], [['page', at('no.wav'), '--out', at('x')], /no recording at/], [['page', at('mix.wav'), '--out', at('x'), '--look', 'oil'], /Unknown look "oil"/], [['paint'], /no command "paint"/]]) {
+      const {status, stderr} = run(...args);
+      assert.ok(status === 1 && message.test(stderr) && !/\n\s+at /.test(stderr), stderr);
+    }
+    assert.deepEqual(fs.readdirSync(room).sort(), ['mix.wav', 'out', 'poem.mid', 'quiet', 'stems']);
+  } finally { fs.rmSync(room, {recursive: true, force: true}); }
+});
+
 test('package.json maintains zero runtime deps, strict tarball allowlist, valid exports, and AGPL licensing', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf8'));
   assert.equal(pkg.name, '@appautomaton/setloom');
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(pkg.files, [
-    'dist/', 'scripts/build.mjs', 'examples/listen.mjs',
+    'dist/', 'bin/', 'guides/', 'scripts/build.mjs',
     'examples/score-plate/app.js', 'examples/score-plate/generate-audio.mjs',
     'examples/score-plate/index.html', 'examples/score-plate/score.js', 'examples/score-plate/style.css',
-    'examples/visuals/README.md', 'examples/visuals/catalog.mjs', 'examples/visuals/live.html', 'examples/visuals/sheet.html',
+    'examples/visuals/live.html', 'examples/visuals/own-form.html', 'examples/visuals/sheet.html',
     'LICENSE', 'NOTICE', 'README.md',
   ]);
   execFileSync(process.execPath, [path.join(PKG_DIR, 'scripts', 'build.mjs'), '--from-package', '--check']);

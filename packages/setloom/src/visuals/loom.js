@@ -236,10 +236,11 @@ void main() {
     return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound, story};
   }
 
-  // What a form is given to move by at second `t`. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
+  // What a form is given to move by at second `t`. `bars` counts the bars since the song began, `turn` is twice that and `flow` a quarter.
+  // `kick` and `lean` follow the low and the lead group of the recipe. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
   function motion(sound, recipe, t, aspect = 16 / 9) {
     const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
-    return {sound, t, aspect, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
+    return {sound, t, aspect, bars, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
   }
 
   const samePass = (a, b) => a.name === b.name && a.glsl === b.glsl && a.scale === b.scale && String(a.size) === String(b.size) && a.mips === b.mips && a.precise === b.precise && a.still === b.still;

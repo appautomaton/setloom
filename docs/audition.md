@@ -10,14 +10,14 @@ exposes the same transport as ES modules and a classic browser script. Its
 paths relative to the listening page. Python builds still inline their own
 scripts and require no Node installation.
 
-[Listening templates](../packages/setloom/README.md#choose-or-extend-a-listening-template)
+[Listening templates](../packages/setloom/guides/player.md#choose-or-extend-a-listening-template)
 offer a wide dark stage (Aperture) and a light split layout (Folio).
 The [example](../packages/setloom/examples/score-plate/) maps the same score
 to both. Its `--page` build inlines classic scripts and CSS for the verifier.
 These layouts are optional browser views. Studio's reconstruction presets
 and Reference/Replay workflow remain available independently.
 
-The [visuals guide](../packages/setloom/examples/visuals/README.md) covers the
+The [visuals guide](../packages/setloom/guides/visuals.md) covers the
 full-screen pictures that follow a song's notes, with forms, looks and palettes
 that combine freely. They need WebGL 2 and a page of their own.
 

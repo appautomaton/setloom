@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One finished song in, one page out that opens from disk. It needs Node, FFmpeg and ffprobe, and the listener only a browser.
+import {execFileSync} from 'node:child_process';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {basename, dirname, extname, join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
+import {changes, draftRecipe, looks, makeScore, palette, palettes, readMidi} from '../dist/esm/visuals.js';
+
+const {positionals, values} = parseArgs({allowPositionals: true, options: {
+  midi: {type: 'string'}, stems: {type: 'string'}, out: {type: 'string'}, title: {type: 'string'},
+  look: {type: 'string'}, palette: {type: 'string'}, layout: {type: 'string', default: 'aperture'},
+}});
+if (positionals.length !== 1 || !values.out) throw new Error('Say which recording and where to: page MIX --out NEW_FOLDER [--midi FILE_OR_FOLDER] [--stems FOLDER] [--title TITLE]');
+if (!['aperture', 'folio'].includes(values.layout)) throw new Error('--layout is aperture or folio.');
+if (values.look && values.look !== 'cloth' && !looks[values.look]) throw new Error(`Unknown look "${values.look}". There are: cloth, ${Object.keys(looks).join(', ')}`);
+if (values.palette && !palette(values.palette)) throw new Error(`Unknown palette "${values.palette}". There are: ${Object.keys(palettes).join(', ')}, mix-<number>`);
+const input = resolve(positionals[0]), out = resolve(values.out);
+if (!statSync(input, {throwIfNoEntry: false})?.isFile()) throw new Error(`There is no recording at ${input}`);
+if (existsSync(out)) throw new Error(`${out} is there already. Choose a new folder, so nothing of yours is overwritten.`);
+
+const read = file => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
+const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
+const title = values.title?.trim() || basename(input, extname(input));
+const run = (tool, args) => {
+  try { return execFileSync(tool, args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe']}); } catch (e) {
+    throw new Error(e.code === 'ENOENT' ? `This command needs ${tool}. Install FFmpeg, which brings it along.` : `${tool} could not read this recording:\n${e.stderr}`);
+  }
+};
+const FFMPEG = ['-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i'];
+// How loud a recording is in each block of samples, at 24000 samples a second. FFmpeg measures it, so no audio reaches Node.
+const levels = (file, block) => Array.from(run('ffmpeg', [...FFMPEG, file, '-map', '0:a:0', '-af', `aresample=24000,asetnsamples=n=${block}:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-`, '-f', 'null', '-'])
+  .matchAll(/RMS_level=(\S+)/g), m => 10 ** (Number(m[1]) / 20) || 0);
+
+// ---- The parts of the song
+
+const inside = (path, types) => {
+  const found = statSync(resolve(path), {throwIfNoEntry: false});
+  if (!found) throw new Error(`There is nothing at ${resolve(path)}`);
+  const files = found.isFile() ? [resolve(path)] : readdirSync(resolve(path)).filter(f => types.test(f) && !f.startsWith('.')).sort((a, b) => a.localeCompare(b, 'en', {numeric: true})).map(f => join(resolve(path), f));
+  if (!files.length) throw new Error(`There are no ${types.source.includes('mid') ? 'MIDI files' : 'recordings'} in ${resolve(path)}`);
+  return files;
+};
+const named = file => basename(file, extname(file)).replace(/^\d+[\s_.-]+/, '').replace(/[_-]+/g, ' ').trim() || basename(file);
+
+function partsOf() {
+  const parts = [];
+  let bpm = 120;
+  if (values.midi) {
+    const songs = inside(values.midi, /\.midi?$/i).map(file => ({file, ...readMidi(readFileSync(file))})), key = note => `${note[0].toFixed(2)}|${note[2]}`;
+    // A folder of parts often holds the whole arrangement once more. Everything in that file would then be drawn twice.
+    const kept = songs.filter(song => {
+      if (songs.length < 3 || song.parts.length < 2) return true;
+      const others = new Set(songs.filter(o => o !== song && o.parts.length < song.parts.length).flatMap(o => o.parts.flatMap(p => p.notes.map(key)))), notes = song.parts.flatMap(p => p.notes);
+      const double = notes.filter(n => others.has(key(n))).length > 0.95 * notes.length;
+      if (double) console.log(`Left out ${basename(song.file)}, because the other files hold the same notes.`);
+      return !double;
+    });
+    bpm = kept.reduce((most, song) => song.parts.length > most.parts.length ? song : most).bpm;
+    for (const {file, parts: tracks} of kept) for (const {name, group, notes} of tracks) parts.push({name: tracks.length > 1 || kept.length < 2 ? name : named(file), group, notes});
+  }
+  if (values.stems) for (const file of inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i)) {
+    const row = levels(file, 768), loud = [...row].sort((a, b) => a - b)[Math.floor(row.length * 0.98)];   // 768 samples are 1/31.25 s, the pace of a score.
+    if (!(loud > 1e-4)) continue;   // Silence from beginning to end.
+    const measured = row.map(v => Math.min(1, v / loud) ** 0.7), same = parts.find(p => p.name.toLowerCase() === named(file).toLowerCase());
+    if (same) same.levels = measured; else parts.push({name: named(file), levels: measured});
+  }
+  // Parts are called by their names in the recipe, so each needs one of its own.
+  const seen = new Map();
+  return {bpm, parts: parts.map(p => { const count = (seen.get(p.name) || 0) + 1; seen.set(p.name, count); return {...p, id: count > 1 ? `${p.name} ${count}` : p.name}; })};
+}
+
+// ---- The pages
+
+const MARK = read('../examples/score-plate/index.html').match(/<svg\b[^>]*viewBox="0 0 50 38"[\s\S]*?<\/svg>/)?.[0] || '';
+const SOURCE = `<a href="https://github.com/appautomaton/setloom" aria-label="Setloom source">${MARK}<span>setloom</span></a>`;
+const page = ({css, body}) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escaped(title)}</title>
+<style>${css}</style></head>
+<body>${body}</body></html>
+`;
+
+// The picture fills the window and the player lies on it. While the song plays and nobody touches anything, only the picture is left.
+const picture = () => page({
+  css: `${read('../dist/browser/setloom.css')}
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden }
+#picture { position: fixed; inset: 0 }
+#desk { position: fixed; inset: auto 0 0; padding: 72px clamp(18px, 4vw, 56px) clamp(16px, 3vh, 34px); background: linear-gradient(transparent, rgb(0 0 0 / .62)); color: #fff; transition: opacity .5s }
+#desk header { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 12px }
+#desk h1 { margin: 0; font: 500 clamp(20px, 2.4vw, 32px)/1.1 var(--sl-display-font, system-ui, sans-serif); letter-spacing: -.02em; text-wrap: balance }
+#desk header a { display: inline-flex; gap: 6px; align-items: center; color: inherit; opacity: .7; text-decoration: none; font: 600 14px/1 system-ui; letter-spacing: -.04em }
+#desk header svg { width: 20px }
+#desk .sl-player { --sl-surface: transparent; --sl-muted: rgb(255 255 255 / .74); --sl-line: rgb(255 255 255 / .28); padding: 0; border: 0; background: none }
+#note { margin: 0 0 12px; font: 15px/1.4 system-ui } #note:empty { display: none }
+.still #desk { opacity: 0 } .still { cursor: none }
+#desk:focus-within { opacity: 1 }`,
+  body: `
+<div id="picture"></div>
+<section id="desk"><header><h1>${escaped(title)}</h1>${SOURCE}</header><p id="note" role="status"></p><div id="player"></div></section>
+<script>${read('../dist/browser/setloom.js')}</script>
+<script>${read('../dist/browser/visuals.js')}</script>
+<script src="song.js"></script>
+<script>
+// index.html?t=118 opens the page at that second.
+const {score, recipe, waveform} = SONG, page = document.body, from = Number(new URLSearchParams(location.search).get('t'));
+const player = SetloomAudition.mountPlayer(document.getElementById('player'), {
+  title: score.title, default: 'mix', options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3', duration: score.duration}],
+}, {showTitle: false, theme: 'dark', keyboardTarget: window, waveforms: {mix: waveform}});
+try {
+  const stage = SetloomVisuals.createStage(document.getElementById('picture'), score, recipe);
+  stage.follow(player.transport);
+} catch (error) {
+  console.error(error);
+  document.getElementById('note').textContent = "This browser can't draw the picture. The song still plays.";
+}
+if (from > 0) player.transport.seek(Math.min(from, score.duration));
+let rest;
+function wake() {
+  page.classList.remove('still');
+  clearTimeout(rest);
+  rest = setTimeout(() => { if (player.transport.state().playing && !document.querySelector('#desk :focus-visible')) page.classList.add('still'); }, 2600);
+}
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'focusin']) addEventListener(type, wake);
+let playing = null;
+player.transport.subscribe(state => { if (state.playing !== playing) { playing = state.playing; wake(); } });
+</script>`,
+});
+
+const listening = data => page({
+  css: `${read('../dist/browser/setloom.css')}\n${read('../dist/browser/layouts.css')}
+body {margin:0}
+.sl-masthead a {display:flex;gap:7px;align-items:center;color:inherit;text-decoration:none;font:600 18px/1 system-ui;letter-spacing:-.05em}
+.sl-masthead svg {width:26px}
+@media(max-width:670px){.sl-masthead a span{display:none}.sl-masthead h1{grid-column:2/-1;word-break:keep-all}}
+`,
+  body: `<main class="sl-listening" data-sl-layout="${values.layout}">
+<header class="sl-masthead">${SOURCE}
+<h1>${escaped(title)}</h1></header>
+<div class="sl-stage"></div><section class="sl-desk"></section>
+</main><script id="setloom-audition-data" type="application/json">${json(data)}</script>
+<script>${read('../dist/browser/setloom.js')}</script>
+<script>
+const {session, presentation: {envelope}} = SetloomAudition.read();
+const room = document.querySelector('main');
+const player = SetloomAudition.mountPlayer(room.querySelector('.sl-desk'), session, {
+  showTitle:false, keyboardTarget:window, waveforms:{mix:envelope},
+});
+SetloomAudition.mountScene(room.querySelector('.sl-stage'), player.transport, {
+  scene:room.dataset.slLayout,
+  cues({position}) {
+    const i = Math.min(envelope.length - 1, Math.floor(position * 25));
+    const recent = envelope.slice(Math.max(0, i - 12), i + 1);
+    const sustain = recent.reduce((a,b) => a + b, 0) / recent.length;
+    return {sustain, pulse:Math.max(0, envelope[i] - sustain) * 2};
+  },
+});
+</script>`,
+});
+
+// What the page knows about the song, as one script. The recipe comes first, because that is what someone will change.
+function songScript(score, recipe, waveform) {
+  const show = value => Array.isArray(value) ? `[${value.map(show).join(', ')}]` : value && typeof value === 'object' ? `{${Object.entries(value).map(([k, v]) => `${k}: ${show(v)}`).join(', ')}}` : json(value);
+  const list = items => `[\n${items.map(item => `    ${show(item)},`).join('\n')}\n  ]`, line = text => text.replaceAll(/[\r\n\u2028\u2029]+/g, ' ');
+  const strong = changes(score).slice(1).sort((a, b) => b.size - a.size).slice(0, 12).sort((a, b) => a.bar - b.bar);
+  return line(`// ${title}. Change the recipe, save this file and reload the page.`) + `
+// ${line(`Parts: ${score.parts.map(p => p.id).join(', ')}`)}
+// The music changes most at these seconds:
+${strong.map(c => line(`//   ${String(c.at).padEnd(8)}bar ${String(c.bar).padEnd(5)}${c.enter.length ? `enter: ${c.enter.join(', ')}  ` : ''}${c.leave.length ? `leave: ${c.leave.join(', ')}` : ''}`).trimEnd()).join('\n')}
+// \`npx @appautomaton/setloom catalog\` lists every form, backdrop, look and palette.
+globalThis.SONG = (() => {
+// A form of your own can go here, as SetloomVisuals.forms.lantern = {...}. In the package, guides/visuals.md says how.
+const recipe = {
+  look: ${show(recipe.look)},
+  palette: ${show(recipe.palette)},
+  groups: {
+    low: ${show(recipe.groups.low)},      // What the picture feels as the beat. The kick drum is best.
+    voice: ${show(recipe.groups.voice)},   // Who carries the tune.
+    ${recipe.groups.air ? `air: ${show(recipe.groups.air)},     // What hangs in the background, such as pads. Mist and glow follow it.` : '// air: {parts: []},   What hangs in the background, such as pads. Mist and glow follow it, or the voice while it is left out.'}
+  },
+  // What is on screen from which second. One form turns into the next.
+  forms: ${list(recipe.forms)},
+  // When the colours move on, and how many seconds they take.
+  chapters: ${list(recipe.chapters)},
+};
+
+// Everything below is measured from the song. Build the page again when the song itself changes.
+const score = ${json(score)};
+const waveform = ${json(waveform)};
+return {score, waveform, recipe: SetloomVisuals.addSong(${json(title)}, recipe)};
+})();
+`;
+}
+
+mkdirSync(dirname(out), {recursive: true});
+const temp = mkdtempSync(join(dirname(out), '.setloom-'));
+try {
+  const audio = join(temp, 'mix.mp3');
+  // Preserve MP3 frames and strip inherited artwork, metadata and extra streams.
+  run('ffmpeg', [...FFMPEG, input, '-map', '0:a:0', '-map_metadata', '-1', ...(extname(input).toLowerCase() === '.mp3' ? ['-c:a', 'copy'] : ['-c:a', 'libmp3lame', '-q:a', '2']), audio]);
+  const duration = Number(run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', audio]));
+  if (!Number.isFinite(duration) || duration <= 0) throw new Error('No playable audio');
+  const bins = levels(audio, 960), peak = bins.reduce((a, b) => Math.max(a, b), 1e-8), envelope = bins.map(v => Math.round(v / peak * 1000) / 1000);
+  if (!bins.length) throw new Error('FFmpeg returned no waveform values');
+  const say = [`${join(out, 'index.html')}\n  Open it from disk. Space plays.${values.midi || values.stems ? ' With ?t=60 behind the name it opens at that second.' : ''}`];
+  if (values.midi || values.stems) {
+    const score = makeScore({title, duration, ...partsOf()}), drafted = draftRecipe(score);
+    if (values.look) drafted.look = values.look;
+    if (values.palette) drafted.palette = values.palette;
+    writeFileSync(join(temp, 'song.js'), songScript(score, drafted, envelope));
+    writeFileSync(join(temp, 'index.html'), picture());
+    const live = pathToFileURL(fileURLToPath(new URL('../examples/visuals/live.html', import.meta.url))), song = join(out, 'song.js');
+    live.search = new URLSearchParams({song: pathToFileURL(song).pathname, audio: pathToFileURL(join(out, 'mix.mp3')).pathname});
+    say.push(`${song}\n  The recipe is a first draft made from the notes of ${score.parts.length} parts. Look at the picture, then change it to suit the song.`,
+      `${live}\n  The same song with a menu for every form, backdrop, look and palette.`, `npx @appautomaton/setloom catalog ${JSON.stringify(song)} --check\n  Goes through the recipe after you have changed it.`);
+  } else {
+    writeFileSync(join(temp, 'index.html'), listening({controller_version: 2, session: {title, default: 'mix', options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3', duration}]}, presentation: {envelope}, exports: {}}));
+    say.push('With --midi or --stems the page shows a picture that moves with the notes.');
+  }
+  chmodSync(temp, 0o755);   // A temporary folder belongs to one user, and this one may go on a server.
+  renameSync(temp, out);
+  console.log(say.join('\n\n'));
+} finally {
+  rmSync(temp, {recursive: true, force: true});
+}

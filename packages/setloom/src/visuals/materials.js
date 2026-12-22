@@ -65,7 +65,7 @@
     // Windows are left as bare paper; only accents take colour.
     ink: {
       about: 'Wet ink on paper: black with a plain palette, watercolour with a brilliant one. Every struck note throws a drop.',
-      label: 'Ink', gl: 'ink', detail: 2, under: c => c[3],
+      label: 'Ink', gl: 'ink', detail: 2, under: c => c[3], bare: '#000',
       reading: {body: ['#f00', 0], mass: [['#000', 0, 'source-over'], ['#00f', 6, 'lighter', true]], ledge: ['#000', 0, 'source-over'], plane: ['#000', 0, 'source-over'], tyre: ['#00f', 0], rim: ['#000', 0, 'source-over'], spoke: ['#00f', 0], dark: ['#00f', 0], accent: ['#0f0', 0], 'accent small': ['#00f', 1.6], light: ['#0f0', 0], lamp: ['#0f0', 0], figure: [['#000', 0, 'source-over'], ['#00f', 0]],
         limb: ['#00f', 10, 'lighter', true], thread: ['#00f', 5, 'lighter', true], seam: ['#00f', 3, 'lighter', true], line: ['#000', 4, 'source-over', true], ground: ['#00f', 4.5, 'lighter', true], air: ['#00f', 3.6, 'lighter', true], far: ['#400', 0, 'lighten']},
     },
@@ -73,7 +73,7 @@
     // and flat colour laid a little beside the line.
     sketch: {
       about: 'A pen drawing over a two-plate print on grained paper. The line thins where it faces the sun, and shadows are printed as grain.',
-      label: 'Sketch', gl: 'print', detail: 2, under: c => mix(c[3], WHITE, 0.45),
+      label: 'Sketch', gl: 'print', detail: 2, under: c => mix(c[3], WHITE, 0.45), bare: '#f00',
       reading: {body: ['#f00', 0], mass: ['#f00', 0], tyre: [['#f00', 0], ['#0d0', 0]], rim: ['#f00', 0, 'source-over'], spoke: ['#f00', 0, 'source-over'], dark: ['#0a0', 0], plane: ['#0f0', 0], dusk: ['#070', 0], shade: ['#080', 0], far: ['#00f', 0, 'lighten']},
       style: ({c, of, deep}) => p => {
         const o = p.o ?? 1, inside = deep(p.tint ?? 0.3), dab = (color, opacity) => [{fill: color, opacity, shift: [3.2, 2.6]}], main = (width, opacity = 1) => [{fill: 'deep', nib: width, lit: true, opacity: opacity * o}];
@@ -86,6 +86,18 @@
   };
 
   Loom.looks = Loom.materials;   // The name everyone outside this file uses.
+
+  // What a look makes of a role: 'filled', 'line', both, 'bare' for a shape that is left as paper, or '' when it leaves it out.
+  // `bare` in a material is the colour in `reading` that means paper.
+  const grey = {colors: Array(6).fill('#888888'), ring: Array(8).fill('#888888'), rings: Array(6).fill('#888888'), sun: ['#888888', '#888888'], ink: ['#222222', '#222222'], rich: 0};
+  Loom.painted = (look, role) => {
+    const {style, reading = {}, bare} = Loom.materials[look], marks = style?.(inks(grey))({role, tier: 1, d: ''}) || [], read = reading[role] ? [reading[role]].flat(Array.isArray(reading[role][0]) ? 1 : 0) : [];
+    const words = marks.flatMap(m => m.nib || m.stroke && !m.fill ? 'line' : m.fill ? 'filled' : []);
+    if (bare || !marks.length) words.push(...read.map(([color, width]) => width ? color === bare ? 'bare line' : 'line' : color === bare ? 'bare' : 'filled'));
+    const all = new Set(words);
+    if (all.has('filled')) all.delete('bare');
+    return [...all].sort().join(', ');
+  };
 
   // The recipe a loom needs to draw a material, or null for one that is all SVG. States written for the song's
   // own cloth carry over where the material shares them; the others start from their first state.

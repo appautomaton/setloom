@@ -39,12 +39,12 @@ const VISUALS = [
   'scenes/_scene', 'scenes/mountains', 'scenes/sea', 'scenes/stars',
   'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
   'forms/jellyfish', 'forms/palms', 'forms/piano', 'forms/rooms', 'forms/tree', 'forms/whale',
-  'figures', 'materials', 'stage', 'palettes', 'score',
+  'figures', 'materials', 'stage', 'palettes', 'score', 'song',
 ];
 const VISUALS_OPEN = 'const Loom = (() => {';
 const VISUALS_CLOSE = '\nreturn Loom;\n})();\n';
 const VISUALS_EXPORTS = [
-  'createStage', 'addSong', 'makeScore', 'study', 'forms', 'scenes', 'looks', 'palettes', 'palette', 'recipes', 'people', 'ingredients',
+  'createStage', 'addSong', 'makeScore', 'readMidi', 'changes', 'draftRecipe', 'study', 'forms', 'scenes', 'looks', 'palettes', 'palette', 'recipes', 'people', 'roles', 'painted', 'ingredients',
   'createSound', 'motion', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
 ];
 

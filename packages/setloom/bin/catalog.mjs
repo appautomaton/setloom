@@ -1,16 +1,11 @@
-#!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only
-// What there is to build a picture from, read from the code itself.
-//   node catalog.mjs                    every piece, with one line about it
-//   node catalog.mjs song.mjs           the parts of your song, and where its music changes
-//   node catalog.mjs song.mjs --check   look through its recipe and draw every form in it, without a browser
-//   --json                              either list for a program
-// `song.mjs` exports `score` and `recipe`. A score saved as JSON works too, for the parts and the changes.
+// What there is to build a picture from, read from the code itself. `bin/setloom.mjs` explains the options.
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {createSound, forms, ingredients, lines, looks, motion as motionOf, palette, palettes, scenes, study} from '../../dist/esm/visuals.js';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import * as visuals from '../dist/esm/visuals.js';
 
+const {changes, createSound, draftRecipe, forms, ingredients, lines, looks, motion: motionOf, painted, palette, palettes, roles, scenes, study} = visuals;
 const list = (of, keep = () => true) => Object.fromEntries(Object.entries(of).filter(([, v]) => keep(v)).map(([k, v]) => [k, v.about || '']));
 const catalog = () => ({
   form: list(forms),
@@ -27,11 +22,6 @@ function check(songs) {
   const wrong = [], say = (where, what) => wrong.push(`${where}: ${what}`), oneOf = names => `There are: ${names.join(', ')}`;
   for (const [kind, of] of Object.entries({form: forms, scene: scenes, look: looks, palette: palettes})) for (const [k, v] of Object.entries(of)) if (!v.about) say(`${kind} ${k}`, 'has no `about` line');
 
-  // A role is known when some material paints it or reads its outline.
-  const roles = new Set(['ground', 'air', 'seam', 'line', 'contour', 'limb1', 'glint', 'pane', 'farline', 'far', 'lamp', 'figure']);
-  for (const m of Object.values(looks)) for (const role of Object.keys(m.reading || {})) roles.add(role.split(' ')[0]);
-  for (const role of ['mass', 'ledge', 'plane', 'dark', 'accent', 'shade', 'light', 'thread', 'rim', 'spoke']) roles.add(role);
-
   for (const {score, recipe} of songs) {
     const name = score.title || recipe.score, ids = score.parts.map(p => p.id), here = `song ${name}`;
     for (const [group, {parts}] of Object.entries(recipe.groups)) for (const id of parts || []) if (!ids.includes(id)) say(here, `group ${group} asks for part ${id}. ${oneOf(ids)}`);
@@ -42,6 +32,7 @@ function check(songs) {
       if (i && !(cue.at > (all[i - 1].at ?? 0))) say(here, `${key}[${i}] does not come after the one before it`);
       if (cue.at >= score.duration) say(here, `${key}[${i}] is at ${cue.at} s, after the song has ended`);
     });
+    if (recipe.look && recipe.look !== 'cloth' && !looks[recipe.look]) say(here, `unknown look "${recipe.look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
     for (const {form, behind} of recipe.forms || []) {
       if (!forms[form]) say(here, `unknown form "${form}". ${oneOf(Object.keys(forms))}`);
       if (behind && !forms[behind]?.far && !scenes[behind]) say(here, `"${behind}" cannot stand behind. ${oneOf(Object.keys(catalog().behind))}`);
@@ -56,7 +47,7 @@ function check(songs) {
         if (drawing.draw && !paths.some(p => p.role === 'body')) say(seen, 'has no path with role "body", so it cannot turn into another form');
         for (const p of [...paths, ...(drawing.far?.(motion) || [])]) {
           if (/NaN|Infinity|undefined/.test([p.d, p.tube, p.m, p.o].join(' '))) say(seen, `a ${p.role} path holds a number that is not a number`);
-          if (!roles.has(p.role)) say(seen, `unknown role "${p.role}". ${oneOf([...roles])}`);
+          if (!roles[p.role]) say(seen, `unknown role "${p.role}". ${oneOf(Object.keys(roles))}`);
           if (![1, 2, 3].includes(p.tier)) say(seen, `a ${p.role} path has no tier 1, 2 or 3`);
           lines.flatten(p.d);
         }
@@ -66,32 +57,47 @@ function check(songs) {
   return [...new Set(wrong)];
 }
 
-// Where the music changes. Every fourth bar line is compared with what sounds in the four bars on either side of it.
-function map(score) {
-  const sound = createSound(score), bar = 240 / score.bpm, clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-  const heard = (part, from) => { let sum = 0; for (let k = 0; k < 32; k++) sum += sound.measured(part, from + (k + 0.5) * bar / 8); return sum / 32; };
-  const blocks = Array.from({length: Math.floor(score.duration / bar / 4)}, (_, i) => score.parts.map((_, p) => heard(p, i * 4 * bar)));
-  const changes = blocks.map((now, i) => {
-    const before = blocks[i - 1] || now.map(() => 0), names = keep => score.parts.filter((_, p) => keep(now[p], before[p])).map(p => p.name);
-    return {bar: i * 4 + 1, at: +(i * 4 * bar).toFixed(2), enter: names((a, b) => a > 0.08 && b < 0.03), leave: names((a, b) => a < 0.03 && b > 0.08), size: now.reduce((sum, a, p) => sum + Math.abs(a - before[p]), 0)};
-  });
-  const strong = [...changes.slice(1)].sort((a, b) => b.size - a.size).slice(0, 12).map(c => c.bar);
-  return {parts: score.parts.map(({id, name, group, role}) => ({id, name, group, role})), changes: changes.filter(c => c.bar === 1 || strong.includes(c.bar)).map(c => ({...c, clock: clock(c.at)}))};
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+// What someone needs to know about each part to say who is the beat and who leads. `sounds` is how loud it is in each fortieth of the song.
+function map(score, recipe) {
+  const all = changes(score), strong = all.slice(1).sort((a, b) => b.size - a.size).slice(0, 12), sound = createSound(score), step = score.duration / 40;
+  const part = ({id, name, group, role}, i) => {
+    const pitches = sound.notes[i].map(n => n[2]).filter(p => p), sounds = Array.from({length: 40}, (_, k) => +([1, 3, 5, 7].reduce((sum, q) => sum + sound.measured(i, (k + q / 8) * step), 0) / 4).toFixed(2));
+    return {id, name, group, role, in: ['low', 'voice', 'air'].filter(g => recipe.groups[g]?.parts.includes(id) && !(g === 'air' && recipe.groups.air.parts === recipe.groups.voice.parts)), notes: pitches.length, lowest: pitches.length ? Math.min(...pitches) : null, highest: pitches.length ? Math.max(...pitches) : null, sounds};
+  };
+  return {parts: score.parts.map(part), changes: all.filter(c => c.bar === 1 || strong.includes(c)).map(c => ({...c, clock: clock(c.at)}))};
+}
+
+// A song is a score saved as JSON, a module that exports `score` and `recipe`, or the script that `page` writes, which sets `SONG`.
+async function open(file) {
+  if (file.endsWith('.json')) return {score: JSON.parse(readFileSync(file, 'utf8'))};
+  globalThis.SetloomVisuals = visuals;
+  const module = await import(pathToFileURL(resolve(file)).href), song = module.score ? module : globalThis.SONG;
+  if (!song?.score) throw new Error(`${file} neither exports \`score\` nor sets \`SONG = {score, recipe}\`.`);
+  return song;
 }
 
 const args = process.argv.slice(2), file = args.find(a => !a.startsWith('--')), json = args.includes('--json');
-const song = !file ? null : file.endsWith('.json') ? {score: JSON.parse(readFileSync(file, 'utf8'))} : await import(pathToFileURL(resolve(file)).href);
-if (song && !song.score) throw new Error(`${file} does not export \`score\`.`);
+const song = file ? await open(file) : null;
 if (args.includes('--check')) {
   if (song && !song.recipe) throw new Error(`${file} does not export \`recipe\`, so there is nothing to check.`);
   const wrong = check([song || study()]);
   console.log(wrong.length ? wrong.slice(0, 40).join('\n') : `All ${Object.keys(forms).length} forms and the song are in order.`);
   process.exitCode = wrong.length ? 1 : 0;
+} else if (args.includes('--roles')) {
+  const names = Object.keys(looks), table = Object.fromEntries(Object.entries(roles).map(([role, about]) => [role, {about, ...Object.fromEntries(names.map(look => [look, painted(look, role)]))}]));
+  if (json) console.log(JSON.stringify(table, null, 2));
+  else {
+    console.log(`${'ROLE'.padEnd(9)}${names.map(n => n.padEnd(14)).join('')}`);
+    for (const [role, {about, ...by}] of Object.entries(table)) console.log(`${role.padEnd(9)}${names.map(n => (by[n] || '-').padEnd(14)).join('')}${about}`);
+    console.log('\nfilled: a shape in colour or tone. line: a stroke along the path. bare: cut out of what lies behind it and left as paper. -: not drawn.');
+  }
 } else if (song) {
-  const {parts, changes} = map(song.score);
+  const {parts, changes} = map(song.score, song.recipe || draftRecipe(song.score)), wide = Math.max(...parts.map(p => String(p.id).length)), range = p => p.notes ? p.lowest === p.highest ? `${p.lowest}` : `${p.lowest}-${p.highest}` : '';
   if (json) console.log(JSON.stringify({parts, changes}, null, 2));
   else {
-    console.log('PARTS'); for (const p of parts) console.log(`  ${String(p.id).padStart(3)}  ${p.name.padEnd(20)} ${p.group.padEnd(12)} ${p.role}`);
+    console.log(`${'PARTS'.padEnd(wide + 4)}notes  pitch    ${'from the beginning of the song to its end'.padEnd(42)}${song.recipe ? 'in the recipe' : 'a first guess'}`);
+    for (const p of parts) console.log(`  ${String(p.id).padEnd(wide)}  ${String(p.notes || '-').padEnd(6)} ${range(p).padEnd(8)} ${p.sounds.map(v => ' ▁▃▅▇'[v < 0.03 ? 0 : Math.min(4, 1 + Math.floor(v * 5))]).join('')}  ${[p.in.join(', '), p.name === String(p.id) ? '' : p.name, p.group, p.role].filter(Boolean).join(' · ')}`.trimEnd());
     console.log('\nWHERE THE MUSIC CHANGES MOST'); for (const c of changes) console.log(`  ${c.clock}  at: ${String(c.at).padEnd(7)} bar ${String(c.bar).padEnd(4)}${c.enter.length ? '  enter: ' + c.enter.join(', ') : ''}${c.leave.length ? '  leave: ' + c.leave.join(', ') : ''}`);
   }
 } else if (json) console.log(JSON.stringify(catalog(), null, 2));
@@ -101,5 +107,6 @@ else {
     const wide = Math.max(...Object.keys(pieces).map(k => k.length));
     for (const [name, about] of Object.entries(pieces)) console.log(`  ${name.padEnd(wide)}  ${about}`);
   }
-  console.log('\nSee any combination:  sheet.html?forms=whale:city,coupe&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2\nWatch it move:        live.html?look=sketch&form=whale&behind=city&palette=tropic\nPut it in a page:     README.md, beside this file');
+  const page = name => pathToFileURL(fileURLToPath(new URL(`../examples/visuals/${name}`, import.meta.url)));
+  console.log(`\nLook at a combination, in a browser from disk:\n  ${page('live.html')}?look=sketch&form=whale&behind=city&palette=tropic\n  ${page('sheet.html')}?forms=whale:city,coupe&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2`);
 }

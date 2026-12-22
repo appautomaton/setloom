@@ -39,6 +39,13 @@ export function makeScore(song: {
   parts: readonly PartInput[];
 }): Score;
 
+/** The notes of a MIDI file, ready for `makeScore`. One part for each track and channel that plays. */
+export function readMidi(data: ArrayBuffer | Uint8Array): { title: string; bpm: number; parts: { name: string; group: string; notes: Note[] }[] };
+/** Where the music changes, by comparing the four bars on either side of every fourth bar line. */
+export function changes(score: Score): { bar: number; at: number; enter: string[]; leave: string[]; size: number }[];
+/** A first recipe for `addSong`, guessed from the parts and from where the music changes. */
+export function draftRecipe(score: Score): RecipeInput;
+
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
 export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'tree' | 'whale' | (string & {});
 export type BackdropName = 'mountains' | 'sea' | 'stars' | 'city' | 'palms' | (string & {});
@@ -65,7 +72,16 @@ export interface RecipeInput {
   /** The name of the song this recipe is for, when that is not its own. */
   score?: string;
   /** A song without a low end or a lead gives that group an empty list. */
-  groups: { low: Group; voice: Group; air?: Group };
+  groups: {
+    /** What the picture feels as the beat, best the kick drum alone. */
+    low: Group;
+    /** Who carries the tune. */
+    voice: Group;
+    /** What hangs in the background, such as pads. Mist and glow follow it, or the voice when it is left out. */
+    air?: Group;
+  };
+  /** What a stage starts with. `cloth` when left out. */
+  look?: LookName;
   /** Which scene comes when. Every look except `cloth` needs it. */
   forms?: readonly { at: number; form: FormName; behind?: BackdropName }[];
   palette?: PaletteName;
@@ -129,7 +145,7 @@ export interface Stage {
 /** Needs WebGL 2 and float textures, and throws when the browser has neither. */
 export function createStage(box: HTMLElement, score: Score, recipe: Recipe): Stage;
 
-// Everything below is for adding pieces of your own. See examples/visuals/README.md.
+// Everything below is for adding pieces of your own. See guides/visuals.md.
 
 export interface Tone {
   colors: string[];
@@ -163,9 +179,15 @@ export interface Motion {
   t: number;
   /** Width over height. */
   aspect: number;
+  /** Bars since the song began. */
+  bars: number;
+  /** Twice `bars`. */
   turn: number;
+  /** A quarter of `bars`. */
   flow: number;
+  /** How hard the low group sounds, 0 to 1. */
   kick: number;
+  /** How strongly the lead group sounds, -1 to 1. */
   lean: number;
   /** The rows of the lead parts, for `sound.notes` and `sound.level`. */
   voice: number[];
@@ -179,30 +201,50 @@ export interface Motion {
 /** What a form is given to move by at a moment of the song. */
 export function motion(sound: Sound, recipe: Recipe, seconds: number, aspect?: number): Motion;
 export interface FormPath {
+  /** An SVG path in the form's own units. The ground is `ground`, up is negative and x = 0 stands at `at`. */
   d: string;
+  /** What it is, from `roles`. */
   role: string;
+  /** 1 essential, 2 structural, 3 fine. Looks that carry little detail leave out the higher ones. */
   tier: 1 | 2 | 3;
+  /** A transform, [a, b, c, d, e, f] as in SVG. */
   m?: readonly number[];
+  /** Opacity. */
   o?: number;
+  /** Its place on the palette's ring of hues, 0 to 1. */
   tint?: number;
+  /** The same shape as one bent glass tube, for neon. An empty string leaves it out there. */
   tube?: string;
+  /** An outline in front of it, inside which a pencil line is left out. */
   hide?: string;
+  /** It lies on another shape and never hides it. */
   flat?: boolean;
+  /** Too small to be outlined. */
   small?: boolean;
+  /** A contour drawn with the thin pen. */
   fine?: boolean;
+  /** An accent that gives no light. */
   matte?: boolean;
 }
 export interface Form {
   about: string;
+  /** Width and height of the drawing above the ground, in its own units. */
   box: [width: number, height: number];
+  /** The share of the frame it may take, across and above the horizon. */
   fill: [width: number, height: number];
+  /** Where x = 0 stands, from 0 at the left edge to 1 at the right. */
   at: number;
+  /** The y of the ground, normally 0. */
   ground: number;
   floats?: boolean;
   draw(motion: Motion): FormPath[];
   far?(motion: Motion): FormPath[];
 }
 export const forms: Record<string, Form>;
+/** Every role a path can have, with one line about each. */
+export const roles: Record<string, string>;
+/** What a look makes of a role: 'filled', 'line', 'bare' for a shape left as paper, some of them together, or '' for nothing. */
+export function painted(look: string, role: string): string;
 /** A place that fills the picture behind the figure. `src/visuals/scenes/_scene.js` explains what its GLSL has to write. */
 export interface SceneSource {
   about: string;
@@ -240,4 +282,33 @@ export function resolve(states: object, timeline: readonly StateCue[], seconds: 
 export const color: Record<string, (...args: any[]) => any>;
 export const figures: Record<string, any>;
 export const lines: Record<string, (...args: any[]) => any>;
-export const pen: Record<string, (...args: any[]) => any>;
+type Point = [x: number, y: number];
+/** Helpers for drawing. The first group returns SVG path data. */
+export const pen: {
+  circle(x: number, y: number, r: number, ry?: number): string;
+  box(x: number, y: number, width: number, height: number): string;
+  /** A limb from one point to another, round at both ends, `r` thick at the first and `q` at the second. */
+  bar(x: number, y: number, u: number, v: number, r: number, q?: number): string;
+  /** A smooth stroke through points. */
+  through(points: Point[], closed?: boolean, start?: string): string;
+  /** A shape that is smooth all the way round. */
+  blob(points: Point[]): string;
+  /** A smooth shape with one straight side, from the last point to the first. */
+  bust(points: Point[]): string;
+  /** A shape with straight sides. */
+  cut(points: Point[]): string;
+  /** A brush stroke through points, as wide at each one as `widths` says. */
+  ribbon(points: Point[], widths: number[]): string;
+  /** A leaf from its stem, `long` and `wide`, at `angle`. `bend` curls the tip over. */
+  leaf(x: number, y: number, angle: number, long: number, wide: number, bend?: number): string;
+  /** An `m` that turns a path by `angle` about a point and scales it. */
+  about(x: number, y: number, angle: number, scale?: number): [number, number, number, number, number, number];
+  /** A number between 0 and 1 that is always the same for the same `i`. */
+  rand(i: number): number;
+  /** 0 before `a`, 1 after `b`, and smooth between them. */
+  ease(a: number, b: number, x: number): number;
+  /** How present a part is around `t`, smooth over a few seconds. */
+  present(sound: Sound, part: number, t: number, before?: number, after?: number): number;
+  /** A number as short text, with one decimal. */
+  n(value: number): string;
+};

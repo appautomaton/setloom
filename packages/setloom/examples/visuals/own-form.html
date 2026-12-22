@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- A form of your own, added in your own page. Copy this file and draw something else. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A form of your own</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000 }
+  #picture { position: fixed; inset: 0 }
+  #desk { position: fixed; inset: auto 24px 20px; display: flex; gap: 14px; font: 15px/1 system-ui; color: #fff }
+  #desk input { flex: 1; accent-color: #fff } #desk select { font: inherit }
+</style>
+<div id="picture"></div>
+<div id="desk"><select id="look" aria-label="Look"></select><input id="position" type="range" min="0" step="0.05" value="40" aria-label="Position in seconds"></div>
+<script src="../../dist/browser/visuals.js"></script>
+<script>
+  const {forms, pen, createStage, study} = SetloomVisuals, {box, cut, circle, through} = pen;
+
+  // Draw what never changes once, outside `draw`. The ground is y = 0 and up is negative. These units are ours, and `box` below says how many there are.
+  const TOWER = cut([[-46, -60], [-27, -430], [27, -430], [46, -60]]), SHADE = cut([[8, -60], [6, -430], [27, -430], [46, -60]]);
+  const BANDS = [[-40, -150, -35, -230], [-31, -310, -27.5, -380]].map(([a, y, b, z]) => cut([[a, y], [b, z], [-b, z], [-a, y]])).join('');
+  const GALLERY = box(-42, -446, 84, 16), ROOM = box(-24, -496, 48, 50), ROOF = cut([[-32, -496], [0, -538], [32, -496]]) + circle(0, -544, 6);
+  const ROCK = through([[-260, 6], [-206, -26], [-138, -34], [-92, -66], [0, -74], [84, -62], [140, -30], [214, -20], [268, 6]]) + 'Z';
+  // One cone inside the other, so the light is strongest along its middle. `m` stretches it as the lamp turns.
+  const BEAM = [150, 95, 45].map(wide => cut([[0, -5], [1000, -wide], [1000, wide], [0, 5]]));
+
+  forms.lighthouse = {
+    about: 'A lighthouse on a rock. Its lamp turns with the bars and brightens with the lead voice.',
+    box: [900, 600],      // How wide and how high the drawing is, so that it can be fitted into any window.
+    fill: [0.95, 0.94],   // The share of the frame it may take, across and above the horizon.
+    at: 0.42,             // Where x = 0 stands, from the left edge to the right.
+    ground: 0,
+    // Called for every frame. It may use nothing but the motion, so the same second always gives the same picture.
+    draw({bars, lean, kick}) {
+      const turn = Math.cos(bars * Math.PI / 2), voice = (lean + 1) / 2;   // Once round in four bars, seen from the side.
+      return [
+        {d: 'M-620 0H760', role: 'ground', tier: 1},
+        ...BEAM.map(d => ({d, role: 'glint', tier: 1, m: [1.6 * turn, 0, 0, 1, 0, -471], o: 0.5 + 0.6 * voice})),
+        {d: TOWER, role: 'body', tier: 1},
+        {d: SHADE, role: 'dusk', tier: 2, o: 0.6},
+        {d: BANDS, role: 'mass', tier: 2, tint: 0.05},
+        {d: ROOM, role: 'plane', tier: 2},
+        {d: circle(0, -471, 13 + 5 * voice + 2 * kick), role: 'light', tint: 0.15, tier: 1, o: 0.6 + 0.4 * voice},
+        {d: GALLERY + ROOF, role: 'dark', tier: 2},
+        {d: ROCK, role: 'dark', tier: 1},
+        // The sketch look draws nothing but lines like these.
+        {d: TOWER + ROOF, role: 'contour', tier: 1},
+        {d: BANDS + GALLERY + ROOM, role: 'contour', fine: true, tier: 1},
+        {d: ROCK, role: 'contour', tier: 1},
+      ];
+    },
+  };
+
+  // The stage is made after the form, so it knows it by name like any other.
+  const {score, recipe} = study(), stage = createStage(document.getElementById('picture'), score, recipe);
+  const position = document.getElementById('position'), look = document.getElementById('look');
+  position.max = score.duration;
+  for (const name of stage.looks.filter(name => name !== 'cloth')) look.append(new Option(name));   // Cloth shows no figure.
+  look.onchange = () => stage.set({look: look.value});
+  stage.set({look: 'silk', form: 'lighthouse', behind: 'sea', palette: 'peony'}, true);
+  stage.follow({state: () => ({position: Number(position.value), playing: false})});
+</script>
+</html>

@@ -10,7 +10,7 @@
 <script src="../../dist/browser/visuals.js"></script>
 <script>
   // ?forms=coupe:city,palms&looks=neon,block,ink&palettes=tropic&t=40&cols=2&w=1600&song=my-song.js
-  // `song` is a script that sets `SONG = {score, recipe}`. Without one you see the study that comes with the package.
+  // `song` is a script that sets `SONG = {score, recipe}`, such as the song.js that `page` writes. Without one you see the study that comes with the package.
   globalThis.Loom = SetloomVisuals;
   const q = new URLSearchParams(location.search);
   if (q.get('song')) {
