@@ -12,10 +12,9 @@ the brass drops away at 2:19. At 3:52 the viola holds D over a new E♭ bass.
 The same D now sounds like a major seventh. The last bell leaves the third
 note unanswered.
 
-The [stage](show/) follows the recording. Scroll down to listen to the
-instruments and six effect returns separately, with the playhead held in
-place. [Build the page from the published mix and stems](show/README.md)
-without installing the studio instruments.
+The [performance](https://altum.setloom.pages.dev/) follows the recording. Scroll
+down to listen to the instruments and six effect returns separately, with the
+playhead held in place.
 
 ## Read and edit the score
 
@@ -77,5 +76,4 @@ uv run --no-sync python music/altum/rebuild.py render --work altum-render
 ```
 
 Each stage includes the earlier steps. A full render puts the stereo master
-and stems in `tmp/altum-render/room/audio/`. See the [show builder](show/README.md)
-to use them in the player.
+and stems in `tmp/altum-render/room/audio/`.

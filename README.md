@@ -7,7 +7,7 @@ and agent guidance. The agent is responsible for musical taste, creative
 judgment and production quality. The human gives direction, hears the result
 and decides whether it succeeds. Rejected work needs substantive revision.
 
-**[Listen to ALTUM](https://altum.setloom.pages.dev/)** · [Explore the score and sound design](music/altum/) · [Build the interactive player](music/altum/show/)
+**[Listen to ALTUM](https://altum.setloom.pages.dev/)** · [Explore the score and sound design](music/altum/)
 
 ## Working with music
 

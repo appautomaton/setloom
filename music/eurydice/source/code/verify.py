@@ -1,7 +1,7 @@
-"""Check the release files in place, including the indexed local MP3 data."""
+"""Check the score and the release MP3s in place."""
 
 from pathlib import Path
-import base64, json, re
+import json
 import numpy as np
 import soundfile as sf
 import mido
@@ -66,17 +66,7 @@ def verify():
     piano = min(s for s, *_ in playfile(25)[0] if s > ending)
     assert 0 <= piano - knocks[1] < 0.01
     assert playfile(19)[0][-1][1] < piano < playfile(18)[0][-1][1]
-    html = (ROOT / "index.html").read_bytes()
-    data = json.loads(
-        re.search(rb'<script id="setloom-audition-data"[^>]*>(.*?)</script>', html, re.S)[1]
-    )
-    files = {e["id"]: ROOT / e["path"] for e in data["session"]["options"]}
-    assert len(files) == 47 and b"EURYDICE" in html
-    for m in re.finditer(
-        rb'<script type="application/octet-stream" id="file-([^"]+)">([^<]+)</script>', html
-    ):
-        p = files.pop(m[1].decode())
-        assert base64.b64decode(m[2], validate=True) == p.read_bytes()
+    for p in sorted((ROOT / "audio").rglob("*.mp3")):
         info = sf.info(p)
         assert info.frames == N and info.samplerate == SR and info.channels == 2, (p, info)
         y = sf.read(p, dtype="float32")[0]
@@ -88,14 +78,12 @@ def verify():
             assert np.min(rms[1:-8]) > 1e-4 and abs(y[-200:]).max() < 0.005
             assert peak <= -1 and -14 < lufs < -10
         del y
-    assert not files
     out = dict(
         seconds=N / SR,
         bars=BARS,
         notes=sum(counts.values()),
         programs=len(list(PATCH.glob("*.fxp"))),
         stems=46,
-        embedded=47,
         lufs=lufs,
         dbtp=peak,
         voice_s=vocal[0][0],

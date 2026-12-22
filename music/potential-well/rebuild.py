@@ -80,7 +80,6 @@ def main() -> None:
                 subprocess.run(
                     ["node", SONG / "artwork/cover.cjs", args.plate, out / "artwork"], check=True
                 )
-            run("page")
     print(out)
 
 

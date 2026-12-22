@@ -48,12 +48,11 @@ The patches command builds and checks the four presets in Surge XT.
 uv run --no-sync python music/potential-well/rebuild.py score --work well-score
 uv run --no-sync python music/potential-well/rebuild.py patches --work well-bank
 uv run --no-sync python music/potential-well/rebuild.py render --work well-mix
-uv run --no-sync setloom audition verify tmp/well-mix
 ```
 
 The render command uses the saved presets and MIDI. Add `--compose` to
-regenerate them from the physical states and performance code. The page opens
-locally at `tmp/well-mix/index.html`. The master is a stereo 24-bit WAV at
+regenerate them from the physical states and performance code. The master is
+`tmp/well-mix/render/Potential Well.wav`, a stereo 24-bit WAV at
 44.1 kHz. Free-running oscillators and unison can vary slightly between takes.
 
 The audio build requires FFmpeg, the local Surge XT VST3 plug-in and data,
