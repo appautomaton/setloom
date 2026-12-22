@@ -56,6 +56,9 @@ npx @appautomaton/setloom catalog nocturne/song.js           # who plays what an
 npx @appautomaton/setloom catalog nocturne/song.js --check   # is everything in the recipe there, and does every form draw?
 ```
 
+When the song changes, run `page` again with the same folder. The recipe and everything else you wrote in `song.js` stay as
+they are, and only the measurements below them are made anew.
+
 With a mix alone, `page mix.wav --out room` makes a quieter page whose abstract stage follows the loudness of the
 recording. `--layout folio` gives it a light layout.
 

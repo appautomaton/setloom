@@ -170,10 +170,26 @@ as `city` and `palms` do.
 
 ### Other pieces
 
-- **A scene** fills the picture behind the figure, as `sea` does, and is written in GLSL. For each pixel it says how
-  much light falls there, how much of the sky it hides, how much it glows and how far away it is. A look turns that into
-  silk, ink or print, so a scene never names a colour either. The comment at the top of `scenes/_scene.js` explains the
-  rest. Put whatever never changes in `still`, which is drawn once for each window size.
+- **A scene** fills the picture behind the figure, as `sea` does, and is written in GLSL. For each pixel it says how much
+  light falls there, how much of the sky it hides, how much it glows and how far away it is. A look turns that into silk,
+  ink or print, so a scene never names a colour either. This one is whole:
+
+  ```js
+  SetloomVisuals.scenes.haze = {
+    about: 'Bands of mist over the horizon that thicken with the air group.',
+    glsl: `void main() {
+      vec2 p = place();                          // -1 to 1 up the frame, and wider across.
+      float up = p.y - HORIZON, band = .5 + .5 * sin(up * 26. - uBars * .8 + 1.6 * sin(p.x * 1.3 + uBars * .25));
+      float cover = step(0., up) * exp(-up * 1.6) * band * (.6 + .4 * uAir);
+      o = vec4(.5 + .4 * uVoice, cover, 0., clamp(up, 0., 1.));   // light, cover, glow, deep
+    }`,
+  };
+  ```
+
+  The comment at the top of `scenes/_scene.js` explains the rest: a `still` pass for whatever never changes, which is drawn
+  once for each window size, a `paint` of its own for a look, `numbers` for what the shader can't find out by itself, and
+  `floor: true` for a scene that fills the whole frame, such as a room, and paints what lies below the horizon too.
+  `catalog --check` doesn't run shaders, so look at a new scene in a browser, where a mistake in it shows in the console.
 - **People and the things in their rooms** are in `forms/_people.js`. Each one is a black silhouette that fills a window
   104 wide and 78 high. `people.violinist(sway, strike)` returns the path, and you place it with the `m` of the path you
   put it in.

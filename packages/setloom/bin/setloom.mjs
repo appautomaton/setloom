@@ -11,6 +11,7 @@ Make a page for a song
   page MIX --midi FILE_OR_FOLDER --out FOLDER    plays the song and draws a picture that moves with its notes
   page MIX --stems FOLDER --out FOLDER           the same from the recordings of its parts, alone or along with --midi
   page MIX --out FOLDER                          only the mix: a listening page with a quiet abstract stage
+      The same command with the same FOLDER measures a changed song again and keeps the recipe you wrote.
       --title TEXT   --look NAME   --palette NAME   --layout aperture|folio (for a mix alone)
 
 Choose a picture

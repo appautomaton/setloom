@@ -102,6 +102,7 @@
   // The recipe a loom needs to draw a material, or null for one that is all SVG. States written for the song's
   // own cloth carry over where the material shares them; the others start from their first state.
   Loom.recipeFor = (recipe, key) => {
+    Loom.scenery.settle();
     const ingredient = Loom.ingredients[Loom.materials[key]?.gl], states = ingredient && Object.keys(ingredient.states);
     return ingredient ? {...recipe, ingredient, timeline: recipe.timeline.every(c => states.includes(c.state)) ? recipe.timeline : [{state: states[0]}]} : null;
   };
