@@ -113,6 +113,11 @@ const recipe = addSong('nocturne', {
 and leave. `draftRecipe(score, { shuffle: 7 })`, or `page --shuffle 7`, deals another figure, shot, look and palette to every
 scene by chance and cuts at the drops. Every number deals differently, so try a few and keep what suits the song.
 
+**Most pieces come in several kinds.** There are six whales, three cars, three buildings and three birds, and the block,
+sketch and glass looks can each be laid out in three ways. Each kind has a name of its own in the catalogue, such as `orca`
+or `sketch-dots`, and you use it like any other. A shuffle deals a family once before it comes back, and then takes another
+of its members.
+
 **A song that looks pale usually has six colours.** A palette with `colors`, or a plain one, gives the whole frame one hue
 at a time. The brilliant ones and `mix-<number>` carry eight, and each part of the song keeps its own.
 
@@ -178,9 +183,9 @@ npx @appautomaton/setloom catalog --roles
 ```
 
 Three of them carry most of the weight. `body` is the main volume, and every form needs one. `contour` is all the sketch
-look draws. `coat` is a second colour lying on a body, such as the ground floor of a hotel, and only the block look paints
-it. Without coats and tints a form is one flat colour there. `FormPath` and `Form` in `dist/types/visuals.d.ts` explain everything a path and a form can carry, and `pen`
-has helpers that make paths.
+look draws. `coat` is a second colour lying on a body, such as the ground floor of a hotel, and only block and glass paint
+it. Without coats and tints a form is one flat colour in block. `FormPath` and `Form` in `dist/types/visuals.d.ts` explain
+everything a path and a form can carry, and `pen` has helpers that make paths.
 
 | In `motion` | What it is |
 | --- | --- |
@@ -201,6 +206,9 @@ unless you draw them.
 Give your form `shots` of its own, or it is always framed as you drew it. One that hovers also names its `middle`, which
 stays in place when a shot comes closer.
 
+Another kind of something that is already there names the first of its family as `kin`, as `orca` does with
+`kin: 'whale'`. Make it differ in shape, in what it does or in how many there are. A new colour is the palette's work.
+
 `forms/coupe.js` is a good one to read first. `forms/whale.js` follows single parts of the song, `forms/piano.js` single
 notes, and `forms/tree.js` changes over the whole song. A form that also has `far(motion)` can stand behind the others,
 as `city` and `palms` do.
@@ -209,7 +217,7 @@ as `city` and `palms` do.
 
 - **A scene** fills the picture behind the figure, as `sea` does, and is written in GLSL. For each pixel it says how much
   light falls there, how much of the sky it hides, how much it glows and how far away it is. A look turns that into silk,
-  ink or print, so a scene never names a colour either. This one is whole:
+  ink, print or glass, so a scene never names a colour either. This one is whole:
 
   ```js
   SetloomVisuals.scenes.haze = {
@@ -235,7 +243,8 @@ as `city` and `palms` do.
   where on that ring each chapter stands.
 - **A look** is in `materials.js`. `style` paints each role in SVG. If it also needs a shader, add that to
   `ingredients/figure-gl.js` and name it in `gl`. One function in `PLAIN` in `scenes/_scene.js` then paints every scene
-  in it. Mark a shader pass `still` when nothing in it moves. Ask for `mips` only when another pass reads the result
+  in it. Another manner of a look shares its shader and differs by a number, as `uManner` does for `block-rays`, and names the
+  look as its `kin`. Mark a shader pass `still` when nothing in it moves. Ask for `mips` only when another pass reads the result
   blurred.
 
 ### What every piece keeps to
@@ -244,8 +253,8 @@ as `city` and `palms` do.
   frames, because people jump around in a song and may want to export it as video.
 - **All colour comes from the palette.** In `materials.js`, use `of(path, plain)` and `at(x, plain)`. They return the
   plain colour you pass for a six-colour palette, and a hue from the ring for a brilliant one.
-- **It leaves most of the machine to everyone else.** On an M5 Max with nothing else running, no look takes more than 9
-  of the 33 milliseconds in a frame of 2374 by 1614.
+- **It leaves most of the machine to everyone else.** On an M5 Max a frame of 2560 by 1440 takes between 3 and 11 of its
+  33 milliseconds, whatever the look, and up to about 25 while one figure turns into another.
 - **It says how big things are.** Put something very small beside something very large, as the rowing boat under the
   whale does.
 - **People stay small, or stay out.** A silhouette in a lit window reads as life. A person or a face that fills the frame

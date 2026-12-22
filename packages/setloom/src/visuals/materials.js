@@ -54,7 +54,7 @@
     block: {
       about: 'Flat cut colour, as on a travel poster. The sky steps outward from the sun in rings that open on the kick.',
       label: 'Block', gl: 'poster', detail: 2, under: c => c[1],
-      numbers: ({c, sun, rich, rings}) => { const deep = night(c, rich); return {uPlanes: [mix(c[2], mix(rings[5], deep, 0.72), rich), ...Array.from({length: 5}, (_, k) => mix(c[2], mix(rings[k], deep, [0, 0, 0.16, 0.40, 0.58][k]), rich)), rich ? sun[0] : c[3], deep, rich ? sun[0] : c[3]].flatMap(toLinear)}; },
+      numbers: ({c, sun, rich, rings}) => { const deep = night(c, rich); return {uManner: 0, uPlanes: [mix(c[2], mix(rings[5], deep, 0.72), rich), ...Array.from({length: 5}, (_, k) => mix(c[2], mix(rings[k], deep, [0, 0, 0.16, 0.40, 0.58][k]), rich)), rich ? sun[0] : c[3], deep, rich ? sun[0] : c[3]].flatMap(toLinear)}; },
       // Cut paper lives from many colours side by side. With a ring of hues every role is a sheet of its own, and trim is always the warm one.
       style: ({c, of, at, rich}) => p => {
         const deep = night(c, rich), body = of(p, c[4]), trim = mix(c[4], c[3], 0.45), warm = rich ? mix(at(0.16, trim), c[3], 0.35) : trim, second = p.tint === undefined ? at(0.66, body) : body;
@@ -69,14 +69,14 @@
     ink: {
       about: 'Wet ink on paper: black with a plain palette, watercolour with a brilliant one. Every struck note throws a drop.',
       label: 'Ink', gl: 'ink', detail: 2, under: c => c[3], bare: '#000',
-      reading: {body: ['#f00', 0], mass: [['#000', 0, 'source-over'], ['#00f', 6, 'lighter', true]], ledge: ['#000', 0, 'source-over'], plane: ['#000', 0, 'source-over'], tyre: ['#00f', 0], rim: ['#000', 0, 'source-over'], spoke: ['#00f', 0], dark: ['#00f', 0], accent: ['#0f0', 0], 'accent small': ['#00f', 1.6], light: ['#0f0', 0], lamp: ['#0f0', 0], figure: [['#000', 0, 'source-over'], ['#00f', 0]],
+      reading: {body: ['#f00', 0], mass: [['#000', 0, 'source-over'], ['#00f', 6, 'lighter', true]], ledge: ['#000', 0, 'source-over'], plane: ['#000', 0, 'source-over'], tyre: ['#00f', 0], rim: ['#000', 0, 'source-over'], spoke: ['#00f', 0], dark: ['#00f', 0], accent: ['#0f0', 0], 'accent small': ['#00f', 1.6], light: ['#0f0', 0], 'light small': [['#000', 0, 'source-over'], ['#0f0', 0]], lamp: ['#0f0', 0], figure: [['#000', 0, 'source-over'], ['#00f', 0]],
         limb: ['#00f', 10, 'lighter', true], thread: ['#00f', 5, 'lighter', true], seam: ['#00f', 3, 'lighter', true], line: ['#000', 4, 'source-over', true], ground: ['#00f', 4.5, 'lighter', true], air: ['#00f', 3.6, 'lighter', true], far: ['#400', 0, 'lighten']},
     },
     // As few strokes as will still say what it is: a broad nib for the outline, a fine one for what lies inside it,
     // and flat colour laid a little beside the line.
     sketch: {
       about: 'A pen drawing over a two-plate print on grained paper. The line thins where it faces the sun, and shadows are printed as grain.',
-      label: 'Sketch', gl: 'print', detail: 2, under: c => mix(c[3], WHITE, 0.45), bare: '#f00',
+      label: 'Sketch', gl: 'print', detail: 2, numbers: () => ({uManner: 0}), under: c => mix(c[3], WHITE, 0.45), bare: '#f00',
       reading: {body: ['#f00', 0], mass: ['#f00', 0], tyre: [['#f00', 0], ['#0d0', 0]], rim: ['#f00', 0, 'source-over'], spoke: ['#f00', 0, 'source-over'], dark: ['#0a0', 0], plane: ['#0f0', 0], dusk: ['#070', 0], shade: ['#080', 0], far: ['#00f', 0, 'lighten']},
       style: ({c, of, deep}) => p => {
         const o = p.o ?? 1, inside = deep(p.tint ?? 0.3), dab = (color, opacity) => [{fill: color, opacity, shift: [3.2, 2.6]}], main = (width, opacity = 1) => [{fill: 'deep', nib: width, lit: true, opacity: opacity * o}];
@@ -122,16 +122,20 @@
       }
       return out;
     },
-  ].map(make => { const made = new WeakMap(); return form => made.get(form) || made.set(form, make(form).map(([d, x, seed]) => [new Path2D(d), x, seed])).get(form); });
+  ].map(make => { const made = new WeakMap(); return form => made.get(form) || made.set(form, make(form).map(([d, x, seed]) => [new Path2D(d), x, seed, Loom.lines.reach(Loom.lines.flatten(d))])).get(form); });
+
+  // Another manner of a look: the same colours and the same shader, laid out in another way. `kin` names the look it belongs to.
+  const manner = (kin, number, label, about) => { const of = Loom.materials[kin]; return {...of, kin, label, about, numbers: inks => ({...of.numbers(inks), uManner: number})}; };
 
   const glass = (manner, label, about) => ({
-    about, label, gl: 'leaded', detail: 2, under: c => c[0], numbers: () => ({uManner: manner}),
+    about, ...(manner && {kin: 'glass'}), label, gl: 'leaded', detail: 2, under: c => c[0], numbers: () => ({uManner: manner}),
     tinted: ({c, of, at, rich}) => {
       const deep = night(c, rich), {rand} = Loom.pen;
       // One piece differs from the next in hue and in how much light it lets through.
-      const pieces = (tint, plain, spread) => (ctx, form, px) => {
+      const pieces = (tint, plain, spread) => (ctx, form, px, [left, top, right, bottom]) => {
         ctx.lineWidth = 3 * px; ctx.strokeStyle = LEAD;
-        for (const [path, x, seed] of CUTS[manner](form)) {
+        for (const [path, x, seed, [x0, y0, x1, y1]] of CUTS[manner](form)) {
+          if (x0 > right || x1 < left || y0 > bottom || y1 < top) continue;
           const r = rand(seed * 13.7 + 1), color = tint === undefined ? at(0.5 + 0.44 * x + 0.10 * (r - 0.5), plain) : at(tint + spread * (r - 0.5), plain), light = rand(seed * 5.1 + 3);
           ctx.fillStyle = light > 0.5 ? mix(color, WHITE, (light - 0.5) * 0.44) : mix(color, deep, (0.5 - light) * 0.66);
           ctx.fill(path); ctx.stroke(path);
@@ -150,6 +154,10 @@
     },
   });
   Object.assign(Loom.materials, {
+    'block-rays': manner('block', 1, 'Block, rays', 'Flat cut colour with the sky in rays that turn slowly around the sun and widen on the low notes.'),
+    'block-stripes': manner('block', 2, 'Block, stripes', 'Flat cut colour with five stripes that come in level and bend down around the sun, as painted on a wall in the seventies.'),
+    'sketch-lines': manner('sketch', 1, 'Sketch, engraved', 'The same pen drawing with its shadows and its sky in engraved lines, as on a banknote.'),
+    'sketch-dots': manner('sketch', 2, 'Sketch, dots', 'The same pen drawing over the coarse dots of a comic book.'),
     glass: glass(0, 'Glass', 'Leaded glass with the sun behind it. The sky is cut in rays and rings around the sun, every piece belongs to one part of the song, and the kick lets more light in.'),
     'glass-scales': glass(1, 'Glass, scales', 'The same window cut in overlapping scales, as in an art deco hall.'),
     'glass-lattice': glass(2, 'Glass, lattice', 'The same window in tall straight panes, cut across and corner to corner.'),

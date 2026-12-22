@@ -11,7 +11,7 @@
   const PIERS = both(s => [46, 138, 168, 198].map((x, i) => box(s * x - 3, -(468 - i * 8), 6, 232 - i * 8)).join('')), BANDS = both(s => [0, 1, 2, 3].map(i => box(s > 0 ? 222 : -430, -384 + i * 13, 208, 4)).join(''));
   // The sign: strokes for each letter, in a field 34 wide and 46 high.
   const LETTERS = {C: [[30, 8, 22, 1], [22, 1, 10, 1], [10, 1, 2, 10], [2, 10, 2, 36], [2, 36, 10, 45], [10, 45, 22, 45], [22, 45, 30, 38]], I: [[16, 1, 16, 45]], N: [[3, 45, 3, 1], [3, 1, 29, 45], [29, 45, 29, 1]], E: [[28, 1, 4, 1], [4, 1, 4, 45], [4, 45, 28, 45], [4, 22, 22, 22]], M: [[2, 45, 4, 1], [4, 1, 16, 28], [16, 28, 28, 1], [28, 1, 30, 45]], A: [[2, 45, 16, 1], [16, 1, 30, 45], [8, 29, 24, 29]]};
-  const WORD = [...'CINEMA'], SIGN = [254, -678, 78, 420], strokes = (draw, i) => LETTERS[WORD[i]].map(([a, b, c, d]) => draw(SIGN[0] + 23 + a, SIGN[1] + 44 + i * 61 + b, SIGN[0] + 23 + c, SIGN[1] + 44 + i * 61 + d)).join('');
+  const WORD = [...'CINEMA'], SIGN = [254, -678, 78, 420], LETTER = WORD.map((name, i) => LETTERS[name].map(([a, b, c, d]) => bar(SIGN[0] + 23 + a, SIGN[1] + 44 + i * 61 + b, SIGN[0] + 23 + c, SIGN[1] + 44 + i * 61 + d, 3.8)).join(''));
   const [sx, sy, sw, sh] = SIGN, BLADE = `M${sx} ${sy + 26}Q${sx} ${sy} ${sx + sw / 2} ${sy - 10}Q${sx + sw} ${sy} ${sx + sw} ${sy + 26}V${sy + sh - 20}L${sx + sw / 2} ${sy + sh + 14}L${sx} ${sy + sh - 20}Z`;
   const edge = Array.from({length: 46}, (_, i) => { const q = i / 46 * 2, y = q < 1 ? sy + 34 + (sh - 62) * q : sy + sh - 28 - (sh - 62) * (q - 1); return circle(q < 1 ? sx + 7 : sx + sw - 7, y, 3); });
   // The canopy, its board and the bulbs beneath it.
@@ -30,7 +30,7 @@
       const pitches = lead.flatMap(part => sound.notes[part].map(note => note[2])).filter(Boolean), low = Math.min(...pitches, 127), high = Math.max(...pitches, low + 1);
       const row = ([, , pitch]) => by + bh - 12 - Math.round((((pitch || low) - low) / (high - low)) * 6) * 5.4, note = ([s, long]) => [Math.max(bx + 6, bx + 6 + (bw - 12) * (s - from) / span), Math.min(bx + bw - 6, bx + 6 + (bw - 12) * (s + Math.max(long, span * 0.02) - from) / span)];
       const marks = coming.map(([one, part]) => { const [a, b] = note(one); return b - a > 1.5 ? {now: one[0] <= t && one[0] + one[1] > t, part, d: box(a, row(one) - 2.4, b - a - 1.2, 4.8)} : null; }).filter(Boolean);
-      const letter = i => { const at = (beat + (i < 0 ? 1 : 0)) % 8; return at >= 6 ? (at === 7 && beats % 1 > 0.5 ? 0.25 : 1) : i < at ? 1 : i === at ? 0.18 + 0.82 * k : 0.18; };
+      const letter = i => { const at = (beat + (i < 0 ? 1 : 0)) % 8; return at >= 6 ? (at === 7 && beats % 1 > 0.5 ? 0.25 : 1) : i < at ? 1 : i === at ? k : 0; };
       out.push({d: 'M-620 0H620', role: 'ground', tier: 1}, {d: FRONT + 'Z', role: 'body', tier: 1}, {d: FRONT, role: 'contour', tier: 1, hide: BLADE},
         {d: both(s => box(s > 0 ? 222 : -430, -404, 208, 404)), role: 'coat', tint: 0.62, tier: 2}, {d: box(-206, -494, 412, 268), role: 'coat', tint: 0.86, tier: 2},
         {d: box(-430, -404, 30, 404) + box(388, -404, 42, 404), role: 'dusk', tier: 2, o: 0.5}, {d: box(-430, -150, 860, 60), role: 'dusk', tier: 2, o: 0.45},
@@ -51,7 +51,7 @@
       for (const i of [0, 1, 2]) out.push({d: [...bulbs, ...rim].filter((_, b) => b % 3 === i).join(''), role: 'light', tint: 0.12, small: true, tier: 1, o: (run + i) % 3 === 0 ? 0.22 : 1});
       out.push({d: box(sx - 24, sy + 90, 26, 10) + box(sx - 24, sy + sh - 90, 26, 10), role: 'dark', tier: 2}, {d: BLADE, role: 'mass', tint: 0.02, tier: 1}, {d: `M${sx + 14} ${sy + 32}Q${sx + 14} ${sy + 12} ${sx + sw / 2} ${sy + 4}Q${sx + sw - 14} ${sy + 12} ${sx + sw - 14} ${sy + 32}V${sy + sh - 28}L${sx + sw / 2} ${sy + sh - 2}L${sx + 14} ${sy + sh - 28}Z`, role: 'dark', tier: 2, tube: ''}, {d: BLADE, role: 'contour', tier: 1});
       for (const i of [0, 1, 2]) out.push({d: edge.filter((_, b) => b % 3 === i).join(''), role: 'light', tint: 0.12, small: true, tier: 2, o: (run + i) % 3 === 0 ? 0.22 : 1});
-      WORD.forEach((_, i) => out.push({d: strokes((a, b, c, d) => bar(a, b, c, d, 3.4), i), tube: strokes((a, b, c, d) => `M${a} ${b}L${c} ${d}`, i), role: 'light', small: true, tint: 0.92, tier: 1, o: letter(i)}));
+      WORD.forEach((_, i) => out.push({d: LETTER[i], role: 'ledge', small: true, tier: 1, tube: '', o: 0.22}, {d: LETTER[i], role: 'light', small: true, tint: 0.92, tier: 1, o: letter(i)}));
       out.push({d: PALM(-470, t) + PALM(478, t), role: 'dark', tier: 2, tube: ''});
       return out;
     },

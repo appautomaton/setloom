@@ -109,6 +109,8 @@ Loom.lines = (function () {
   const pen = (d, width, upto = 1, light = null) => strokes(`${width.toFixed(2)}|${upto.toFixed(3)}|${light === null ? '' : light.toFixed(2)}|${d}`);
 
   // One outline becoming another. Both are kept corner for corner, so the change begins and ends exactly on the drawings.
+  // The box around a path: left, top, right, bottom.
+  const reach = subs => subs.reduce((all, {points}) => points.reduce(([l, t, r, b], [x, y]) => [Math.min(l, x), Math.min(t, y), Math.max(r, x), Math.max(b, y)], all), [Infinity, Infinity, -Infinity, -Infinity]);
   const apply = ([a, b, c, d, e, f], subs) => subs.map(({points, closed}) => ({closed, points: points.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f])}));
   function measure({points, closed}) {
     const ring = closed ? [...points, points[0]] : points, at = [0];
@@ -146,5 +148,5 @@ Loom.lines = (function () {
   const between = ({from, to, closed}, k) => `M${from.map(([x, y], i) => `${n(x + (to[i][0] - x) * k)} ${n(y + (to[i][1] - y) * k)}`).join('L')}${closed ? 'Z' : ''}`;
   const length = ({points, closed}) => (closed ? [...points, points[0]] : points).reduce((sum, p, i, all) => i ? sum + Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) : 0, 0);
   const trace = ({points, closed}) => `M${points.map(p => p.map(n).join(' ')).join('L')}${closed ? 'Z' : ''}`;
-  return {flatten, pen, apply, plan, between, length, trace};
+  return {flatten, pen, apply, reach, plan, between, length, trace};
 })();

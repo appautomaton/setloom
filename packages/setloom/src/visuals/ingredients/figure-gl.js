@@ -99,10 +99,12 @@ void main() {
 }`;
   Loom.ingredients.lit = {...silk, name: 'lit', passes: [...cloth({scale: 0.5}), ...scenes, {name: 'lit', scale: 1, mips: true, glsl: LIT}], lens: {uBloom: 0.12, uVignette: 0.75}};
 
-  // Flat planes, as on a travel poster: sky, rings around the sun, the sun itself, ground, and the sun's path on the water.
-  // `uPlanes` holds their colours: the sky, five rings from the sun outward, the sun, the ground and the path.
+  // Flat planes, as on a travel poster: sky, bands of colour around the sun, the sun itself, ground, and the sun's path on the water.
+  // `uManner` says how the bands lie: 0 rings, 1 rays that turn, 2 stripes that come in level and bend down around the sun.
+  // `uPlanes` holds their colours: the sky, five bands from the sun outward, the sun, the ground and the path.
   const POSTER = EDGE + scenery.glsl('poster') + `
 uniform vec3 uPlanes[9];
+uniform float uManner;
 ` + scenery.painters('poster') + `
 // Two flat colours mixed as a printer's screen or an SVG would, by eye instead of by light.
 vec3 tint(vec3 under, vec3 over, float k) { return pow(mix(pow(under, vec3(1. / 2.2)), pow(over, vec3(1. / 2.2)), k), vec3(2.2)); }
@@ -110,7 +112,18 @@ void main() {
   vec2 p = place(), s = p - sunAt();
   float px = 1. / uRes.y, up = p.y - HORIZON, flow = uBars * .25, edge = RADIUS + .028 * uVoice, far = length(s);
   vec3 back = uPlanes[0], glint = mix(uPlanes[8], uPal[3], uNight);
-  for (int k = 5; k > 0; k--) back = mix(back, uPlanes[k], 1. - smoothstep(-px, px, far - edge - float(k) * (.30 + .02 * uLow * (k % 2 == 1 ? 1. : -.6))));
+  if (uManner < .5) for (int k = 5; k > 0; k--) back = mix(back, uPlanes[k], 1. - smoothstep(-px, px, far - edge - float(k) * (.30 + .02 * uLow * (k % 2 == 1 ? 1. : -.6))));
+  else if (uManner < 1.5) {
+    // Ten rays, the brightest pair opposite the darkest. Low notes make them wider.
+    float turn = atan(s.y, s.x) / 6.28319 * 10. + uBars * .125, k = mod(floor(turn), 10.), ray = (abs(fract(turn) - .5) - .25 - .035 * uLow) * far * .628;
+    back = mix(back, uPlanes[int(abs(k - 4.5) + .6)], 1. - smoothstep(-px, px, ray));
+    back = mix(back, uPlanes[0], 1. - smoothstep(-px, px, far - edge - .07));
+  } else {
+    // They turn around a point below the sun, so all five are in the picture and the sun stands in front of them.
+    vec2 q = s + vec2(0., .60 * edge);
+    float r = q.x < 0. ? q.y : q.y < 0. ? q.x : length(q), wide = .150 + .012 * uLow, from = edge - .13;
+    for (int k = 5; k > 0; k--) back = mix(back, uPlanes[k], (1. - smoothstep(-px, px, r - from - float(k) * wide)) * smoothstep(-px, px, r - from));
+  }
   back = mix(back, uPlanes[6], 1. - smoothstep(-px, px, far - edge));
   if (up > -px) { ${scenery.each('poster', 'p', fn => `back = ${fn}(back, s, p);`)} }
   vec3 ground = uPlanes[7];
@@ -236,17 +249,22 @@ void main() {
   };
 
   // A two-plate print. Paper, a sun, and one second colour laid down as fine grain, a hair out of register.
+  // `uManner` says what the tone is made of: 0 grain, 1 engraved lines, 2 the dots of a printer's screen.
   // Red is the figure's volumes, green what is hollow or in shade, blue a distant shape. The lines themselves are SVG.
   const PRINT = EDGE + scenery.glsl('print') + `
-float sand;
+uniform float uManner;
+float sand, soft = .10;
 // Grain gets denser instead of darker, so a shadow is always clean colour on clean paper.
-float grains(float density) { return smoothstep(sand - .10, sand + .10, density * 1.12 - .06); }
+float grains(float density) { return smoothstep(sand - soft, sand + soft, density * 1.12 - .06); }
 ` + scenery.painters('print') + `
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, p = (gl_FragCoord.xy * 2. - uRes) / uRes.y, dot_ = gl_FragCoord.xy / max(1., uRes.y / 1000.);
   // Specks are round and lie at no angle, so no pixel grid shows however large the picture is.
   sand = clamp((noise(mat2(.87, .49, -.49, .87) * dot_ * .78) - .5) * 1.35 + .5, 0., 1.) * .68 + .32 * hash(gl_FragCoord.xy);
-  float px = 2. / uRes.y, horizon = HORIZON, up = p.y - horizon, flow = uTime * .5, day = smoothstep(.03, .16, dot(uPal[0], vec3(.33)));
+  float px = 2. / uRes.y;
+  if (uManner > 1.5) { vec2 cell = fract(mat2(.87, .49, -.49, .87) * p * 46.) - .5; sand = 2. * dot(cell, cell); soft = 74. * px; }
+  else if (uManner > .5) { sand = abs(fract(dot(p, vec2(.34, .94)) * 74. + .8 * noise(p * 5.)) - .5) * 2.; soft = 100. * px; }
+  float horizon = HORIZON, up = p.y - horizon, flow = uTime * .5, day = smoothstep(.03, .16, dot(uPal[0], vec3(.33)));
   float fibre = noise(p * vec2(240., 80.)) * .5 + noise(p * vec2(60., 190.)) * .5;
   vec3 paper = mix(uPal[3], vec3(1.), .45) * (.955 + .05 * fibre);
   vec3 low = mix(uPal[2], uSun[1], uRich), high = mix(mix(uPal[2], uPal[3], .55), uSun[0], uRich);

@@ -4,7 +4,7 @@
   const {n, box, circle, cut, rand, ease} = Loom.pen, TAU = Math.PI * 2;
   const both = make => [1, -1].map(make).join(''), each = (count, make) => Array.from({length: count}, (_, i) => make(i)).join('');
   // The mass steps back three times. The crown is five fans, each narrower and standing behind the one below it.
-  const STEPS = [[262, 104], [208, 232], [160, 398], [118, 600]], FANS = [[128, 596, 128], [100, 640, 146], [74, 690, 152], [50, 746, 142], [28, 800, 122]], TIP = 1060;
+  const STEPS = [[262, 104], [208, 232], [160, 398], [118, 600]], FANS = [[128, 596, 128], [100, 640, 146], [74, 690, 152], [50, 746, 142], [28, 800, 122]], TIP = 1060, REACH = 4000;
   const fan = ([w, y, h], k = 0) => { const a = w - k, u = h - k; return `M${-a} ${-y}C${n(-a)} ${n(-y - u * 0.62)} ${n(-a * 0.50)} ${n(-y - u * 0.94)} 0 ${n(-y - u)}C${n(a * 0.50)} ${n(-y - u * 0.94)} ${n(a)} ${n(-y - u * 0.62)} ${a} ${-y}Z`; };
   const side = s => STEPS.map(([x, y], i) => [[s * x, -(STEPS[i - 1]?.[1] ?? 0)], [s * x, -y]]).flat(), SHAFT = [...side(-1), ...side(1).reverse()].map(p => p.join(' ')).join('L');
   // Rays in every fan, with a window like a flame between each pair.
@@ -28,7 +28,7 @@
       const add = (map, key, d) => map.set(key, (map.get(key) || '') + d);
       cells.forEach((c, i) => { const slow = Math.floor(bars / 2 + rand(i * 1.7)), who = rand(i * 3.1 + slow * 7.7); if (who < 0.62) add(lit, parts[Math.floor(who / 0.62 * count)], pane(c)); });
       near.forEach(([x, y, house], i) => { if (rand(i * 5.3 + 2) < 0.4) add(small, house * 3 + i % 3, pane([x, y], 5.5, 12)); });
-      const beam = (x, a, wide) => { const [u, v] = [x + 1500 * Math.sin(a), -1500 * Math.cos(a)], c = 1500 * wide * Math.cos(a), z = 1500 * wide * Math.sin(a); return `M${x} -20L${n(u - c)} ${n(v - z)}L${n(u + c)} ${n(v + z)}Z`; };
+      const beam = (x, a, wide) => { const [u, v] = [x + REACH * Math.sin(a), -REACH * Math.cos(a)], c = REACH * wide * Math.cos(a), z = REACH * wide * Math.sin(a); return `M${x} -20L${n(u - c)} ${n(v - z)}L${n(u + c)} ${n(v + z)}Z`; };
       const beams = [[-430, 0.42, 0.034, 0.11], [-330, -0.10, 0.026, 0.17], [340, -0.36, 0.034, 0.13], [470, 0.14, 0.026, 0.19]].map(([x, a, w, v], i) => beam(x, a + 0.26 * Math.sin(bars * TAU * v + i * 2), w));
       const crown = FANS.map((_, i) => 0.18 + 0.82 * ease(i * 0.15, i * 0.15 + 0.25, full) * (0.78 + 0.22 * kick));
       return [
@@ -43,7 +43,7 @@
         {d: STEPS.slice(0, 3).map(([x, y], i) => { const inside = STEPS[i + 1][0]; return both(s => box(s > 0 ? inside : -x - 4, -y - 7, x - inside + 4, 10)); }).join(''), role: 'ledge', tier: 2},
         // The crown, from the highest fan at the back to the widest in front.
         {d: cut([[-8, -905], [-3, -960], [0, -TIP], [3, -960], [8, -905]]), role: 'ledge', small: true, tier: 1}, {d: circle(0, -TIP, 6), role: 'accent', small: true, tint: 0.02, tier: 1, o: 0.35 + 0.65 * Math.max(0, Math.sin(bars * TAU / 2))},
-        ...FANS.map((f, i) => [{d: fan(f), role: 'ledge', tier: 1}, {d: fan(f, 6), role: i % 2 ? 'mass' : 'coat', tint: 0.08 + 0.08 * i, tier: 2, tube: ''}, {d: spokes[i], role: 'line', tier: 3}, {d: flames[i], role: 'light', small: true, tint: 0.14, tier: 1, o: crown[i]}, {d: fan(f), role: 'contour', fine: true, tier: 1}]).reverse().flat(),
+        ...FANS.map((f, i) => [{d: fan(f), role: 'body', tier: 1, tube: ''}, {d: fan(f), role: 'coat', tint: 0.08 + 0.08 * i, tier: 2, tube: ''}, {d: fan(f), role: 'thread', tier: 2}, {d: spokes[i], role: 'line', tier: 3}, {d: flames[i], role: 'light', small: true, tint: 0.14, tier: 1, o: crown[i]}, {d: fan(f), role: 'contour', fine: true, tier: 1}]).reverse().flat(),
         {d: box(-134, -606, 268, 12), role: 'ledge', small: true, tier: 1},
         // The way in: a door as tall as a house, with its own small arch. Someone is always just arriving.
         {d: 'M-58 0V-70C-58 -112 -24 -130 0 -134C24 -130 58 -112 58 -70V0Z', role: 'ledge', tier: 2}, {d: 'M-46 0V-66C-46 -100 -20 -116 0 -120C20 -116 46 -100 46 -66V0Z', role: 'plane', tier: 2}, {d: 'M-46 0V-66C-46 -100 -20 -116 0 -120C20 -116 46 -100 46 -66V0Z', role: 'light', tint: 0.16, tier: 1, o: 0.75 + 0.25 * kick},

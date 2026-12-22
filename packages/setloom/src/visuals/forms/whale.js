@@ -149,7 +149,7 @@
     draw(motion) {
       const {sound, t} = motion, wave = t * sound.score.bpm / 480, rise = 22 * Math.sin(wave * TAU * 0.5), out = [];
       const animal = (w, main, phase) => {
-        const {at, k} = w, beat = 0.24 * Math.sin((wave + phase) * TAU + 0.9), near = place(...at(0.275, 46 * k), beat + 0.10, 0.92 * k), back = place(...at(0.315, 38 * k), beat * 0.7 - 0.5, 0.66 * k);
+        const {at, k} = w, beat = 0.24 * Math.sin((wave + phase) * TAU + 0.9), near = place(...at(0.275, 40 * k), beat - 0.42, 0.90 * k), back = place(...at(0.315, 38 * k), beat * 0.7 - 0.86, 0.66 * k);
         const hide = `M${moved(near, Loom.lines.flatten(PADDLE)[0].points).map(join).join('L')}Z`;
         return [
           {d: PADDLE, role: 'dark', tier: 2, m: back}, {d: w.HULL, role: main ? 'body' : 'mass', tint: main ? undefined : 0.72, tier: 1},
@@ -159,7 +159,7 @@
           {d: w.WHITE + w.EYE + w.SADDLE, role: 'contour', fine: true, hide, tier: 1}, {d: w.MOUTH, role: 'seam', tier: 2}, {d: w.MOUTH, role: 'contour', fine: true, tier: 1},
           {d: circle(...at(0.118, -3 * k), 3.6 * k, 4.2 * k), role: 'figure', tier: 1},
           ...(main ? spots(motion, at, (s, side) => -w.b(s) * (0.86 - 0.62 * side), [0.20, 0.90]) : []),
-          {d: PADDLE, role: main ? 'mass' : 'dark', tint: main ? undefined : 0.72, tier: 1, m: near}, {d: 'M34 2C54 40 66 94 56 126C46 150 14 148 -8 122C28 116 40 60 34 2Z', role: 'shade', flat: true, tier: 2, m: near, o: 0.8},
+          {d: PADDLE, role: main ? 'body' : 'mass', tint: main ? undefined : 0.72, tier: 1, m: near}, {d: PADDLE, role: 'seam', tier: 2, m: near}, {d: 'M34 2C54 40 66 94 56 126C46 150 14 148 -8 122C28 116 40 60 34 2Z', role: 'shade', flat: true, tier: 2, m: near, o: 0.8},
           {d: w.HULL, role: 'contour', hide, fine: !main, tier: 1}, {d: PADDLE, role: 'contour', fine: !main, tier: 1, m: near},
         ];
       };
