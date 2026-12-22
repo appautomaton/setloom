@@ -141,8 +141,8 @@
       const milk = mix(c[3], WHITE, 0.4), lamp = p => mix(mix(c[3], WHITE, 0.3), of(p, c[5]), 0.28 + 0.2 * rich), small = p => p.small ? 1.6 : 3;
       return p => ({
         body: () => [[pieces(p.tint, c[2], 0.14), 0], [LEAD, 6, 'source-over']], coat: () => rich ? [[pieces(p.tint ?? 0.8, c[2], 0.10), 0], [LEAD, 4, 'source-over']] : undefined,
-        mass: () => piece(mix(p.tint === undefined ? at(0.66, c[4]) : of(p, c[4]), WHITE, 0.10), 4), ledge: () => piece(mix(milk, of(p, c[3]), 0.2)), plane: () => piece(mix(deep, at(0.6, c[4]), 0.42)), pane: () => piece(mix(deep, c[4], 0.12), 2),
-        light: () => piece(lamp(p), small(p)), accent: () => piece(p.tint === undefined ? c[5] : of(p, c[5]), p.matte ? 0.8 : small(p)), dark: () => piece(mix(deep, at(0.72, c[1]), 0.35)), tyre: () => piece('#17141d', 4), rim: () => piece(milk), spoke: () => [[LEAD, 0, 'source-over']],
+        mass: () => piece(mix(p.tint === undefined ? at(0.66, c[4]) : of(p, c[4]), WHITE, 0.10), p.small ? 1.4 : 4), ledge: () => piece(mix(milk, of(p, c[3]), 0.2), small(p)), plane: () => piece(mix(deep, at(0.6, c[4]), 0.42)), pane: () => piece(mix(deep, c[4], 0.12), 2),
+        light: () => piece(lamp(p), small(p)), accent: () => piece(p.tint === undefined ? c[5] : of(p, c[5]), p.matte ? 0.8 : small(p)), dark: () => piece(mix(deep, at(0.72, c[1]), 0.35), p.small ? 1 : 3), tyre: () => piece('#17141d', 4), rim: () => piece(milk), spoke: () => [[LEAD, 0, 'source-over']],
         figure: () => [[LEAD, 0, 'source-over']], dusk: () => [[mix('#ffffff', deep, 0.62), 0, 'multiply']], shade: () => [[mix('#ffffff', deep, 0.55), 0, 'multiply']],
         limb: () => rod(mix(of(p, c[2]), WHITE, 0.12), 8), thread: () => rod(mix(of(p, c[3]), WHITE, 0.15), 1.6), contour: () => p.fine ? undefined : [[LEAD, 4, 'source-over']], seam: () => [[LEAD, 2.6, 'source-over']],
         ground: () => [[LEAD, 5, 'source-over']], air: () => rod(milk, 1.6), far: () => piece(mix(mix(deep, at(0.62, c[1]), 0.5), c[2], 0.18), 3), lamp: () => [[lamp(p), 0, 'source-over']],
