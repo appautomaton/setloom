@@ -47,6 +47,7 @@
     {d: ribbon([[0, -640], [0, -690], [0, -724]], [5, 3, 0.8]), tube: 'M0 -648V-724', role: 'dark', tier: 1},
     {d: OUTLINE + 'Z', role: 'body', tier: 1},
     {d: OUTLINE, role: 'contour', tier: 1},
+    {d: `M-104 0V-424${rise}V-616C-32 -634 -18 -646 0 -648C18 -646 32 -634 32 -616${fall}V0Z`, role: 'coat', tint: 0.84, tier: 2}, {d: both(s => slab(s, 104, 470, -104, 104)), role: 'coat', tint: 0.62, tier: 2},
     // The ends turn away like the side of a drum, and the tower throws its shadow along the left wing.
     {d: box(-470, -340, 34, 340), role: 'dusk', tier: 2, o: 0.62}, {d: box(-436, -390, 40, 390), role: 'dusk', tier: 2, o: 0.32}, {d: box(458, -340, 12, 340), role: 'dusk', tier: 2, o: 0.35},
     {d: `M-104 -424H-150V-408H-168L-190 -392V-104H-104Z`, role: 'dusk', tier: 2, o: 0.36},
@@ -93,6 +94,7 @@
   Loom.forms.hotel = {
     about: 'An art deco beach hotel with a finned tower and a lit sign. Other rooms light up on every beat, with their guests in them.',
     box: [1080, 724], fill: [0.9, 0.95], at: 0.46, ground: 0,
+    shots: [{}, {size: [1.9, 1.7], x: 0.68, sun: {at: 0.12, size: 0.7}}, {size: 0.5, x: 0.30, sun: {at: 0.64, size: 1.25}}],
     draw({flow = 0, kick = 0, t = 0}) {
       // Each beat lights another set of rooms. A room that changes fades; it never snaps.
       const beats = flow * 16, beat = Math.floor(beats), k = ease(0, 0.3, beats - beat), on = (w, b) => rand(w.id * 3.7 + b * 1.3) < 0.44, sway = beats * Math.PI / 2;

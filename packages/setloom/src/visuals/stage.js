@@ -85,7 +85,7 @@
     }
 
     const scene = () => ({look, palette, song: !picked, songLook: !pinned, ...(recipe.forms && (picked || {form: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].form, behind: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].behind}))});
-    // Any of: look, form, behind, palette. `form: null` hands the figures back to the song, `look: null` the look and
+    // Any of: look, form, behind, shot, palette. `shot` is how the figure is framed, as in a recipe. `form: null` hands the figures back to the song, `look: null` the look and
     // `palette: 'song'` the colours, and `behind: null` clears the backdrop.
     // Every change is animated unless `instant` is true.
     function set(next, instant = false) {
@@ -97,11 +97,11 @@
         tint = instant ? null : {from: palette, began: performance.now()};
         palette = next.palette;
       }
-      if ('form' in next || 'behind' in next) {
-        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : picked?.behind;
+      if ('form' in next || 'behind' in next || 'shot' in next) {
+        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : 'form' in next ? picked?.behind : now.behind, shot = 'shot' in next ? next.shot : form === picked?.form ? picked.shot : undefined;
         if (form) known('form', form, forms);
         if (behind) known('backdrop', behind, distances);
-        picked = form ? {form, behind: behind && behind !== form ? behind : undefined} : null;
+        picked = form ? {form, behind: behind && behind !== form ? behind : undefined, ...(shot && {shot})} : null;
         turn = instant || !onScreen ? null : {from: onScreen, began: performance.now()};
       }
       return scene();

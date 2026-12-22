@@ -298,6 +298,7 @@
     about: 'An old plum tree that grows over the whole song. Every part has a branch of its own, which grows when the part is first heard, and each note lights a flower on it. '
       + 'The tree is in full blossom where the song is fullest, and at the end the petals fall.',
     box: [1380, 725], fill: [0.96, 0.96], at: 0.52, ground: 0,
+    shots: [{}, {size: [2.4, 2.2], x: 0.74, sun: {at: 0.30, size: 0.6, high: 0.12}}, {size: 0.5, x: 0.30, sun: {at: 0.62, size: 1.25}}],
     draw({sound, t, flow = 0, kick = 0, grown = 0, full = 0, ebb = 0}) {
       const bars = flow * 4, wind = 0.6 * Math.sin(bars * TAU / 4) + 0.4 * Math.sin(bars * TAU / 2.5 + 1);
       const count = sound.score.parts.length, {branches, peak, petals, lying} = song(sound);

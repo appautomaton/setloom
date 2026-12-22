@@ -14,7 +14,8 @@
 
   Loom.forms.whale = {
     about: 'A humpback crossing the sky. One slow wave runs down its spine every two bars, and the spots on its flank are the parts of the song. A rowing boat waits below.',
-    box: [1240, 640], fill: [0.94, 0.94], at: 0.5, ground: 0, floats: true,
+    box: [1240, 640], fill: [0.94, 0.94], at: 0.5, ground: 0, floats: true, middle: 330,
+    shots: [{}, {size: [2, 1.8], x: [1.02, 0.82], sun: {at: 0.24, size: 0.6, high: 0.16}}, {size: 0.42, x: [0.38, 0.30], sun: {at: 0.64, size: 1.25}}],
     draw({sound, t, kick = 0}) {
       const bar = t * sound.score.bpm / 240, wave = bar / 2, y0 = -372 - 20 * Math.sin(wave * TAU * 0.5);
       const spine = s => [-LONG * 0.53 + LONG * s, y0 + 5 * Math.sin(wave * TAU + 0.6) * (1 - s) + 78 * Math.max(0, s) ** 2.1 * Math.sin(TAU * (0.42 * s - wave)) - 26 * s * s];

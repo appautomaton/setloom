@@ -5,7 +5,8 @@
 // Ingredient: {name, states: {name: {param: number | number[]}}, passes: [{name, scale | size, glsl, when?, mips?, still?}]}
 //   Each pass writes `out vec4 o` and reads earlier passes as `uniform sampler2D <name>`.
 //   `mips` builds smaller copies of a pass, for those that are read blurred. The last pass needs them if the lens blooms.
-//   `still` marks a texture that never changes with time or sound, so it is drawn once per window size.
+//   `still` marks a texture that never changes with time or sound, so it is drawn once per window size, and again when a shot
+//   moves the sun and the texture shows it.
 //   `when` says from the numbers it would get whether a pass has anything to show. Until it does, nothing is made for it
 //   and the passes that read it see black. Two looks that share a pass share its picture too.
 //   The last pass is linear light. The shared lens turns it into the final image.
@@ -252,11 +253,15 @@ void main() {
     return {score, notes: byPart, words: score.words || [], control, row, level, measured, weight, group, after, place, touch, nextSound, story};
   }
 
+  // Where the sun stands, or the moon at night: [across, above the horizon, radius], in half frame heights from the middle of the
+  // horizon. `at` is its share of the way across, `size` 1 is the usual one, and `high` lifts it, by shares of the frame's height.
+  const sunOf = ({at = 0.64, size = 1, high = 0} = {}, aspect) => [(at * 2 - 1) * aspect, 0.48 * size + high * 2, 0.72 * size];
+
   // What a form is given to move by at second `t`. `bars` counts the bars since the song began, `turn` is twice that and `flow` a quarter.
   // `kick` and `lean` follow the low and the lead group of the recipe. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
   function motion(sound, recipe, t, aspect = 16 / 9) {
     const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
-    return {sound, t, aspect, bars, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
+    return {sound, t, aspect, sun: sunOf({}, aspect), bars, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
   }
 
   const samePass = (a, b) => a.name === b.name && a.glsl === b.glsl && a.scale === b.scale && String(a.size) === String(b.size) && a.mips === b.mips && a.precise === b.precise && a.still === b.still;
@@ -425,7 +430,9 @@ void main() {
       for (const pass of passes) {
         if (pass.when && !pass.when(known)) { inputs.push([pass.name, nothing]); continue; }
         fit(pass, width, height);
-        if (!(pass.done && pass.still)) {
+        const sunny = pass.still && pass.prog.uniforms.uSunSpot && String(extra.uSunSpot);
+        if (!(pass.done && pass.still && pass.sunny === sunny)) {
+          pass.sunny = sunny;
           gl.bindFramebuffer(gl.FRAMEBUFFER, pass.fbo);
           run(pass.prog, inputs, pass.w, pass.h, values);
           if (pass.mips) {
@@ -455,5 +462,5 @@ void main() {
     return global.Loom.recipes[name] = {score: name, ingredient: global.Loom.ingredients.silk, ...PLAIN, ...given, groups: {low: {window: 0.06, ...low}, voice: {window: 0.5, ...voice}, air}};
   }
 
-  global.Loom = {createLoom, createSound, motion, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, scenes: {}, recipes: {}};
+  global.Loom = {createLoom, createSound, motion, sunOf, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, scenes: {}, recipes: {}};
 })(globalThis);

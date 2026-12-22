@@ -94,7 +94,7 @@
     });
   };
 
-  // Another cast for every scene, by chance: figure, backdrop, look and colours, each unlike the one before it. The same number
+  // Another cast for every scene, by chance: figure, how it is framed, backdrop, look and colours, each unlike the one before it. The same number
   // always deals the same. Where the music drops the picture cuts, and elsewhere one figure turns into the next.
   function shuffled(score, number) {
     let state = Math.imul(number + 1, 0x9E3779B1);
@@ -102,7 +102,9 @@
     // Everything is dealt once before anything comes again.
     const dealer = all => { let deck = [], last; return not => { if (!deck.some(x => x !== last && x !== not)) deck.push(...all.map(x => [chance(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x)); [last] = deck.splice(deck.findIndex(x => x !== last && x !== not), 1); return last; }; };
     const far = Object.keys(Loom.forms).filter(f => Loom.forms[f].far), form = dealer(Object.keys(Loom.forms)), behind = dealer([...Object.keys(Loom.scenes), ...far]), look = dealer(Object.keys(Loom.looks)), named = dealer(Object.keys(Loom.palettes).filter(p => Loom.palettes[p].ring));
-    const scene = (at, over) => { const figure = form(); return {at, form: figure, behind: behind(figure), look: look(), palette: chance() < 0.35 ? `mix-${Math.floor(chance() * 1e4)}` : named(), ...over}; };
+    let way = -1;
+    const framing = figure => { const {shots = [{}]} = Loom.forms[figure], left = shots.map((_, i) => i).filter(i => i !== way || shots.length < 2); way = left[Math.floor(chance() * left.length)]; return shots[way]; };
+    const scene = (at, over) => { const figure = form(); return {at, form: figure, behind: behind(figure), shot: framing(figure), look: look(), palette: chance() < 0.35 ? `mix-${Math.floor(chance() * 1e4)}` : named(), ...over}; };
     const all = Loom.changes(score).slice(1), chosen = [], count = Math.max(2, Math.min(12, Math.round(score.duration / 28)));
     for (const change of [...all].sort((a, b) => b.size - a.size)) if (chosen.length < count - 1 && change.at > 10 && change.at < score.duration - 10 && chosen.every(c => Math.abs(c.at - change.at) > 12)) chosen.push(change);
     chosen.sort((a, b) => a.at - b.at);
@@ -134,7 +136,7 @@
     for (const {at} of Loom.changes(score).slice(1).sort((a, b) => b.size - a.size)) if (cuts.length < count && at > 20 && at < score.duration - 20 && cuts.every(c => Math.abs(c - at) > 20)) cuts.push(at);
     const middle = [['piano', 'stars'], ['whale', 'sea'], ['jellyfish', 'stars'], ['city', 'mountains']];
     // The tree grows with the whole song, so it opens the piece and comes back at the end as another tree.
-    const scenes = cuts.sort((a, b) => a - b).map((at, i) => { const [form, behind] = i && i === cuts.length - 1 ? ['tree', 'sea'] : middle[i % middle.length]; return {at, form, behind}; });
+    const scenes = cuts.sort((a, b) => a - b).map((at, i) => { const home = i && i === cuts.length - 1, [form, behind] = home ? ['tree', 'sea'] : middle[i % middle.length]; return {at, form, behind, shot: Loom.forms[form].shots?.[home ? 0 : (i + 1) % 3]}; });
     return {
       look: 'silk', palette: 'tropic',
       groups: {
@@ -142,7 +144,7 @@
         voice: {parts: ids(first(named(/lead|voice|vocal|\bvox\b|sing|melod|solo/i).filter(p => p.kinds > 1), tune), 3)},
         ...(air.length && {air: {parts: ids(air, 4), window: 0.4}}),
       },
-      forms: shuffle === undefined ? [{at: 0, form: 'tree', behind: 'mountains'}, ...scenes] : shuffled(score, shuffle),
+      forms: shuffle === undefined ? [{at: 0, form: 'tree', behind: 'mountains', shot: Loom.forms.tree.shots[2]}, ...scenes] : shuffled(score, shuffle),
       chapters: [{at: 0}, ...cuts.map(at => ({at, over: 8}))],
     };
   };

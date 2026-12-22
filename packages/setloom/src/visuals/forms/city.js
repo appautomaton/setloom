@@ -91,6 +91,7 @@
   Loom.forms.city = {
     about: 'A skyline with one tower for each part of the song. A tower rises when its part comes in and sinks when it leaves, and every note lights a window.',
     box: [1640, 640], fill: [1.06, 0.98], at: 0.5, ground: 0,
+    shots: [{}, {size: [1.6, 1.45], x: 0.36, sun: {at: 0.74, size: 0.8}}, {size: 1.15, x: [0.46, 0.54], sun: {at: 0.34, size: 1.3}}],
     draw({sound, t}) {
       const rows = stand(sound, t, 1), out = [{d: 'M-1000 0H1000', role: 'ground', tier: 1}, {d: HAZE, role: 'far', tier: 2}];
       rows.forEach((row, near) => {

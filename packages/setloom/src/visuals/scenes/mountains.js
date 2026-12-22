@@ -139,14 +139,14 @@ vec4 mountains_rock(vec2 p) {
   ];
   // The sun is a tube as well, and ends where the land hides it. On a tall screen the peak cuts it in two.
   const skyline = x => Math.max(...RIDGES.flatMap(([, ...points]) => points.slice(1).map(([u, v], i) => { const [a, b] = points[i]; return x >= a && x <= u ? b + (v - b) * (x - a) / (u - a) : -1; })));
-  function sunrise(aspect) {
-    const {n} = Loom.pen, arcs = [[]];
+  function sunrise(aspect, sun) {
+    const {n} = Loom.pen, arcs = [[]], r = n(500 * sun[2]);
     for (let i = 0; i <= 180; i++) {
-      const a = i * Math.PI / 180, x = .28 * aspect - .72 * Math.cos(a), y = .01 + .72 * Math.sin(a);
+      const a = i * Math.PI / 180, x = sun[0] - sun[2] * Math.cos(a), y = sun[1] - .47 + sun[2] * Math.sin(a);
       if (y > skyline(x - aside(aspect)) + .006) arcs.at(-1).push(`${n(x * 500)} ${n((y + .47) * -500)}`);
       else if (arcs.at(-1).length) arcs.push([]);
     }
-    return arcs.filter(arc => arc.length > 1).map(arc => `M${arc[0]}A360 360 0 0 1 ${arc.at(-1)}`).join('');
+    return arcs.filter(arc => arc.length > 1).map(arc => `M${arc[0]}A${r} ${r} 0 0 1 ${arc.at(-1)}`).join('');
   }
   // The way up runs along the left ridge of the main peak, a few steps below the crest where it is dark.
   const WAY = RIDGES[0].slice(5, 16).map(([x, y]) => [x + .016, y - .030]), LAMPS = 14;
@@ -258,8 +258,8 @@ vec3 mountains_ink(Scene s, vec2 p, float cloud, vec3 pigment) {
       parts.forEach((part, i) => out.splice(i * 4, 4, ...along(1 - .16 * (1 - gone) - .84 * (i + .75 * Loom.pen.rand(part + 5)) / LAMPS), Loom.pen.ease(0, .12, Loom.pen.present(sound, part, t, 1.6, .5)) * sound.weight[part], 0));
       return {uMountainsLanterns: out};
     },
-    far: ({aspect}) => [
-      {d: sunrise(aspect), role: 'farline', tier: 1, o: 2.1},
+    far: ({aspect, sun}) => [
+      {d: sunrise(aspect, sun), role: 'farline', tier: 1, o: 2.1},
       ...RIDGES.map(([o, ...points]) => ({d: Loom.pen.through(points.map(([x, y]) => [(x + aside(aspect)) * 500, (y + .47) * -500])), role: 'farline', tier: 1, o})),
     ],
   };

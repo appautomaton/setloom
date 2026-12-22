@@ -62,6 +62,7 @@
   Loom.forms.palms = {
     about: 'Two coconut palms by the water. The wind follows the bars and the fronds spread on the kick.',
     box: [1000, 690], fill: [0.95, 0.97], at: 0.47, ground: 0,
+    shots: [{}, {size: [1.06, 1.12], x: 0.80, sun: {at: 0.32, size: 0.95}}, {size: 0.55, x: 0.24, sun: {at: 0.60, size: 1.2}}],
     draw(motion) {
       const {flow = 0, t = 0} = motion, out = [{d: 'M-520 0H520', role: 'ground', tier: 1}, sail(flow)];
       out.push({d: [[316, -404, 1], [362, -436, 0.8], [392, -390, 0.62], [-330, -300, 0.7]].map(([x, y, k], i) => gull(x + 24 * Math.sin(flow * 0.9 + i), y + 6 * Math.sin(flow * 1.7 + i), k, t * 5 + i * 2)).join(''), role: 'dark', tier: 2, tube: ''}, ...grove(motion), sand(t));

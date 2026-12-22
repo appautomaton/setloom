@@ -6,7 +6,7 @@
 
   // The moon: its size, a point seen from its middle in moon radii, and whether that point is on it. The looks ask too.
   const PLACE = `
-float stars_size() { return min(.60, .95 * uRes.x / uRes.y); }
+float stars_size() { return min(.60, .95 * uRes.x / uRes.y) * RADIUS / .72; }
 vec2 stars_moon(vec2 p) { return (p - sunAt() - vec2(0., .12)) / stars_size(); }
 float stars_disc(vec2 p) { float px = 1.5 / uRes.y / stars_size(); return 1. - smoothstep(-px, px, length(stars_moon(p)) - 1.); }
 `;
@@ -260,7 +260,7 @@ float stars_edge(float d) { float w = fwidth(d) * .75; return smoothstep(w, -w, 
 float stars_join(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
 vec3 stars_poster(vec3 back, Scene s, vec2 p) {
   float px = 1.5 / uRes.y, away = (length(stars_moon(p)) - 1.) * stars_size(), hills = smoothstep(.45, .60, s.deep), disc = stars_disc(p) * hills;
-  vec3 dark = uPlanes[7], cream = uPal[3], hot = uPal[2], sky = mix(dark, mix(uPal[4], uSky[2], uRich), mix(.20, .55, uRich));   // Figures wear the hue opposite this one.
+  vec3 dark = uPlanes[7], cream = uPal[3], hot = mix(uPal[2], hue(.72), uRich), sky = mix(dark, mix(uPal[4], uSky[2], uRich), mix(.20, .55, uRich));   // Figures wear the hue opposite this one.
   for (float k = 3.; k > 0.; k--) sky = mix(sky, mix(sky, hot, .065), 1. - smoothstep(-px, px, away - .15 * k * (1. + .15 * uLow)));
   vec2 d = p - vec2(-.58 * uRes.x / uRes.y, .06);
   float a = dot(d, vec2(.69, .72)), b = dot(d, vec2(-.72, .69)) + .08 * a * a;
@@ -309,8 +309,8 @@ vec3 stars_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     about: 'A clear night with the Milky Way over dark hills and a huge crescent moon. The lead voice writes constellations note by note, and a shooting star falls when a part comes back after a long silence.',
     night: 1, still: STILL, glsl: LIVE, paint,
     // The crescent as two bent tubes: the moon's edge, and the line where its night begins. Both stop above the hills.
-    far({aspect}) {
-      const x = 140 * aspect, r = Math.min(300, 475 * aspect), y = -300, {through} = Loom.pen;
+    far({aspect, sun}) {
+      const x = 500 * sun[0], r = Math.min(300, 475 * aspect) * sun[2] / 0.72, y = -500 * (sun[1] + 0.12), {through} = Loom.pen;
       const curve = across => through(Array.from({length: 25}, (_, i) => { const a = 1.5 - 2.35 * i / 24, u = Math.cos(a) * across * r, v = Math.sin(a) * r; return [x + 0.969 * u + 0.248 * v, y + 0.248 * u - 0.969 * v]; }));
       return [{d: curve(1), role: 'farline', tier: 1}, {d: curve(0.41), role: 'farline', tier: 1, o: 0.45}];
     },

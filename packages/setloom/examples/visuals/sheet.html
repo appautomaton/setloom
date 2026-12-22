@@ -10,6 +10,7 @@
 <script src="../../dist/browser/visuals.js"></script>
 <script>
   // ?forms=coupe:city,palms&looks=neon,block,ink&palettes=tropic&t=40&cols=2&w=1600&song=my-song.js
+  // `coupe:city:1` takes the second of the coupe's own shots, and `&shot={"size":2,"x":0.7,"sun":{"at":0.3,"size":0.5}}` tries one on every picture.
   // `song` is a script that sets `SONG = {score, recipe}`, such as the song.js that `page` writes. Without one you see the study that comes with the package.
   globalThis.Loom = SetloomVisuals;
   const q = new URLSearchParams(location.search);
@@ -24,7 +25,7 @@
   const {score, recipe} = globalThis.SONG || Loom.study(), list = (k, d) => (q.get(k) || d).split(',');
   const t = Number(q.get('t') ?? 40), W = Number(q.get('w')) || 1600, H = Math.round(W * 9 / 16);
   document.body.style.gridTemplateColumns = `repeat(${Number(q.get('cols')) || 2}, 1fr)`;
-  const looms = {}, NS = 'http://www.w3.org/2000/svg';
+  const shot = q.get('shot') ? JSON.parse(q.get('shot')) : undefined, looms = {}, NS = 'http://www.w3.org/2000/svg';
   const loomFor = key => {
     if (!looms[key]) {
       looms[key] = Loom.createLoom(document.createElement('canvas'), score);
@@ -39,7 +40,7 @@
       if (!Loom.looks[key]) throw new Error(`No figure can be drawn in the look "${key}". There are: ${Object.keys(Loom.looks).join(', ')}`);
       const material = Loom.looks[key], tone = Loom.tone(recipe, palette, t), cell = document.createElement('div');
       const front = document.createElementNS(NS, 'svg'), layer = Loom.createFigureLayer(front);
-      const [form, behind] = name.split(':'), poses = Loom.figures.pose({form, behind}, motion);
+      const [form, behind, way] = name.split(':'), poses = Loom.figures.pose({form, behind: behind || undefined, shot: way ? Loom.forms[form].shots[way] : shot}, motion);
       cell.style.aspectRatio = '16 / 9';
       if (material.gl) {
         const gl = loomFor(key), img = new Image();

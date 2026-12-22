@@ -257,7 +257,7 @@ void main() {
   col = mix(col, low, .06 + .10 * exp(-max(up, 0.) * 2.6));
   col = mix(col, mix(low, paper, .25), step(0., up) * grains(.42 * exp(-max(up, 0.) * 3.4)) * .55);
   vec2 s = p - sunAt();
-  float edge = .72 + .02 * uVoice + .0022 * (noise(s * 34.) - .5), disc = 1. - smoothstep(-px, px, length(s) - edge);
+  float edge = RADIUS + .02 * uVoice + .0022 * (noise(s * 34.) - .5), disc = 1. - smoothstep(-px, px, length(s) - edge);
   vec3 sun = mix(high, low, grains(smoothstep(.70, -.62, s.y + .10 * s.x)));
   col = mix(col, sun, disc);
   if (up > 0.) { ${scenery.each('print', 'p', fn => `col = ${fn}(col, s, p, paper, plate);`)} }

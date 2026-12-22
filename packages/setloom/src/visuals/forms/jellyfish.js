@@ -10,7 +10,8 @@
   };
   Loom.forms.jellyfish = {
     about: 'A jellyfish adrift above the horizon. The bell closes on the beat, and each note runs down the thread of its part.',
-    box: [760, 586], fill: [0.95, 0.96], at: 0.47, ground: 0, floats: true,
+    box: [760, 586], fill: [0.95, 0.96], at: 0.47, ground: 0, floats: true, middle: 330,
+    shots: [{}, {size: [1.7, 1.9], x: 0.70, sun: {at: 0.26, size: 0.7, high: 0.08}}, {size: 0.5, x: 0.28, sun: {at: 0.64, size: 1.25}}],
     draw({sound, t, kick = 0, lean = 0}) {
       const beat = t * sound.score.bpm / 60, q = (beat / 2) % 1;
       // Close quickly, open slowly.
