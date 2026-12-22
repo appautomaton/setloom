@@ -302,5 +302,142 @@ void main() {
     lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0.05, uGrain: 0.006},
     states: {fresh: {}},
   };
+
+  // A leaded window with the sun behind it. Every piece of glass has one colour, streaks of its own and a part of the song that
+  // lights it, and black lead holds the pieces. `uManner` says how the sky is cut: 0 rays and rings around the sun, 1 scales, 2 a lattice.
+  // The figure comes from its raster in the colours of its glass, with its lead in it. Pure black there is no figure.
+  const LEADED = EDGE + scenery.glsl('leaded') + `
+uniform float uManner, uShore;
+const float LEAD = .0052;
+// A scene that lays lead of its own puts the distance to it here, and how far it does without the lead of the sky.
+float ownLead = 1., ownCut = 0.;
+// Less light in a piece of glass. Yellow and orange turn to mud when they darken, so they keep most of theirs.
+vec3 dim(vec3 c, float k) {
+  float top = max(c.r, c.g), gold = smoothstep(.22, .50, min(c.r, c.g) / max(top, 1e-3)) * (1. - smoothstep(.36, .80, c.b / max(top, 1e-3))) * uRich;
+  c.b *= 1. - .45 * gold;
+  return c * mix(k, max(mix(1.08, k, .22), .55 / max(top, .3)), gold);
+}
+// Two lines of lead run into each other where they meet, as solder does.
+float meet(float a, float b) { float h = max(.012 - abs(a - b), 0.) / .012; return min(a, b) - h * h * .003; }
+// The piece at \`p\`: its middle, a number of its own and how far the nearest lead is.
+void cut(vec2 p, out vec2 q, out vec2 id, out float d) {
+  p += .010 * (vec2(noise(p * 3.1), noise(p * 3.1 + 40.)) - .5);
+  if (uManner < .5) {
+    vec2 s = p - sunAt();
+    float r = length(s), ring = max(uFloor > .5 ? -5. : 0., log(max(r, 1e-3) / RADIUS) / .30), k = floor(ring), a = atan(s.y, s.x) / 6.2832;
+    float inner = RADIUS * exp(k * .30), outer = inner * exp(.30), many = 26.;
+    // A moon is one piece. In a street there is none, and the rings go on inward.
+    if (r < RADIUS * (uFloor > .5 ? .24 : 1.)) { q = sunAt(); id = vec2(0.); d = RADIUS - r; return; }
+    float turn = a * many + .5 * mod(k, 2.) + .13 * sin(k * 5.), j = floor(turn), f = fract(turn);
+    float mid = sqrt(inner * outer), at = (j + .5 - .5 * mod(k, 2.) - .13 * sin(k * 5.)) / many * 6.2832;
+    q = sunAt() + mid * vec2(cos(at), sin(at)); id = vec2(k + 6., mod(j, many));
+    d = meet(min(r - inner, outer - r), min(f, 1. - f) / many * 6.2832 * r);
+  } else if (uManner < 1.5) {
+    // Scales hang from above, and each one lies over the two behind it.
+    const float R = .185;
+    float front = 1.; d = 1.; q = p; id = vec2(0.);
+    float row = floor((p.y - HORIZON) / (R * .5));
+    for (float j = -2.; j < 2.; j++) {
+      float y = row + j, x = floor(p.x / (2. * R) - .5 * mod(y, 2.) + .5);
+      vec2 c = vec2((x + .5 * mod(y, 2.)) * 2. * R, HORIZON + y * R * .5);
+      float away = R - length(p - c);
+      if (away > 0.) {
+        float eye = abs(away - R * .44);
+        d = min(d, min(away, eye)); q = c + vec2(0., .5 * R); id = vec2(x + 40., y * 2. + step(R * .44, away) + 3.);
+        return;
+      }
+      d = min(d, -away);
+    }
+  } else {
+    // Tall panes of unequal width, each cut across at heights of its own, and now and then corner to corner.
+    float x = p.x / .21 + 20., i = floor(x), jog = .30 * (hash(vec2(i, 1.)) - .5), next = 1. + .30 * (hash(vec2(i + 1., 1.)) - .5);
+    float f = x - i; if (f < jog) { i -= 1.; f += 1.; next = 1. + jog; jog = .30 * (hash(vec2(i, 1.)) - .5); } else if (f > next) { i += 1.; f -= 1.; jog = next - 1.; next = 1. + .30 * (hash(vec2(i + 1., 1.)) - .5); }
+    float tall = .20 + .26 * hash(vec2(i, 5.)), y = (p.y - HORIZON) / tall + 9. + hash(vec2(i, 8.)), j = floor(y), g = y - j, u = (f - jog) / (next - jog);
+    q = vec2((i - 20. + .5 * (jog + next)) * .21, HORIZON + (j + .5 - 9. - hash(vec2(i, 8.))) * tall); id = vec2(i, j + 60. * i);
+    float side = min(f - jog, next - f) * .21;
+    d = meet(side, min(g, 1. - g) * tall);
+    if (hash(id + 2.) > .62) { float slope = hash(id) > .5 ? u : 1. - u, c = (g - slope) * tall * .70; id += step(0., c) * .37; d = meet(d, abs(c)); }
+    else if (hash(id + 4.) > .55) { float strip = abs(u - .5) * .21 - .022; id += step(strip, 0.) * .53; d = min(d, abs(strip)); }
+  }
+}
+// Streaks, waves and seeds in a sheet of glass. Where it is thick its colour is deeper.
+vec3 sheet(vec3 tint, vec2 p, vec2 id) {
+  float a = 6.2832 * hash(id + 13.), c = cos(a), s = sin(a);
+  vec2 v = mat2(c, -s, s, c) * p;
+  float streak = fbm(v * vec2(1.6, 9.) + id * 3.7), wave = noise(v * vec2(14., 38.) + 9.), seed = smoothstep(.80, .90, noise(p * 90. + id)) * noise(p * 23.);
+  tint = clamp(tint, .004, 1.6);
+  return dim(pow(tint, vec3(1.50 - .95 * streak)), .62 + .62 * streak + .20 * wave) + tint * seed * .35;
+}
+// How far the edge of something in a scene is, as lead: where it covers the sky, and where one thing stands before another.
+float edges(sampler2D from, vec2 p) {
+  vec2 e = vec2(LEAD * .62, 0.), k = uRes.y / uRes * .5;
+  vec4 a = texture(from, (p + e.xy) * k + .5) - texture(from, (p - e.xy) * k + .5), b = texture(from, (p + e.yx) * k + .5) - texture(from, (p - e.yx) * k + .5);
+  return smoothstep(.16, .34, length(vec4(a.ga * vec2(1., 2.), b.ga * vec2(1., 2.))));
+}
+` + scenery.painters('leaded') + `
+vec3 above(vec2 p, out float d, out vec2 id, out float drawn) {
+  vec2 q; cut(p, q, id, d); drawn = 0.;
+  vec2 s = p - sunAt();
+  float up = q.y - HORIZON, rim = length(s) - RADIUS - .012 * uVoice, inside = step(rim, 0.), part = floor(hash(id + 3.) * uThreads), level = swell(part, .04);
+  vec3 sky = mix(mix(uPal[2] * .9, uPal[1] * 1.6, smoothstep(0., 1.2, up)), mix(mix(uSky[0], uSky[1], smoothstep(0., .62, up)), uSky[2], smoothstep(.38, 1.32, up)) * 1.35, uRich);
+  vec3 own = mix(mix(uPal[2], uPal[4], hash(id + 1.)), hue(part / uThreads), uRich);
+  // Most of the sky keeps to its own colours. One piece in four has that of the part which lights it.
+  vec3 back = dim(mix(sky, own, .10 + .90 * step(.70, hash(id + 9.))), .50 + .55 * hash(id + 5.) + .95 * level);
+  vec3 sun = mix(mix(uPal[3], uPal[5], .4), mix(uSun[1], uSun[0], smoothstep(-.6, .66, s.y + .16 * (hash(id + 21.) - .5))), uRich);
+  // The sun is a rosette when the sky is cut around it. Otherwise the cut of the sky goes through it.
+  if (uManner < .5 && uNight < .5 && rim < 0.) {
+    float r = length(s) / RADIUS, turn = atan(s.y, s.x) / 6.2832 * 16. + 16. + (r > .66 ? .5 : 0.), f = fract(turn), k = r < .30 ? 0. : r < .66 ? 1. : 2.;
+    id = vec2(300. + k, k > 0. ? mod(floor(turn), 16.) : 0.);
+    d = min(abs(r - .30), abs(r - .66)) * RADIUS;
+    if (k > 0.) d = meet(d, min(f, 1. - f) / 16. * 6.2832 * r * RADIUS);
+  }
+  sun *= .86 + .30 * hash(id + 7.);
+  back = mix(back, sun, inside * (1. - uNight));
+  d = mix(meet(d, abs(rim)), d, uNight);
+  ${scenery.each('leaded', 'p', (fn, from) => `back = ${fn}(back, s, p, q); drawn = max(drawn, edges(${from}, p));`)}
+  ${scenery.floors('leaded', 'p', fn => `back = ${fn}(back, s, p, q);`)}
+  d = min(mix(d, 1., ownCut), ownLead);
+  return back;
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes, p = place(), id;
+  float shore = HORIZON + uShore, up = p.y - shore, px = 1.2 / uRes.y, d, drawn;
+  vec3 col;
+  if (up > 0.) { col = above(p, d, id, drawn); d = min(d, up); }
+  else {
+    // Water lies in long lenses, wider toward the viewer. Each piece has the colour of what stands above it.
+    float many = 8. + 7. * uShore, depth = -up / (.53 + uShore), bend = depth + .020 * sin(p.x * 4.1 + depth * 5.) * depth + .010 * sin(p.x * 9.7 + 2.), rows = pow(max(bend, 1e-4), .66) * many, row = floor(rows), g = fract(rows);
+    float wide = .16 + .085 * row, shift = hash(vec2(row, 3.)), x = (p.x + .05 * sin(depth * 21. + row)) / wide + shift + 30., i = floor(x), f = fract(x);
+    float lens = pow(sin(3.1416 * f), .30), deep = min(g, 1. - g) * 1.12 / many * pow(max(bend, 1e-3), .34) / .66 * (.53 + uShore);
+    id = vec2(i, row + 200.); d = meet(deep, min(f, 1. - f) * wide * 1.1);
+    float middle = pow((row + .5) / many, 1. / .66), sway = .020 * sin(uTime * .9 + 6.28 * hash(id));
+    vec2 q = vec2((i + .5 - shift - 30.) * wide, shore + middle * (.53 + uShore)), other; float far, no;
+    col = above(vec2(q.x + sway, q.y + .02), far, other, no);
+    ownLead = 1.;
+    if (uSea > 0. && 2. * shore - q.y > HORIZON) { Scene s = sceneAt(seaScene, vec2(q.x, 2. * shore - q.y), uSea); col = mix(col, mix(uPal[3], uSun[0], uRich), clamp(s.light * .55, 0., .8)); }
+    vec3 seen = figureLod(vec2((q.x + sway) * uRes.y / uRes.x, 2. * HORIZON - 2. * shore + q.y + .03) * .5 + .5, 3.2).rgb * step(2. * shore - q.y, HORIZON);
+    float stands = smoothstep(.02, .16, max(seen.r, max(seen.g, seen.b)));
+    col = mix(col, pow(seen, vec3(2.2)) * 1.9, stands * .85);
+    col = dim(mix(col, mix(uPal[1], uSky[2], uRich) * .7, .20), mix(.86, .50, depth) * (.72 + .5 * hash(id + 5.)));
+    d = min(d, -up); drawn = 0.;
+  }
+  col = sheet(col, p, id);
+  // The figure, in glass of its own.
+  vec3 f = figureLod(uv, 0.).rgb;
+  float here = smoothstep(.006, .034, max(f.r, max(f.g, f.b))), metal = max(1. - smoothstep(LEAD * .5 - px, LEAD * .5 + px, d), drawn);
+  // Dust and old paint gather along the lead.
+  col *= mix(.45, 1., smoothstep(0., .040, d));
+  vec3 own = pow(f, vec3(2.2)), glass = sheet(own * 1.30, p * 1.25, vec2(4., 2.));
+  float black = 1. - smoothstep(.0035, .012, max(own.r, max(own.g, own.b)));
+  col = mix(col, glass, here);
+  metal = mix(metal, black, here);
+  // The sun stands behind the window, and the kick lets more of it in.
+  float away = length(p - sunAt());
+  col *= (.80 + .62 * exp(-away * 1.15) * (1. - .55 * uNight)) * (1. + .34 * uLow);
+  // Lead is round, so it catches a little of the room.
+  vec3 came = vec3(.010, .009, .012) * (1. + .8 * noise(p * 60.));
+  o = vec4(mix(col, came, metal), 1.);
+}`;
+  Loom.ingredients.leaded = {name: 'leaded', passes: [...scenes, {name: 'image', scale: 1, mips: true, glsl: LEADED}], lens: {uExposure: 1.18, uBloom: 0.24, uVignette: 0.34, uGrain: 0.010, uVivid: 0.10}, states: {fresh: {}}};
 };
 Loom.scenery.settle();

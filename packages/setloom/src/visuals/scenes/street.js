@@ -140,6 +140,19 @@ vec3 street_ink(Scene s, vec2 p, float cloud, vec3 pigment) {
   float lit = smoothstep(.06, .55, s.glow), up = p.y - HORIZON, wet = up < 0. ? .50 + .35 * cloud : 1.;
   return night * mix(1.15, .20, s.deep) * (.62 + .75 * cloud) * (1. - lit) * (1. - .55 * min(s.light * 1.2, 1.)) * wet + gas * lit * 1.05 + night * street_mirror(p).r * .9;
 }`,
+    // The walls are leaded toward the end of the street. Only the lamps and the signs are bright glass.
+    leaded: PLACE + `
+vec3 street_leaded(vec3 back, Scene s, vec2 p, vec2 q) {
+  float side = step(STREET_END, p.x), d = max(abs(p.x - STREET_END), .012), high = max(0., p.y - HORIZON) / d, wall = step(.025, abs(s.deep - street_mist(p)));
+  vec3 gas = mix(uPal[2], hue(street_hue(p)), uRich), dark = mix(uPal[1] * .55, uSky[2] * .60 + uSky[1] * .08, uRich);
+  vec2 across = vec2(log2(d) * 4.4 + side * 7., high * 3.1 + .5 * mod(floor(log2(d) * 4.4 + side * 7.), 2.)), stone = floor(across), in_ = fract(across);
+  // Toward the end of the street the pieces grow too small to be cut.
+  if (wall > .5) { ownCut = 1.; ownLead = mix(1., meet(min(in_.x, 1. - in_.x) * d * .1575, min(in_.y, 1. - in_.y) * d / 3.1), step(.16, d)); }
+  vec3 far = mix(mix(uPal[2], uPal[1], .5), mix(uSky[1], uSky[0], .55), uRich);
+  vec3 col = mix(back * .42 + far * .55 * exp(-length(vec2(d * .8, p.y - HORIZON)) * 1.8), mix(mix(dark, gas * .42, .30 * step(.6, hash(stone + 4.))) * (.35 + .75 * hash(stone + side * 9.)), far, .55 * exp(-d * 5.)), wall);
+  col += far * s.light * .16;
+  return mix(col, mix(gas * (.75 + .9 * s.glow), vec3(1.), .42 * smoothstep(.75, 1.2, s.glow)), smoothstep(.07, .16, s.glow));
+}`,
     print: PLACE + MIRROR + `
 vec3 street_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
   vec3 gas = mix(uPal[2], hue(street_hue(p)), uRich), dark = mix(plate, uInk[0], .72);

@@ -44,7 +44,7 @@
       cell.style.aspectRatio = '16 / 9';
       if (material.gl) {
         const gl = loomFor(key), img = new Image();
-        gl.draw(t, W, H, {tone, figure: layer.raster(material, poses, W, H), ...layer.numbers(material, {poses, tone, flow})});
+        gl.draw(t, W, H, {tone, figure: layer.raster(material, poses, W, H, tone, flow), ...layer.numbers(material, {poses, tone, flow})});
         img.src = gl.gl.canvas.toDataURL('image/jpeg', 0.93);
         cell.append(img);
       }

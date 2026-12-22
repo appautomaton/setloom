@@ -52,7 +52,8 @@
   // Line widths are given for a frame 720 high, and grow finer on a narrow one.
   const weight = (width, height) => Math.min(height / 720, width / 900);
 
-  // Outlines as a texture. `reading` maps a role to [colour, stroke width | 0 for fill, blend, nib] or a list of them.
+  // Outlines as a texture. `reading` maps a role to [colour, stroke width | 0 for fill, blend, nib] or a list of them, or is a function
+  // that gives such a list for a path. A colour may be a function too: it gets the canvas, clipped to the shape, and the form, and fills it.
   function createRaster() {
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), shapes = new Map();
     const shape = d => {
@@ -60,7 +61,7 @@
       if (!shapes.has(d)) shapes.set(d, new Path2D(d));
       return shapes.get(d);
     };
-    return (poses, width, height, {reading, detail, glass}) => {
+    return (poses, width, height, {reading, detail, tubes: glass}) => {
       const w = 1600, h = Math.round(1600 * height / width);
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -72,12 +73,13 @@
       for (const {form, paths, rise, frame} of poses) {
         const base = matrix(form, w, h, rise, frame);
         for (const p of paths) {
-          const read = (p.matte && reading[p.role + ' matte']) || (p.small && reading[p.role + ' small']) || reading[p.role], d = glass ? p.tube ?? p.d : p.d;
+          const read = typeof reading === 'function' ? reading(p) : (p.matte && reading[p.role + ' matte']) || (p.small && reading[p.role + ' small']) || reading[p.role], d = glass ? p.tube ?? p.d : p.d;
           if (!read || !d || p.tier > detail) continue;
           const m = p.m ? times(base, p.m) : base, scale = Math.hypot(m[0], m[1]) || 1e-6;
           ctx.setTransform(...m);
           for (const [color, gauge, mode = 'lighter', nib] of Array.isArray(read[0]) ? read : [read]) {
             const width = gauge * weight(w, h) / scale;
+            if (typeof color === 'function') { ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = p.o ?? 1; ctx.clip(shape(d)); ctx.setTransform(...base); color(ctx, form, weight(w, h) / Math.hypot(base[0], base[1])); ctx.restore(); continue; }
             ctx.globalCompositeOperation = mode;
             ctx.globalAlpha = (p.o ?? 1) * (p.drawn === undefined || nib ? 1 : p.drawn);
             ctx.fillStyle = ctx.strokeStyle = color;

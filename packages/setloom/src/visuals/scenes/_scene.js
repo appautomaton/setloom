@@ -16,6 +16,7 @@
 //     The frame is 1000 units high there, with x = 0 in the middle, y = 0 on the horizon and up negative.
 //     `motion.aspect` is width over height, and `motion.sun` is where the sun stands and how large it is, as [x, y, radius] in half
 //     frame heights: it is drawn at x = 500 * sun[0], y = -500 * sun[1] with a radius of 500 * sun[2].
+//   `shore` is how high above the horizon its water begins, for a look that lays the water itself.
 //   `floor: true` says that the scene fills the whole frame. It is then painted over the look's own ground, sunlit path and
 //     reflections as well, as far as its `cover` hides them. Its `paint` can call `figureLod(uv, blur)` to mirror the figure itself.
 //   `u<Name>` is how far the scene has arrived, 0-1, for one that rises, rolls in or fades up in its own way.
@@ -66,6 +67,14 @@ vec3 plain_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
   vec3 ground = mix(col, paper, s.cover);
   return ground * mix(vec3(1.), plate, s.cover * grains(mix(.80, .12, s.deep) * (1. - .8 * s.light)) * .85) + (paper - ground) * s.glow;
 }`,
+    // Glass: what colour this piece of the window has. `back` is the sky in it, `p` this point and `q` the middle of the piece.
+    leaded: `
+vec3 plain_leaded(vec3 back, Scene s, vec2 p, vec2 q) {
+  vec3 near = mix(uPal[1] * .5, hue(.62 + .10 * q.x) * .16, uRich), far = mix(mix(uPal[1], uPal[2], .5), back * .55 + hue(.70 + .12 * q.x) * .22, uRich);
+  vec3 body = mix(near, far, smoothstep(.0, .9, s.deep)) * (.75 + .5 * hash(floor(q * 97.))), lit = mix(uPal[3], uSun[0], uRich);
+  float bright = .45 * s.light + .55 * smoothstep(.30, .52, s.light);
+  return mix(back, mix(body, lit, .85 * bright * (1. - .5 * s.deep)), s.cover) + lit * s.glow * 1.3;
+}`,
   };
   const names = () => Object.keys(Loom.scenes), amount = name => 'u' + name[0].toUpperCase() + name.slice(1);
   let settled = [];
@@ -81,12 +90,13 @@ vec3 plain_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     // How far each scene in these poses has arrived, 0-1, as the numbers the passes ask for. `uScene` is the furthest of
     // those that end at the horizon, and `uFloor` of those that paint the floor too.
     amounts(poses, {flow}) {
-      const out = {uBars: flow * 4, uNight: 0, uScene: 0, uFloor: 0, uSunSpot: poses.find(p => p.sun)?.sun || [0.5, 0.48, 0.72]};
+      const out = {uBars: flow * 4, uNight: 0, uScene: 0, uFloor: 0, uShore: 0, uSunSpot: poses.find(p => p.sun)?.sun || [0.5, 0.48, 0.72]};
       for (const name of names()) out[amount(name)] = 0;
       for (const {scene, numbers, rise = 1} of poses) if (scene) {
         Object.assign(out, numbers);
         const k = Math.max(0, Math.min(1, rise));
         out[amount(scene)] = k;
+        out.uShore = Math.max(out.uShore, k * (Loom.scenes[scene].shore || 0));
         out[Loom.scenes[scene].floor ? 'uFloor' : 'uScene'] = Math.max(out[Loom.scenes[scene].floor ? 'uFloor' : 'uScene'], k);
         out.uNight = Math.max(out.uNight, k * (Loom.scenes[scene].night || 0));
       }
@@ -105,9 +115,9 @@ ${names().map(name => `uniform sampler2D ${name}Scene;\nuniform float ${amount(n
 Scene sceneAt(sampler2D from, vec2 p, float amount) { vec4 s = texture(from, (p * uRes.y / uRes + 1.) * .5); return Scene(s.r, s.g * amount, s.b * amount, s.a); }
 `,
     painters: look => PLAIN[look] + names().map(name => Loom.scenes[name].paint?.[look] || '').join('\n'),
-    // One line for every scene that is on: `call` gets the name of the function that paints it, and the scene is in `s`.
+    // One line for every scene that is on: `call` gets the name of the function that paints it and of its texture, and the scene is in `s`.
     // `each` has the scenes that end at the horizon, and `floors` those that go on below it.
-    each: (look, at, call, floor = false) => names().filter(name => !!Loom.scenes[name].floor === floor).map(name => `if (${amount(name)} > 0.) { Scene s = sceneAt(${name}Scene, ${at}, ${amount(name)}); ${call(`${Loom.scenes[name].paint?.[look] ? name : 'plain'}_${look}`)} }`).join('\n  '),
+    each: (look, at, call, floor = false) => names().filter(name => !!Loom.scenes[name].floor === floor && !(look === 'leaded' && Loom.scenes[name].shore)).map(name => `if (${amount(name)} > 0.) { Scene s = sceneAt(${name}Scene, ${at}, ${amount(name)}); ${call(`${Loom.scenes[name].paint?.[look] ? name : 'plain'}_${look}`, `${name}Scene`)} }`).join('\n  '),
     floors: (look, at, call) => Loom.scenery.each(look, at, call, true),
   };
 })();

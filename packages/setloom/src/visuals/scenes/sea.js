@@ -446,6 +446,6 @@ vec3 sea_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
 
   Loom.scenes.sea = {
     about: 'An open sea under a sun half sunk in it. Breakers roll in with the bars, low notes lift the swell, and every note is a glint on the water.',
-    still: STILL, glsl: GLSL, paint: PAINT, numbers, far,
+    shore: TOP + 0.47, still: STILL, glsl: GLSL, paint: PAINT, numbers, far,
   };
 })();
