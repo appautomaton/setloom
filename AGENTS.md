@@ -121,10 +121,11 @@ and preserve needed artifacts. Git can delete ignored files without warning.
 
 ## Repository boundary
 
-- The root Git repository is public. Keep `local/`, `tmp/` and `models/` outside its
-  index. Never force-add private work, a nested repository or a submodule.
+- The root Git repository is public. It holds shared libraries, UI modules and
+  components, plus the originals in `music/`. Keep `local/`, `tmp/` and `models/`
+  outside its index. Never force-add private work, a nested repository or a submodule.
 - `local/` is one independent, offline Git repository for all private projects on
-  this workstation. Read `local/AGENTS.md` before working there. Check
+  this workstation, on the branch `local`. Read `local/AGENTS.md` before working there. Check
   `git -C local rev-parse --show-toplevel` before staging. If it resolves to the
   parent, stop the Git operation. Never configure a remote or push the inner repo.
 - Use normal commits and diffs for history. Keep feedback in chat. No per-change
@@ -138,6 +139,8 @@ and preserve needed artifacts. Git can delete ignored files without warning.
   Originals in `local/corpus/` do not confer retained status on derivatives.
   Naming, technical success or relative praise alone does not imply promotion.
   Reserve `music/` for original productions selected for public source release.
+  Their folders in `local/` link to that source and keep the track's own pages, both
+  for review and for Cloudflare.
   Keep third-party transcriptions and derived arrangements private, including
   MIDI, patches and controls. Retained private productions use `local/productions/`.
   Audio, artwork images, weights and proprietary samples stay out of Git.
