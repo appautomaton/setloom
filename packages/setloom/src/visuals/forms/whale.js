@@ -106,7 +106,7 @@
       // Two more sleep further off, and a calf lies along its mother.
       for (const [x, y, k, phase, turn] of [[-330, -560, 0.62, 2, 1], [330, -640, 0.74, 4, -1]]) {
         const w = sleeper([k * turn, 0, 0, k, x, lift(y)], bar, phase, kick);
-        out.push({d: w.HULL, role: 'mass', tint: 0.70 + 0.05 * phase, tier: 1, m: w.m, o: 0.86}, {d: through([...w.run(0.05, 0.90, 14, s => headBelly(s) * 0.25), ...w.run(0.90, 0.05, 14, headBelly)], true), role: 'shade', flat: true, tier: 2, m: w.m, o: 0.7},
+        out.push({d: w.HULL, role: 'body', tint: 0.70 + 0.05 * phase, tier: 1, m: w.m}, {d: through([...w.run(0.05, 0.90, 14, s => headBelly(s) * 0.25), ...w.run(0.90, 0.05, 14, headBelly)], true), role: 'shade', flat: true, tier: 2, m: w.m, o: 0.7},
           {d: w.HULL, role: 'contour', fine: true, tier: 1, m: w.m, o: 0.8});
       }
       const near = sleeper([1, 0, 0, 1, 6, lift(-706)], bar, 0, kick), {at, run, HULL, JAW, m} = near;
@@ -152,14 +152,14 @@
         const {at, k} = w, beat = 0.24 * Math.sin((wave + phase) * TAU + 0.9), near = place(...at(0.275, 40 * k), beat - 0.42, 0.90 * k), back = place(...at(0.315, 38 * k), beat * 0.7 - 0.86, 0.66 * k);
         const hide = `M${moved(near, Loom.lines.flatten(PADDLE)[0].points).map(join).join('L')}Z`;
         return [
-          {d: PADDLE, role: 'dark', tier: 2, m: back}, {d: w.HULL, role: main ? 'body' : 'mass', tint: main ? undefined : 0.72, tier: 1},
+          {d: PADDLE, role: 'dark', tier: 2, m: back}, {d: w.HULL, role: 'body', tint: main ? undefined : 0.72, tier: 1},
           {d: through([...w.run(0.25, 0.93, 16, s => w.u(s) * 0.30), ...w.run(0.93, 0.25, 16, w.u)], true), role: main ? 'dusk' : 'shade', flat: true, tier: 2, o: 0.5},
           {d: through([...w.run(0.04, 0.36, 9, s => -w.b(s) * 0.92), ...w.run(0.36, 0.04, 9, s => -w.b(s) * (0.92 - 0.30 * Math.sin(Math.PI * (s - 0.04) / 0.32)))], true), role: 'glint', tier: 3, o: 1.9},
           {d: w.SADDLE, role: 'ledge', flat: true, tier: 2, o: 0.45}, {d: w.WHITE, role: 'ledge', flat: true, tier: 1}, {d: w.EYE, role: 'ledge', flat: true, tier: 1},
           {d: w.WHITE + w.EYE + w.SADDLE, role: 'contour', fine: true, hide, tier: 1}, {d: w.MOUTH, role: 'seam', tier: 2}, {d: w.MOUTH, role: 'contour', fine: true, tier: 1},
           {d: circle(...at(0.118, -3 * k), 3.6 * k, 4.2 * k), role: 'figure', tier: 1},
           ...(main ? spots(motion, at, (s, side) => -w.b(s) * (0.86 - 0.62 * side), [0.20, 0.90]) : []),
-          {d: PADDLE, role: main ? 'body' : 'mass', tint: main ? undefined : 0.72, tier: 1, m: near}, {d: PADDLE, role: 'seam', tier: 2, m: near}, {d: 'M34 2C54 40 66 94 56 126C46 150 14 148 -8 122C28 116 40 60 34 2Z', role: 'shade', flat: true, tier: 2, m: near, o: 0.8},
+          {d: PADDLE, role: 'body', tint: main ? undefined : 0.72, tier: 1, m: near}, {d: PADDLE, role: 'seam', tier: 2, m: near}, {d: 'M34 2C54 40 66 94 56 126C46 150 14 148 -8 122C28 116 40 60 34 2Z', role: 'shade', flat: true, tier: 2, m: near, o: 0.8},
           {d: w.HULL, role: 'contour', hide, fine: !main, tier: 1}, {d: PADDLE, role: 'contour', fine: !main, tier: 1, m: near},
         ];
       };
@@ -189,7 +189,7 @@
         const {at, k} = w, near = place(...at(0.27, 36 * k), 0.5 + 0.22 * Math.sin(wave * TAU + 0.9), k), marks = Array.from({length: main ? 60 : 26}, (_, i) => { const s = 0.10 + 0.82 * rand(i + 3), side = rand(i * 3.1) ** 1.6; return circle(...at(s, -w.b(s) * (0.88 - 1.1 * side)), (1.6 + 4.4 * rand(i * 7.7)) * k * (1 - 0.5 * side), (1.2 + 2.8 * rand(i * 5.3)) * k * (1 - 0.5 * side)); }).join('');
         return [
           {d: w.TUSK, tube: w.ROD, role: 'ledge', tier: 1}, {d: w.TWIST, role: 'seam', tier: 2}, {d: w.TUSK, role: 'contour', fine: true, tier: 1},
-          {d: w.HULL, role: main ? 'body' : 'mass', tint: main ? undefined : tint, tier: 1}, {d: through([...w.run(0.10, 0.93, 16, s => w.u(s) * 0.30), ...w.run(0.93, 0.10, 16, w.u)], true), role: 'ledge', flat: true, tier: 2, o: 0.5},
+          {d: w.HULL, role: 'body', tint: main ? undefined : tint, tier: 1}, {d: through([...w.run(0.10, 0.93, 16, s => w.u(s) * 0.30), ...w.run(0.93, 0.10, 16, w.u)], true), role: 'ledge', flat: true, tier: 2, o: 0.5},
           {d: through([...w.run(0.15, 0.93, 16, s => w.u(s) * 0.62), ...w.run(0.93, 0.15, 16, w.u)], true), role: main ? 'dusk' : 'shade', flat: true, tier: 2, o: 0.42},
           {d: marks, role: 'dark', flat: true, small: true, tier: 2, tube: '', o: 0.62}, {d: marks, role: 'contour', fine: true, tier: 1, o: 0.7},
           {d: through(w.run(0.004, 0.07, 5, s => (5 + 90 * s) * k)), role: 'seam', tier: 2}, {d: circle(...at(0.095, 4 * k), 3.2 * k), role: 'figure', tier: 1},

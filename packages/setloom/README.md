@@ -78,7 +78,7 @@ recording. `--layout folio` gives it a light layout.
 ## In your own page
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.8
+npm install --save-exact @appautomaton/setloom@0.2.9
 ```
 
 ```js
@@ -124,9 +124,9 @@ the pictures.
 On a public site you can load a fixed version instead of copying it:
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/setloom.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/setloom.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/visuals.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/setloom.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/setloom.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/visuals.js"></script>
 ```
 
 ## What is in the package

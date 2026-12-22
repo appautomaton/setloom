@@ -55,6 +55,8 @@
       about: 'Flat cut colour, as on a travel poster. The sky steps outward from the sun in rings that open on the kick.',
       label: 'Block', gl: 'poster', detail: 2, under: c => c[1],
       numbers: ({c, sun, rich, rings}) => { const deep = night(c, rich); return {uManner: 0, uPlanes: [mix(c[2], mix(rings[5], deep, 0.72), rich), ...Array.from({length: 5}, (_, k) => mix(c[2], mix(rings[k], deep, [0, 0, 0.16, 0.40, 0.58][k]), rich)), rich ? sun[0] : c[3], deep, rich ? sun[0] : c[3]].flatMap(toLinear)}; },
+      // Nothing in it needs the outline but a wet street, which mirrors the figure.
+      mirror: {body: ['#f00', 0], mass: ['#f00', 0], tyre: ['#f00', 0], dark: ['#f00', 0], figure: ['#f00', 0]},
       // Cut paper lives from many colours side by side. With a ring of hues every role is a sheet of its own, and trim is always the warm one.
       style: ({c, of, at, rich}) => p => {
         const deep = night(c, rich), body = of(p, c[4]), trim = mix(c[4], c[3], 0.45), warm = rich ? mix(at(0.16, trim), c[3], 0.35) : trim, second = p.tint === undefined ? at(0.66, body) : body;
@@ -189,7 +191,10 @@
   Loom.createFigureLayer = svg => {
     const raster = Loom.figures.createRaster(), paint = Loom.figures.createPainter(svg);
     return {
-      raster: (material, poses, w, h, tone, flow = 0) => (material.reading || material.tinted) && raster(poses, w, h, material.tinted ? {...material, reading: material.tinted(inks(tone, flow))} : material),
+      raster: (material, poses, w, h, tone, flow = 0) => {
+        const reading = material.tinted?.(inks(tone, flow)) || material.reading || poses.some(p => p.form.floor) && material.mirror;
+        return reading ? raster(poses, w, h, {...material, reading}) : undefined;
+      },
       numbers: (material, {poses, tone, flow = 0}) => ({...Loom.scenery.amounts(poses, {flow}), ...material.numbers?.(inks(tone, flow))}),
       draw(material, {poses, width, height, tone, flow = 0}) {
         const set = inks(tone, flow);
