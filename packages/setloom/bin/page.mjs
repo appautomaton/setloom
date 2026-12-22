@@ -17,11 +17,17 @@ if (values.look && values.look !== 'cloth' && !looks[values.look]) throw new Err
 if (values.palette && !palette(values.palette)) throw new Error(`Unknown palette "${values.palette}". There are: ${Object.keys(palettes).join(', ')}, mix-<number>`);
 const input = resolve(positionals[0]), out = resolve(values.out);
 if (!statSync(input, {throwIfNoEntry: false})?.isFile()) throw new Error(`There is no recording at ${input}`);
-if (existsSync(out)) throw new Error(`${out} is there already. Choose a new folder, so nothing of yours is overwritten.`);
+// A page that this command made can be made again in its place. What someone wrote in its song.js stays, down to this line.
+const MEASURED = '// Everything below is measured from the song.', written = existsSync(join(out, 'song.js')) ? readFileSync(join(out, 'song.js'), 'utf8') : '';
+const before = written.includes(MEASURED) ? written.slice(0, written.indexOf(MEASURED)) : null;
+if (existsSync(out) && before === null) throw new Error(`${out} is there already. Choose a new folder, so nothing of yours is overwritten.`);
+if (before !== null && !/^.*\nconst score = .*\nconst waveform = .*\nreturn \{score, waveform, recipe: SetloomVisuals\.addSong\(.*, recipe\)\};\n\}\)\(\);\s*$/.test(written.slice(before.length))) throw new Error(`Someone changed the measured half of ${join(out, 'song.js')}, which would be lost. Move those changes above the line "${MEASURED}" and run this again.`);
+if (before !== null && !values.midi && !values.stems) throw new Error(`${out} shows a picture, so say again where its --midi or --stems are.`);
 
 const read = file => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
 const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
-const title = values.title?.trim() || basename(input, extname(input));
+const called = before !== null && /addSong\(("(?:[^"\\]|\\.)*"), recipe\)/.exec(written)?.[1];
+const title = values.title?.trim() || (called ? JSON.parse(called) : basename(input, extname(input)));
 const run = (tool, args) => {
   try { return execFileSync(tool, args, {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe']}); } catch (e) {
     throw new Error(e.code === 'ENOENT' ? `This command needs ${tool}. Install FFmpeg, which brings it along.` : `${tool} could not read this recording:\n${e.stderr}`);
@@ -57,6 +63,8 @@ function partsOf() {
       return !double;
     });
     bpm = kept.reduce((most, song) => song.parts.length > most.parts.length ? song : most).bpm;
+    // Beside other files each file is one part, also when its only track uses several channels.
+    for (const song of kept) if (kept.length > 1 && song.parts.length > 1 && song.parts.every(p => /(^| )Channel \d+$/.test(p.name))) song.parts = [{...song.parts[0], notes: song.parts.flatMap(p => p.notes).sort((a, b) => a[0] - b[0])}];
     for (const {file, parts: tracks} of kept) for (const {name, group, notes} of tracks) parts.push({name: tracks.length > 1 || kept.length < 2 ? name : named(file), group, notes});
   }
   if (values.stems) for (const file of inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i)) {
@@ -160,15 +168,16 @@ SetloomAudition.mountScene(room.querySelector('.sl-stage'), player.transport, {
 });
 
 // What the page knows about the song, as one script. The recipe comes first, because that is what someone will change.
-function songScript(score, recipe, waveform) {
+function songScript(score, recipe, waveform, before) {
   const show = value => Array.isArray(value) ? `[${value.map(show).join(', ')}]` : value && typeof value === 'object' ? `{${Object.entries(value).map(([k, v]) => `${k}: ${show(v)}`).join(', ')}}` : json(value);
   const list = items => `[\n${items.map(item => `    ${show(item)},`).join('\n')}\n  ]`, line = text => text.replaceAll(/[\r\n\u2028\u2029]+/g, ' ');
   const strong = changes(score).slice(1).sort((a, b) => b.size - a.size).slice(0, 12).sort((a, b) => a.bar - b.bar);
-  return line(`// ${title}. Change the recipe, save this file and reload the page.`) + `
-// ${line(`Parts: ${score.parts.map(p => p.id).join(', ')}`)}
+  const about = `// ${line(`Parts: ${score.parts.map(p => p.id).join(', ')}`)}
 // The music changes most at these seconds:
 ${strong.map(c => line(`//   ${String(c.at).padEnd(8)}bar ${String(c.bar).padEnd(5)}${c.enter.length ? `enter: ${c.enter.join(', ')}  ` : ''}${c.leave.length ? `leave: ${c.leave.join(', ')}` : ''}`).trimEnd()).join('\n')}
-// \`npx @appautomaton/setloom catalog\` lists every form, backdrop, look and palette.
+`;
+  const draft = () => line(`// ${title}. Change the recipe, save this file and reload the page.`) + `
+${about}// \`npx @appautomaton/setloom catalog\` lists every form, backdrop, look and palette.
 globalThis.SONG = (() => {
 // A form of your own can go here, as SetloomVisuals.forms.lantern = {...}. In the package, guides/visuals.md says how.
 const recipe = {
@@ -185,7 +194,9 @@ const recipe = {
   chapters: ${list(recipe.chapters)},
 };
 
-// Everything below is measured from the song. Build the page again when the song itself changes.
+`;
+  // The list of parts and changes at the top is measured as well. It is brought up to date where it still stands.
+  return (before?.replace(/^\/\/ Parts: [^]*?\n(?=\/\/ `npx )/m, () => about) ?? draft()) + `${MEASURED} When the song changes, run \`page\` again with the same folder, and all above stays as it is.
 const score = ${json(score)};
 const waveform = ${json(waveform)};
 return {score, waveform, recipe: SetloomVisuals.addSong(${json(title)}, recipe)};
@@ -208,18 +219,18 @@ try {
     const score = makeScore({title, duration, ...partsOf()}), drafted = draftRecipe(score);
     if (values.look) drafted.look = values.look;
     if (values.palette) drafted.palette = values.palette;
-    writeFileSync(join(temp, 'song.js'), songScript(score, drafted, envelope));
+    writeFileSync(join(temp, 'song.js'), songScript(score, drafted, envelope, before));
     writeFileSync(join(temp, 'index.html'), picture());
     const live = pathToFileURL(fileURLToPath(new URL('../examples/visuals/live.html', import.meta.url))), song = join(out, 'song.js');
     live.search = new URLSearchParams({song: pathToFileURL(song).pathname, audio: pathToFileURL(join(out, 'mix.mp3')).pathname});
-    say.push(`${song}\n  The recipe is a first draft made from the notes of ${score.parts.length} parts. Look at the picture, then change it to suit the song.`,
+    say.push(before === null ? `${song}\n  The recipe is a first draft made from the notes of ${score.parts.length} parts. Look at the picture, then change it to suit the song.` : `${song}\n  Measured again. The recipe and all you wrote above the measurements stayed as they were.`,
       `${live}\n  The same song with a menu for every form, backdrop, look and palette.`, `npx @appautomaton/setloom catalog ${JSON.stringify(song)} --check\n  Goes through the recipe after you have changed it.`);
   } else {
     writeFileSync(join(temp, 'index.html'), listening({controller_version: 2, session: {title, default: 'mix', options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3', duration}]}, presentation: {envelope}, exports: {}}));
     say.push('With --midi or --stems the page shows a picture that moves with the notes.');
   }
   chmodSync(temp, 0o755);   // A temporary folder belongs to one user, and this one may go on a server.
-  renameSync(temp, out);
+  if (before === null) renameSync(temp, out); else for (const file of readdirSync(temp)) renameSync(join(temp, file), join(out, file));
   console.log(say.join('\n\n'));
 } finally {
   rmSync(temp, {recursive: true, force: true});

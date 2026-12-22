@@ -1091,6 +1091,28 @@ test('a MIDI file becomes a score and a recipe that is ready to play', async () 
   assert.deepEqual(drafted.chapters.slice(1).map(c => c.at), cuts);
 });
 
+test('a track is one part even when it uses several channels, and a file with one track is taken apart', async () => {
+  const {readMidi} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const file = tracks => Buffer.concat([Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 1, 0, tracks.length, 0, 96]), ...tracks.map(track => Buffer.from([...Buffer.from('MTrk'), 0, 0, 0, track.length, ...track]))]);
+  const choir = [0, 0xff, 3, 5, ...Buffer.from('Choir'), 0, 0x90, 60, 90, 0, 0x91, 64, 90, 96, 0x80, 60, 0, 0, 0x81, 64, 0], bass = [0, 0xff, 3, 4, ...Buffer.from('Bass'), 0, 0x92, 36, 90, 96, 0x82, 36, 0];
+  assert.deepEqual(readMidi(file([choir, bass])).parts.map(p => [p.name, p.notes.length]), [['Choir', 2], ['Bass', 1]]);
+  assert.deepEqual(readMidi(file([choir])).parts.map(p => [p.name, p.notes.length]), [['Choir Channel 1', 1], ['Choir Channel 2', 1]]);
+});
+
+test('a scene that a page brings is in the shaders of every look', async () => {
+  const {scenes, looks, recipeFor, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href), {recipe} = study();
+  const shaders = look => recipeFor(recipe, look).ingredient.passes, before = shaders('silk');
+  assert.equal(shaders('silk'), before, 'nothing is made again while the scenes stay the same');
+  scenes.haze = {about: 'Mist.', glsl: 'void main() { o = vec4(0.); }'};
+  try {
+    for (const look of Object.keys(looks)) {
+      assert.ok(shaders(look).some(p => p.name === 'hazeScene'), `${look} never works the scene out`);
+      assert.ok(shaders(look).some(p => p.glsl.includes('uniform sampler2D hazeScene;') && p.glsl.includes('plain_')), `${look} never paints it`);
+    }
+  } finally { delete scenes.haze; }
+  assert.ok(!shaders('silk').some(p => p.name === 'hazeScene'));
+});
+
 test('the catalogue says which roles a look paints', async () => {
   const {looks, roles, painted} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   const table = JSON.parse(execFileSync(process.execPath, [path.join(PKG_DIR, 'bin', 'setloom.mjs'), 'catalog', '--roles', '--json'], {encoding: 'utf8'}));
@@ -1126,11 +1148,25 @@ test('one command turns a recording and its MIDI into a page', {skip: spawnSync(
     own('`M0 0V${kick.much}H1Z`');
     assert.match(run('catalog', at('out/song.js'), '--check').stdout, /form dot .* not a number/);
 
+    // Made again in the same folder, the page keeps what was written by hand and takes the song's new parts.
+    fs.writeFileSync(at('out/song.js'), song.replace('look: "ink"', 'look: "neon"'));
+    fs.rmSync(at('stems/02 Bass.wav'));
+    const again = run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--out', at('out')), renewed = fs.readFileSync(at('out/song.js'), 'utf8');
+    assert.equal(again.status, 0, again.stderr);
+    assert.ok(renewed.includes('look: "neon"') && renewed.includes('// Parts: Lead, Kick\n') && !renewed.includes('Bass'), renewed.slice(0, 900));
+    assert.equal(renewed.split('Everything below is measured').length, 2);
+    assert.ok(fs.readFileSync(at('out/index.html'), 'utf8').includes('<h1>A "poem" &lt;/script&gt;</h1>'), 'the title stays too');
+
+    fs.writeFileSync(at('out/song.js'), renewed.replace('return {score', 'score.mine = 1;\nreturn {score'));
+    assert.match(run('page', at('mix.wav'), '--midi', at('poem.mid'), '--out', at('out')).stderr, /changed the measured half/);
+    assert.ok(fs.readFileSync(at('out/song.js'), 'utf8').includes('score.mine = 1'), 'and nothing was lost');
+    fs.writeFileSync(at('out/song.js'), renewed);
+
     assert.equal(run('page', at('mix.wav'), '--out', at('quiet')).status, 0);
     assert.deepEqual(fs.readdirSync(at('quiet')).sort(), ['index.html', 'mix.mp3']);
 
     // What someone did wrong is one sentence, and nothing of theirs is overwritten.
-    for (const [args, message] of [[['page', at('mix.wav'), '--out', at('out')], /is there already/], [['page', at('no.wav'), '--out', at('x')], /no recording at/], [['page', at('mix.wav'), '--out', at('x'), '--look', 'oil'], /Unknown look "oil"/], [['paint'], /no command "paint"/]]) {
+    for (const [args, message] of [[['page', at('mix.wav'), '--out', at('stems')], /is there already/], [['page', at('mix.wav'), '--out', at('out')], /say again where/], [['page', at('no.wav'), '--out', at('x')], /no recording at/], [['page', at('mix.wav'), '--out', at('x'), '--look', 'oil'], /Unknown look "oil"/], [['paint'], /no command "paint"/]]) {
       const {status, stderr} = run(...args);
       assert.ok(status === 1 && message.test(stderr) && !/\n\s+at /.test(stderr), stderr);
     }

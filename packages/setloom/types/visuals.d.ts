@@ -248,10 +248,16 @@ export function painted(look: string, role: string): string;
 /** A place that fills the picture behind the figure. `src/visuals/scenes/_scene.js` explains what its GLSL has to write. */
 export interface SceneSource {
   about: string;
+  /** `main` writes `o = vec4(light, cover, glow, deep)` for each pixel. */
   glsl: string;
+  /** A pass that never changes, drawn once for each window size and read as `<name>Still`. */
   still?: string;
+  /** 1 turns the sun into the moon, which the scene then draws itself. */
   night?: number;
-  paint?: Partial<Record<LookName, string>>;
+  /** It fills the whole frame and paints what lies below the horizon too. */
+  floor?: boolean;
+  /** A GLSL function of its own for a look: `cut` for silk, `lit` for neon, `poster` for block, `ink`, and `print` for sketch. */
+  paint?: Partial<Record<'cut' | 'lit' | 'poster' | 'ink' | 'print', string>>;
   /** Uniforms of its own, by name. */
   numbers?(motion: Motion): Record<string, number | ArrayLike<number>>;
   far?(motion: Motion): FormPath[];

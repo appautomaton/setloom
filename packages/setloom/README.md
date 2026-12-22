@@ -56,13 +56,16 @@ npx @appautomaton/setloom catalog nocturne/song.js           # who plays what an
 npx @appautomaton/setloom catalog nocturne/song.js --check   # is everything in the recipe there, and does every form draw?
 ```
 
+When the song changes, run `page` again with the same folder. The recipe and everything else you wrote in `song.js` stay as
+they are, and only the measurements below them are made anew.
+
 With a mix alone, `page mix.wav --out room` makes a quieter page whose abstract stage follows the loudness of the
 recording. `--layout folio` gives it a light layout.
 
 ## In your own page
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.4
+npm install --save-exact @appautomaton/setloom@0.2.5
 ```
 
 ```js
@@ -108,9 +111,9 @@ the pictures.
 On a public site you can load a fixed version instead of copying it:
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.4/dist/browser/setloom.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.4/dist/browser/setloom.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.4/dist/browser/visuals.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.5/dist/browser/setloom.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.5/dist/browser/setloom.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.5/dist/browser/visuals.js"></script>
 ```
 
 ## What is in the package

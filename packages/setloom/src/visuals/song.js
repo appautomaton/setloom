@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 // From a finished song to a first picture: read its MIDI, find where the music changes, and draft a recipe to work on.
 (function () {
-  // The notes of a MIDI file as `makeScore` wants them, one part for each track and channel that plays.
+  // The notes of a MIDI file as `makeScore` wants them, one part for each track that plays. A track may use several channels to
+  // bend its notes one by one. Only a file with a single track is taken apart by channel, because it holds the whole band.
   // `data` is what `readFile` or `arrayBuffer()` gives. Tempo changes are followed, and `bpm` is the tempo that lasts longest.
   Loom.readMidi = function (data) {
     const bytes = data instanceof Uint8Array ? data : new Uint8Array(data), view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -40,9 +41,12 @@
       for (const notes of open.values()) for (const note of notes) note[1] = tick;   // A note that is never let go lasts as long as its track.
       last = Math.max(last, tick);
       if (!channels.size) title ||= name;   // The first track without notes carries the name of the piece.
-      for (const [channel, notes] of channels) tracks.push({name: [name, channels.size > 1 || !name ? `Channel ${channel + 1}` : ''].filter(Boolean).join(' '), group: channel === 9 ? 'Drums' : '', notes});
+      if (channels.size) tracks.push({name, channels});
     }
     if (!tracks.length) throw new Error('This MIDI file has no notes.');
+    const drums = channels => channels.every(c => c === 9) ? 'Drums' : '', called = (name, channel) => name || `Channel ${channel + 1}`;
+    const parts = tracks.length > 1 ? tracks.map(({name, channels}) => ({name: called(name, [...channels.keys()][0]), group: drums([...channels.keys()]), notes: [...channels.values()].flat().sort((a, b) => a[0] - b[0])}))
+      : [...tracks[0].channels].map(([channel, notes], i, all) => ({name: all.length > 1 ? `${tracks[0].name} Channel ${channel + 1}`.trim() : called(tracks[0].name, channel), group: drums([channel]), notes}));
     // Seconds at each change of tempo. Until the first one a quarter note lasts half a second.
     const beats = [[0, 0.5, 0]], held = new Map();
     for (const [tick, beat] of tempos.sort((a, b) => a[0] - b[0])) { const [from, was, at] = beats.at(-1); beats.push([tick, beat, at + (tick - from) * was / division]); }
@@ -51,7 +55,7 @@
     const [beat] = [...held].reduce((most, one) => one[1] > most[1] ? one : most);
     return {
       title, bpm: Math.round(6e4 / beat) / 1000,
-      parts: tracks.map(({name, group, notes}) => ({name, group, notes: notes.map(([on, off, pitch, force]) => [seconds(on), Math.round((seconds(off) - seconds(on)) * 1e4) / 1e4, pitch, force])})),
+      parts: parts.map(({name, group, notes}) => ({name, group, notes: notes.map(([on, off, pitch, force]) => [seconds(on), Math.round((seconds(off) - seconds(on)) * 1e4) / 1e4, pitch, force])})),
     };
   };
 

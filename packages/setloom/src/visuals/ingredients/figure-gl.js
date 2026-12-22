@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 // WebGL halves of the materials: `cut` (silk showing through the silhouette), `lit`, `poster`, `ink` and `print`.
-(function () {
+// Each holds every scene there is, so `Loom.scenery.settle` makes them again when a page has added one.
+Loom.scenery.dress = function () {
   const {scenery} = Loom, silk = Loom.ingredients.silk, scenes = scenery.passes();
   // The same cloth, with its lighting pass changed for a picture that shows only some of it.
   const cloth = (change, before = '') => silk.passes.map(p => p.name === 'image' ? {...p, mips: false, ...change, glsl: before + p.glsl} : p);
@@ -41,14 +42,15 @@ void main() {
   ground = mix(ground, mix(uSky[2], uSky[1], smoothstep(-.5, 0., up)) * .80, noon);
   // A scene lies in it once more, upside down and broken by the ripples.
   if (uScene > 0. && up < px) ground = mix(ground, air(vec2(p.x + (.002 - .012 * up) * sin(p.y * 70. + uTime * 1.7), 2. * horizon - p.y + .004), day, low) * mix(.62, .40, day), uScene * mix(.85, .30, smoothstep(0., .5, -up)));
+  back = mix(ground, back, smoothstep(-px, px, up));
+  ${scenery.floors('cut', 'p', fn => `back = ${fn}(back, s, p);`)}
+  float open = max(smoothstep(-px, px, up), uFloor), below = smoothstep(-px, -px * 3., up) * (1. - uFloor);
   // A distant skyline is the sky's own colour, one step nearer, with its lamps still on.
   vec3 lamp = mix(mix(uPal[5], uPal[3], .4), hue(p.x * .3 + .5) * .7 + uPal[3] * .4, uRich);
   vec3 haze = mix(mix(sky, uPal[1] * .8 + uPal[4] * .12, .62), mix(uSky[1], uSky[2], .55) * mix(.5, .72, day), uRich);
-  back = mix(back, haze, smoothstep(.10, .18, f.r) * .86 * (1. - .35 * smoothstep(.4, 0., up)));
-  back += lamp * f.b * .9;
-  back = mix(ground, back, smoothstep(-px, px, up));
+  back = mix(back, haze, smoothstep(.10, .18, f.r) * .86 * (1. - .35 * smoothstep(.4, 0., up)) * open);
+  back += lamp * f.b * .9 * open;
   // Reflection and contact shadow seat the figure on the ground.
-  float below = smoothstep(-px, -px * 3., up);
   vec2 mirror = vec2(uv.x + .0024 * sin(p.y * 54. + uTime * 1.6), (horizon * 2. - p.y + .02) * .5 + .5);
   vec3 r = figureLod(mirror, 3.4).rgb;
   back += below * max(0., r.r - .27) * 1.37 * texture(image, mirror).rgb * .26 * exp(up * 3.2);
@@ -92,6 +94,7 @@ void main() {
   vec2 q = up > 0. ? p : vec2(p.x + (.002 - .012 * up) * sin(p.y * 70. + uTime * 1.7), 2. * HORIZON - p.y);
   ${scenery.each('lit', 'q', fn => `col = ${fn}(col, s, q, light);`)}
   if (up < 0.) col = mix(dry, col, .85 * exp(up * 4.));
+  ${scenery.floors('lit', 'p', fn => `col = ${fn}(col, s, p, light);`)}
   o = vec4(col, 1.);
 }`;
   Loom.ingredients.lit = {...silk, name: 'lit', passes: [...cloth({scale: 0.5}), ...scenes, {name: 'lit', scale: 1, mips: true, glsl: LIT}], lens: {uBloom: 0.12, uVignette: 0.75}};
@@ -117,7 +120,9 @@ void main() {
     vec2 d = vec2(max(0., abs(s.x - edge * .10 * k * sin(flow * 6.283 + i * 1.7)) - wide), up + .53 * (.07 + .80 * k * k) - r);
     ground = tint(ground, glint, (1. - smoothstep(-px, px, length(d) - r)) * .75 * (1. - .5 * k));
   }
-  o = vec4(mix(ground, back, smoothstep(-px, px, up)), 1.);
+  back = mix(ground, back, smoothstep(-px, px, up));
+  ${scenery.floors('poster', 'p', fn => `back = ${fn}(back, s, p);`)}
+  o = vec4(back, 1.);
 }`;
   Loom.ingredients.poster = {name: 'poster', passes: [...scenes, {name: 'image', scale: 1, glsl: POSTER}], lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0, uGrain: 0, uVivid: 0}, states: {fresh: {}}};
 
@@ -211,7 +216,9 @@ void main() {
   vec3 land = vec3(0.);
   vec2 q = p + drift * 1.4 + fray * .006;
   ${scenery.each('ink', 'q', fn => `land += ${fn}(s, q, cloud, wash_);`)}
-  land *= smoothstep(-.012, .012, p.y - HORIZON + crawl.x * .05) * (1. - smoothstep(.03, .30, mid.r)) * (1. - .8 * smoothstep(.05, .5, near.b));
+  land *= smoothstep(-.012, .012, p.y - HORIZON + crawl.x * .05);
+  ${scenery.floors('ink', 'q', fn => `land += ${fn}(s, q, cloud, wash_);`)}
+  land *= (1. - smoothstep(.03, .30, mid.r)) * (1. - .8 * smoothstep(.05, .5, near.b));
   vec3 col = page * exp(-land - wash_ * max(ink, 0.) - black * .62 * max(drawn, 0.) - dots * max(colour, 0.) - thrown);
   o = vec4(col, 1.);
 }`;
@@ -254,19 +261,6 @@ void main() {
   vec3 sun = mix(high, low, grains(smoothstep(.70, -.62, s.y + .10 * s.x)));
   col = mix(col, sun, disc);
   if (up > 0.) { ${scenery.each('print', 'p', fn => `col = ${fn}(col, s, p, paper, plate);`)} }
-  // A distant shape is a pale overprint that dissolves into mist before it reaches the ground.
-  float far = figureLod(uv, 0.).b, mist = smoothstep(-.02, .62, up);
-  col *= mix(vec3(1.), mix(plate, vec3(1.), .30), crisp(far) * grains(.10 + .62 * mist) * .80);
-  // The figure is cut out of everything behind it.
-  vec3 f = figureLod(uv, 0.).rgb;
-  float body = crisp(f.r);
-  col = mix(col, mix(paper, low, .035), body);
-  // Its shadow side lies away from the sun: wherever a step away from the light would leave the figure.
-  vec2 off = vec2(-3.2, -2.4) / 720. * vec2(uRes.y / uRes.x, 1.), away = vec2(-.58, -.81) * vec2(uRes.y / uRes.x, 1.);
-  float inside = crisp(figureLod(uv - off, 0.).r);
-  float shade = 1. - (.50 * figureLod(uv - off + away * .030, 4.).r + .50 * figureLod(uv - off + away * .075, 5.4).r);
-  float tone = clamp(.07 + 1.05 * shade * shade + .42 * figureLod(uv - off, 0.).g * (.7 + .5 * smoothstep(-.4, .5, p.y)), 0., .94);
-  col *= mix(vec3(1.), plate, inside * grains(tone));
   // Water: the sun's path in tapering strokes, and the figure lying in it as broken lines.
   if (up < 0.) {
     float depth = -up / .53;
@@ -284,6 +278,22 @@ void main() {
       col = mix(col, mix(mix(low, high, .25), plate, uNight * .5), (1. - smoothstep(-px * 1.9, px * 1.9, gap)) * step(0., taper) * (.92 - .35 * k) * (.55 + .45 * grains(.9 - .3 * k)));
     }
   }
+  ${scenery.floors('print', 'p', fn => `col = ${fn}(col, s, p, paper, plate);`)}
+  // Below the horizon only the lines of a figure go on, unless a scene has a floor for it to stand on.
+  float stands = up < 0. ? uFloor : 1.;
+  // A distant shape is a pale overprint that dissolves into mist before it reaches the ground.
+  float far = figureLod(uv, 0.).b, mist = smoothstep(-.02, .62, up);
+  col *= mix(vec3(1.), mix(plate, vec3(1.), .30), crisp(far) * grains(.10 + .62 * mist) * .80 * stands);
+  // The figure is cut out of everything behind it.
+  vec3 f = figureLod(uv, 0.).rgb;
+  float body = crisp(f.r) * stands;
+  col = mix(col, mix(paper, low, .035), body);
+  // Its shadow side lies away from the sun: wherever a step away from the light would leave the figure.
+  vec2 off = vec2(-3.2, -2.4) / 720. * vec2(uRes.y / uRes.x, 1.), away = vec2(-.58, -.81) * vec2(uRes.y / uRes.x, 1.);
+  float inside = crisp(figureLod(uv - off, 0.).r);
+  float shade = 1. - (.50 * figureLod(uv - off + away * .030, 4.).r + .50 * figureLod(uv - off + away * .075, 5.4).r);
+  float tone = clamp(.07 + 1.05 * shade * shade + .42 * figureLod(uv - off, 0.).g * (.7 + .5 * smoothstep(-.4, .5, p.y)), 0., .94);
+  col *= mix(vec3(1.), plate, inside * grains(tone) * stands);
   o = vec4(col, 1.);
 }`;
   Loom.ingredients.print = {
@@ -292,4 +302,5 @@ void main() {
     lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0.05, uGrain: 0.006},
     states: {fresh: {}},
   };
-})();
+};
+Loom.scenery.settle();

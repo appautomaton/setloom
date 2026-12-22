@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 // A scene is a place that fills the picture behind the figure, computed for every pixel of the screen.
 // Like a form it names no colour. For each point it says what is there, and the look decides how to paint that:
-//   {about, still?, glsl, night?, paint?, numbers?(motion), far?(motion)}
+//   {about, still?, glsl, night?, floor?, paint?, numbers?(motion), far?(motion)}
 //   `glsl` ends in `void main()` and writes `o = vec4(light, cover, glow, deep)`, each 0-1:
 //     light: how much of the sun falls on it. cover: how much it hides the sky. glow: light of its own.
 //     deep: 0 close by, 1 so far away that it melts into the sky.
@@ -15,6 +15,8 @@
 //   `far(motion)` returns SVG paths as a form's does, for tubes (`farline`) and single lights (`lamp`).
 //     The frame is 1000 units high there, with x = 0 in the middle, y = 0 on the horizon and up negative.
 //     `motion.aspect` is width over height, so the sun is at x = 140 * aspect, y = -240 with a radius of 360.
+//   `floor: true` says that the scene fills the whole frame. It is then painted over the look's own ground, sunlit path and
+//     reflections as well, as far as its `cover` hides them. Its `paint` can call `figureLod(uv, blur)` to mirror the figure itself.
 //   `u<Name>` is how far the scene has arrived, 0-1, for one that rises, rolls in or fades up in its own way.
 // In a scene, as in every pass: `p` runs from -1 to 1 up the frame and wider across, the horizon is at HORIZON,
 // the sun has the radius RADIUS and its middle at `sunAt()`, `uTime` is in seconds and `uBars` in bars of the song.
@@ -64,17 +66,26 @@ vec3 plain_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
 }`,
   };
   const names = () => Object.keys(Loom.scenes), amount = name => 'u' + name[0].toUpperCase() + name.slice(1);
+  let settled = [];
   Loom.scenery = {
     PLAIN, amount,
-    // How far each scene in these poses has arrived, 0-1, as the numbers the passes ask for. `uScene` is the furthest of them.
+    // A page may bring scenes of its own, at any time before it asks for a look. The looks are then made again with them.
+    settle() {
+      const now = Object.values(Loom.scenes);
+      if (now.length === settled.length && now.every((scene, i) => scene === settled[i])) return;
+      settled = now;
+      Loom.scenery.dress();
+    },
+    // How far each scene in these poses has arrived, 0-1, as the numbers the passes ask for. `uScene` is the furthest of
+    // those that end at the horizon, and `uFloor` of those that paint the floor too.
     amounts(poses, {flow}) {
-      const out = {uBars: flow * 4, uNight: 0, uScene: 0};
+      const out = {uBars: flow * 4, uNight: 0, uScene: 0, uFloor: 0};
       for (const name of names()) out[amount(name)] = 0;
       for (const {scene, numbers, rise = 1} of poses) if (scene) {
         Object.assign(out, numbers);
         const k = Math.max(0, Math.min(1, rise));
         out[amount(scene)] = k;
-        out.uScene = Math.max(out.uScene, k);
+        out[Loom.scenes[scene].floor ? 'uFloor' : 'uScene'] = Math.max(out[Loom.scenes[scene].floor ? 'uFloor' : 'uScene'], k);
         out.uNight = Math.max(out.uNight, k * (Loom.scenes[scene].night || 0));
       }
       return out;
@@ -82,17 +93,19 @@ vec3 plain_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
     // The passes that work the scenes out, to go in front of the pass that paints them.
     passes: () => names().flatMap(name => {
       const {still, glsl} = Loom.scenes[name], when = v => v[amount(name)] > 0;
-      return [...(still ? [{name: name + 'Still', scale: 1, still: true, when, glsl: COMMON + still}] : []), {name, scale: 1, when, glsl: `${COMMON}uniform float ${amount(name)};\n${glsl}`}];
+      return [...(still ? [{name: name + 'Still', scale: 1, still: true, when, glsl: COMMON + still}] : []), {name: name + 'Scene', scale: 1, when, glsl: `${COMMON}uniform float ${amount(name)};\n${glsl}`}];
     }),
     // What a look needs in front of its own shader: every scene's picture and the functions that paint it.
     glsl: look => `${COMMON}
-uniform float uNight, uScene;
+uniform float uNight, uScene, uFloor;
 struct Scene { float light, cover, glow, deep; };
-${names().map(name => `uniform sampler2D ${name};\nuniform float ${amount(name)};`).join('\n')}
+${names().map(name => `uniform sampler2D ${name}Scene;\nuniform float ${amount(name)};`).join('\n')}
 Scene sceneAt(sampler2D from, vec2 p, float amount) { vec4 s = texture(from, (p * uRes.y / uRes + 1.) * .5); return Scene(s.r, s.g * amount, s.b * amount, s.a); }
 `,
     painters: look => PLAIN[look] + names().map(name => Loom.scenes[name].paint?.[look] || '').join('\n'),
     // One line for every scene that is on: `call` gets the name of the function that paints it, and the scene is in `s`.
-    each: (look, at, call) => names().map(name => `if (${amount(name)} > 0.) { Scene s = sceneAt(${name}, ${at}, ${amount(name)}); ${call(`${Loom.scenes[name].paint?.[look] ? name : 'plain'}_${look}`)} }`).join('\n  '),
+    // `each` has the scenes that end at the horizon, and `floors` those that go on below it.
+    each: (look, at, call, floor = false) => names().filter(name => !!Loom.scenes[name].floor === floor).map(name => `if (${amount(name)} > 0.) { Scene s = sceneAt(${name}Scene, ${at}, ${amount(name)}); ${call(`${Loom.scenes[name].paint?.[look] ? name : 'plain'}_${look}`)} }`).join('\n  '),
+    floors: (look, at, call) => Loom.scenery.each(look, at, call, true),
   };
 })();
