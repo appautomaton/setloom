@@ -27,6 +27,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from setloom.surge import load_surge_patch
 
 INIT_SAW = "patches_factory/Templates/Init Saw.fxp"  # CC0, by the Surge Synth Team
@@ -50,6 +52,8 @@ MODULATORS = {
 }
 _FXP_HEADER = 60
 _CHUNK_HEADER = 32  # b"sub3", the XML size, and one wavetable size per oscillator
+_WAVETABLE = 2
+_WT_INT16 = 4  # Surge stores signed 15-bit samples in 16-bit words.
 _MODERN = 8
 _MSEG_SHAPE = 8
 
@@ -62,11 +66,10 @@ def _split_chunk(data: bytes) -> tuple[bytes, ET.Element, bytes]:
     head = data[start : start + _CHUNK_HEADER]
     size, *tables = struct.unpack("<7I", head[4:])
     body = start + _CHUNK_HEADER
-    return (
-        head,
-        ET.fromstring(data[body : body + size]),
-        data[body + size : body + size + sum(tables)],
-    )
+    end = body + size + sum(tables)
+    if end > len(data):
+        raise ValueError("incomplete Surge patch data")
+    return head, ET.fromstring(data[body : body + size]), data[body + size : end]
 
 
 class SurgePatch:
@@ -78,6 +81,7 @@ class SurgePatch:
             self.xml.remove(state)
         self._params = self.xml.find("parameters")
         self._edited: set[str] = set()
+        self._edited_tables: set[int] = set()
 
     @classmethod
     def from_params(
@@ -176,6 +180,57 @@ class SurgePatch:
             node.clear()
             node.set("type", "0" if j == 6 else "2")
             self.set(name, value)
+
+    def _table_span(self, slot: int) -> tuple[int, int]:
+        sizes = struct.unpack_from("<6I", self._head, 8)
+        start = sum(sizes[:slot])
+        return start, start + sizes[slot]
+
+    def wavetable_oscillator(
+        self,
+        number: int,
+        frames: np.ndarray,
+        *,
+        position: float = 0.0,
+        detune: float = 0.1,
+        voices: int = 1,
+        scene: str = "a",
+    ) -> None:
+        """Embed one cycle per row of signed 15-bit PCM in a Wavetable oscillator.
+
+        Set up the oscillator before adding modulation. Its seven old control routes
+        are cleared. The mixer, pitch settings and other five tables are preserved.
+        Position and detune use Surge's internal units.
+        """
+        if scene not in ("a", "b") or number not in (1, 2, 3):
+            raise ValueError("choose scene a or b and oscillator 1, 2 or 3")
+        samples = np.asarray(frames)
+        if samples.ndim != 2 or not 1 <= len(samples) <= 512:
+            raise ValueError("expected 1 to 512 wavetable frames, one per row")
+        count, length = samples.shape
+        if not 16 <= length <= 4096 or length & (length - 1):
+            raise ValueError("cycle length must be a power of two from 16 to 4096")
+        if samples.dtype.kind != "i" or samples.min() < -16384 or samples.max() > 16383:
+            raise ValueError("expected signed integer samples in -16384..16383")
+        slot = 3 * "ab".index(scene) + number - 1
+        start, end = self._table_span(slot)
+        # Embedded tables reserve the first four bytes for a file tag.
+        header = struct.pack("<4xIHH", length, count, _WT_INT16)
+        data = header + samples.astype("<i2", copy=False).tobytes()
+        head = bytearray(self._head)
+        struct.pack_into("<I", head, 8 + 4 * slot, len(data))
+        self._head = bytes(head)
+        self._wavetables = self._wavetables[:start] + data + self._wavetables[end:]
+        self._edited_tables.add(slot)
+        self.set(f"{scene}_osc{number}_type", _WAVETABLE)
+        for j, value in enumerate((position, 0.0, 0.0, 0.0, 0.0, detune, voices)):
+            name = f"{scene}_osc{number}_param{j}"
+            node = self._edit(name)
+            node.clear()
+            node.set("type", "0" if j == 6 else "2")
+            self.set(name, value)
+            if j == 5:
+                node.set("extend_range", "0")
 
     def draw_lfo(
         self, number: int, points: Sequence[tuple[float, float]], *, scene: str = "a"
@@ -282,6 +337,11 @@ class SurgePatch:
             for name in sorted(self._edited)
             if not same(wrote := state(self, name), has := state(kept, name))
         ]
+        for slot in sorted(self._edited_tables):
+            left, right = self._table_span(slot)
+            a, b = kept._table_span(slot)
+            if self._wavetables[left + 4 : right] != kept._wavetables[a + 4 : b]:
+                lost.append(f"wavetable data of {'ab'[slot // 3]}_osc{slot % 3 + 1}")
         found = kept._curves()
         for key, curve in self._curves().items():
             if not same(sum(curve, ()), sum(found.get(key, []), ())):

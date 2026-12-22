@@ -65,6 +65,12 @@ envelopes, LFOs, the wheel or expression with `modulate`, draw a one-shot curve 
 kick's pitch fall with `draw_lfo`, then `save`. Saving loads the file back into Surge and
 raises if an edit did not survive.
 
+Use `patch.wavetable_oscillator(2, frames, position=0.2)` to embed a bank of
+single-cycle waves in scene A's second oscillator. Pass a signed integer array with
+one cycle per row and samples in −16384…16383. Add modulation to
+`a_osc2_param0` after installing the table to scan through it. Saving checks the
+embedded samples against the plug-in's copy.
+
 `setloom.midi.read_parts` reads any `.mid` file into named parts, each with its notes in
 seconds, its controllers and bend, and the text or lyric written at a note.
 `setloom.midi_check.check_midi_drives_sound` plays a part three times: as written, with the

@@ -102,3 +102,67 @@ def test_save_reports_an_edit_surge_did_not_keep_and_names_near_misses(tmp_path)
     patch.set("a_osc1_param6", 2.5)  # unison voices are whole
     with pytest.raises(ValueError, match="a_osc1_param6"):
         patch.save(tmp_path / "Loud.fxp", category="Test")
+
+
+def _empty_bank():
+    """Minimal six-oscillator chunk for tests that do not load the plug-in."""
+    import struct
+
+    params = "".join(
+        f'<{scene}_osc{number}_{control} value="0"/>'
+        for scene in "ab"
+        for number in (1, 2, 3)
+        for control in ["type", *(f"param{i}" for i in range(7))]
+    )
+    body = f"<patch><meta/><parameters>{params}</parameters></patch>".encode()
+    return SurgePatch(b"sub3" + struct.pack("<I24x", len(body)) + body)
+
+
+def test_table_edit_preserves_slots_in_both_scenes(tmp_path):
+    import struct
+
+    patch = _empty_bank()
+    front = np.arange(256, dtype=">i2").reshape(2, 128)
+    back = -np.arange(512, dtype="<i2").reshape(4, 128)
+    patch.wavetable_oscillator(3, back, scene="b")
+    patch.wavetable_oscillator(1, back)
+    patch.modulate("a_osc1_param0", "velocity", 0.4)
+    patch.wavetable_oscillator(1, front, position=0.35)
+    saved = patch.save(tmp_path / "Two.fxp", category="Test", verify=False)
+    kept = SurgePatch.read(saved)
+    assert kept.routes("a_osc1_param0") == []
+    assert kept.value("a_osc1_param0") == 0.35
+    assert struct.unpack_from("<6I", kept._head, 8) == (524, 0, 0, 0, 0, 1036)
+    assert kept._wavetables == b"".join(
+        struct.pack("<4xIHH", 128, len(frames), 4) + frames.astype("<i2").tobytes()
+        for frames in (front, back)
+    )
+
+
+@pytest.mark.parametrize(
+    "samples",
+    [
+        np.zeros((0, 512), dtype=int),
+        np.zeros((1, 500), dtype=int),
+        np.zeros((1, 512), dtype=float),
+        np.full((2, 128), 16384, dtype=int),
+        np.full((1, 64), -16385, dtype=int),
+    ],
+)
+def test_invalid_wavetable_does_not_change_patch(samples):
+    patch = _empty_bank()
+    with pytest.raises(ValueError):
+        patch.wavetable_oscillator(1, samples)
+    assert patch.value("a_osc1_type") == 0
+    assert not patch._wavetables
+
+
+@needs_surge
+def test_surge_plays_both_ends_of_an_embedded_table(tmp_path):
+    phase = np.arange(512) * (2 * np.pi / 512)
+    frames = np.rint(13000 * np.sin(np.outer([1, 2], phase))).astype("int16")
+    patch = SurgePatch.from_params(SINE)
+    for position, pitch in [(0.0, 0), (1.0, 12)]:
+        patch.wavetable_oscillator(1, frames, position=position)
+        preset = patch.save(tmp_path / "Cycles.fxp", category="Test")
+        assert _pitch(preset) == pytest.approx(pitch, abs=0.15)
