@@ -13,6 +13,8 @@ Make a page for a song
   page MIX --out FOLDER                          only the mix: a listening page with a quiet abstract stage
       The same command with the same FOLDER measures a changed song again and keeps the recipe you wrote.
       --shuffle NUMBER   another figure, look and palette for every scene, by chance. Each number gives its own.
+      --layout cover     what we recommend with a picture: a cover with one play mark, and below the film every stem to hear alone
+      --layout bare      only the picture and the player      --mix-only   a cover, but the stems stay out of the page
       --title TEXT   --look NAME   --palette NAME   --layout aperture|folio (for a mix alone)
 
 Choose a picture
