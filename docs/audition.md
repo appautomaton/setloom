@@ -3,7 +3,7 @@
 # Setloom Booth and local auditions
 
 **Setloom Booth** is the page we review songs on, a DJ table in the browser.
-**Setloom Film** is the page that publishes one, and the
+**Setloom Show** is the page that publishes one, and the
 [npm package](../packages/setloom/README.md) makes it. This document covers the
 Booth and the audition tools below it.
 
@@ -11,7 +11,7 @@ Booth and the audition tools below it.
 own. A Reference and a Replay open two decks in step with a crossfader, for a
 reconstruction. A part can be compared only when both editions list a recording of
 it alone in `PartSpec.stems`. The
-[audition skill](../.agents/skills/setloom-audition/SKILL.md) has the rules.
+[Booth skill](../.agents/skills/setloom-booth/SKILL.md) has the rules.
 
 `setloom.audition` compiles a directly openable `index.html` with inlined CSS, classic JavaScript and display projections while keeping compressed preview audio in relative child paths. Listening requires no server, Python runtime or network access.
 

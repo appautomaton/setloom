@@ -146,7 +146,7 @@ proportionally from the 64 KiB (96 kb/s) baseline.
 Keep decoded audio and full renders local. Send one short compressed excerpt at
 a time through an audio-capable tool. Audio input limits can apply across clips,
 even when each file is small. After a size error, resume with plots and local
-measurements instead of resubmitting the batch. Use an offline listening room
+measurements instead of resubmitting the batch. Use a Booth
 for longer comparisons.
 
 ### Mastering loudness

@@ -1,0 +1,6 @@
+interface:
+  display_name: "Setloom Booth"
+  short_description: "Review a song or compare it with its reference"
+  default_prompt: "Use $setloom-booth to build a Setloom Booth for this music."
+policy:
+  allow_implicit_invocation: true

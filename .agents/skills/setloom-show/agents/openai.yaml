@@ -1,0 +1,6 @@
+interface:
+  display_name: "Setloom Show"
+  short_description: "Publish a song as a page whose picture plays it"
+  default_prompt: "Use $setloom-show to make the public page for this song and direct its picture."
+policy:
+  allow_implicit_invocation: true

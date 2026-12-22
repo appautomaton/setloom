@@ -7,13 +7,13 @@ import {fileURLToPath} from 'node:url';
 const here = path => fileURLToPath(new URL(path, import.meta.url)), {version} = JSON.parse(readFileSync(here('../package.json'), 'utf8'));
 const HELP = `@appautomaton/setloom ${version}
 
-Make a page for a song. With a picture it is a Setloom Film.
+Make a page for a song. With a picture it is a Setloom Show.
   page MIX --midi FILE_OR_FOLDER --out FOLDER    plays the song and draws a picture that moves with its notes
   page MIX --stems FOLDER --out FOLDER           the same from the recordings of its parts, alone or along with --midi
   page MIX --out FOLDER                          only the mix: a listening page with a quiet abstract stage
       The same command with the same FOLDER measures a changed song again and keeps the recipe you wrote.
       --shuffle NUMBER   another figure, look and palette for every scene, by chance. Each number gives its own.
-      --layout cover     what we recommend with a picture: a cover with one play mark, and below the film every stem to hear alone
+      --layout cover     what we recommend with a picture: a cover with one play mark, and below the picture every stem to hear alone
       --layout bare      only the picture and the player      --mix-only   a cover, but the stems stay out of the page
       --title TEXT   --look NAME   --palette NAME   --layout aperture|folio (for a mix alone)
 

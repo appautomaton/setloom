@@ -30,7 +30,7 @@ def test_media_and_private_projects_stay_local(tmp_path):
         "music/song/master.flac",
     }
     public = {
-        ".agents/skills/setloom-audition/SKILL.md",
+        ".agents/skills/setloom-booth/SKILL.md",
         "nested/.agents/worktrees/task/src/setloom/cli.py",
         "music/song/score.mid",
         "music/song/controls.npz",

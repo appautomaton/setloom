@@ -1,6 +1,0 @@
-interface:
-  display_name: "Setloom Booth and Film"
-  short_description: "Review a song in the Booth, publish it as a Film"
-  default_prompt: "Use $setloom-audition to build a Setloom Booth for this music."
-policy:
-  allow_implicit_invocation: true

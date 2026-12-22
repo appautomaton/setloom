@@ -2,7 +2,7 @@
 
 # @appautomaton/setloom
 
-Turn a finished song into a web page. A page with a picture is a **Setloom Film**: the song's own notes move it from the
+Turn a finished song into a web page. A page with a picture is a **Setloom Show**: the song's own notes move it from the
 first second to the last. The package has two halves that share one clock:
 
 - **A player** for a mix and its stems. Switch to a solo, layer a few stems, loop a passage, and stay at the same moment
@@ -39,7 +39,7 @@ npx @appautomaton/setloom page mix.wav --midi midi/ --title "Nocturne" --out noc
 with the recording. Without MIDI, give `--stems` a folder with a recording of each part. With both, name them alike, and
 the picture shows the right notes as loudly as they were really played.
 
-This is a Setloom Film. It opens on a cover: the first moment of the picture, held still, with the title on it and one play mark in the
+This is a Setloom Show. It opens on a cover: the first moment of the picture, held still, with the title on it and one play mark in the
 middle. Below the picture lies every stem you gave it, drawn as loud as it is along the song. A click plays one alone,
 and a second click brings the whole song back. This is the page we recommend, and `--layout bare` leaves only the picture
 and the player.
