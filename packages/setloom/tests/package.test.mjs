@@ -1099,6 +1099,49 @@ test('a track is one part even when it uses several channels, and a file with on
   assert.deepEqual(readMidi(file([choir])).parts.map(p => [p.name, p.notes.length]), [['Choir Channel 1', 1], ['Choir Channel 2', 1]]);
 });
 
+test('the hands on the controllers and the sung words come along', async () => {
+  const {createSound, makeScore, readMidi} = await import(path.join(DIST_DIR, 'esm', 'visuals.js'));
+  const track = (...events) => { const body = Buffer.concat([...events, [0, 0xff, 0x2f, 0]].map(e => Buffer.from(e))), size = Buffer.alloc(4); size.writeUInt32BE(body.length); return Buffer.concat([Buffer.from('MTrk'), size, body]); };
+  const word = text => [0, 0xff, 0x05, Buffer.byteLength(text), ...Buffer.from(text)];
+  // 96 ticks are half a second. The filter turns from 0 to 96 in close steps, holds, and jumps to 12 two seconds later.
+  const turn = Array.from({length: 24}, (_, i) => [i ? 4 : 0, 0xb0, 74, i * 4]);
+  const midi = readMidi(Buffer.concat([Buffer.from('MThd'), Buffer.from([0, 0, 0, 6, 0, 1, 0, 3, 0, 96]),
+    track([0, 0xff, 0x03, 4, ...Buffer.from('Wave')], word('pale '), word('蓝'), ...turn, [0, 0x90, 60, 90], [0x83, 0, 0xb0, 74, 12], [0, 0x80, 60, 0]),
+    track([0, 0xff, 0x03, 4, ...Buffer.from('Deck')], [0, 0xb0, 1, 127], [96, 0xb0, 123, 0]),
+    track([0, 0x91, 62, 80], [96, 0x81, 62, 0]),
+  ]));
+  assert.deepEqual(midi.parts.map(p => [p.name, p.notes.length, Object.keys(p.controls || {})]), [['Wave', 1, ['74']], ['Channel 2', 1, []], ['Deck', 0, ['1']]], 'a track without notes comes last, and "all notes off" is no controller');
+  assert.deepEqual(midi.parts[0].words, [[0, 'pale '], [0, '蓝']], 'the space between two words stays');
+  const score = makeScore({...midi, parts: midi.parts.map(p => ({...p, id: p.name}))}), sound = createSound(JSON.parse(JSON.stringify(score))), near = (a, b) => assert.ok(Math.abs(a - b) < 0.012, `${a} is not ${b}`);
+  assert.deepEqual([score.parts.map(p => p.id), score.words], [['Wave', 'Channel 2'], [[0, 'pale ', 'Wave'], [0, '蓝', 'Wave']]], 'who plays nothing is no part of the picture');
+  assert.ok(score.controls.Wave[74].length <= 10, 'a straight turn takes few points');
+  near(sound.control('Wave', 74, 0.24), 46 / 127);
+  near(sound.control('Wave', 74, 2), 92 / 127);
+  near(sound.control('Wave', 74, 9), 12 / 127);
+  assert.deepEqual([sound.control('Deck', 1, 0), sound.control('Wave', 1, 0), sound.control('Nobody', 1, 0)], [1, null, null]);
+  assert.throws(() => makeScore({bpm: 60, parts: [{name: 'Deck', controls: {1: [[0, 1]]}}]}), /at least one part/);
+});
+
+test('a song in several files runs in a page and in the catalogue', async () => {
+  const {include} = await import(path.join(DIST_DIR, 'esm', 'visuals.js')), written = [];
+  assert.throws(() => include('film.js'), /belongs in the first lines/);
+  globalThis.document = {currentScript: {src: 'file:///music/a%20song/song.js'}, write: text => written.push(text)};
+  try { include('film.js', '../shared/"odd".js'); } finally { delete globalThis.document; }
+  assert.deepEqual(written, ['<script src="file:///music/a%20song/film.js"></script>', '<script src="file:///music/shared/%22odd%22.js"></script>']);
+
+  const room = fs.mkdtempSync(path.join(os.tmpdir(), 'setloom-files-')), check = () => spawnSync(process.execPath, [path.join(PKG_DIR, 'bin', 'setloom.mjs'), 'catalog', path.join(room, 'song.js'), '--check'], {encoding: 'utf8'});
+  try {
+    fs.writeFileSync(path.join(room, 'song.js'), `SetloomVisuals.include('sizes.js', 'mast.js');
+      globalThis.SONG = (() => { const {score, recipe} = SetloomVisuals.study(); return {score, recipe: {...recipe, forms: [{at: 0, form: 'mast'}]}}; })();`);
+    fs.writeFileSync(path.join(room, 'sizes.js'), 'const HIGH = 300;');
+    fs.writeFileSync(path.join(room, 'mast.js'), "SetloomVisuals.forms.mast = {about: 'A mast.', box: [40, HIGH], fill: [.2, .6], at: .5, ground: 0, draw: () => [{d: `M-9 0V-${HIGH}H9V0Z`, role: 'body', tier: 1}]};");
+    const good = check();
+    assert.equal(good.status, 0, good.stderr + good.stdout);
+    fs.writeFileSync(path.join(room, 'mast.js'), '');
+    assert.match(check().stdout, /unknown form "mast"/);
+  } finally { fs.rmSync(room, {recursive: true, force: true}); }
+});
+
 test('a scene that a page brings is in the shaders of every look', async () => {
   const {scenes, looks, recipeFor, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href), {recipe} = study();
   const shaders = look => recipeFor(recipe, look).ingredient.passes, before = shaders('silk');

@@ -47,7 +47,8 @@ returns. It runs after `visuals.js`, so `SetloomVisuals` is there. `live.html` a
 
 A score is what the pictures know about a song. `makeScore` builds one from notes, and the result is plain JSON, so you
 can make it once and store it. `Score` in `dist/types/visuals.d.ts` says what is in it. `readMidi` takes the notes, the
-tempo and the names of the parts from a MIDI file: `makeScore(readMidi(data))`. You can also write them down yourself.
+tempo and the names of the parts from a MIDI file: `makeScore(readMidi(data))`. It also takes the controllers that move,
+such as a filter that opens before a drop, and the words that are sung. You can also write all of it down yourself.
 
 ```js
 import { makeScore, addSong, createStage } from '@appautomaton/setloom/visuals';
@@ -131,7 +132,13 @@ player.
 
 **Start from `examples/visuals/own-form.html`.** It is a whole page with a lighthouse in about forty lines, and it says
 what each number means. For a song you made with `page`, put the same code into its `song.js`, above the recipe, and
-name your form in `forms`. The page, `live.html`, `sheet.html` and `catalog song.js --check` then all know it.
+name your form in `forms`. The page, `live.html`, `sheet.html` and `catalog song.js --check` then all know it. When it
+grows long, put it in files beside `song.js` and name them in its first line. They run right after `song.js`, in this
+order, and nothing has to be built:
+
+```js
+SetloomVisuals.include('room.js', 'film.js');
+```
 
 To read how the package's own pieces are made, open `dist/esm/visuals.js`. It is the plain source of all of them, one
 after the other, and each begins with its name, so search for `// ---- forms/coupe.js`. In a Setloom checkout they are
@@ -163,6 +170,11 @@ has helpers that make paths.
 | `grown`, `full`, `ebb`, 0 to 1 | How much of the song has been played, how much of it sounds now, and how far it has died away since its last full moment. |
 | `aspect` | Width over height of the picture. |
 | `sound` | Everything else: `sound.notes[part]`, `sound.level(part, t)` and `sound.touch(part, t)`. |
+
+A picture that follows a hand on the desk rises and falls exactly where the sound does. `sound.control('Bass', 74, t)` is
+where controller 74 of that part stands, from 0 to 1, or `null` when it never moves. `catalog song.js` lists the
+controllers your song has. `sound.words` holds the sung syllables as `[second, text, part]`. No picture shows them
+unless you draw them.
 
 `forms/coupe.js` is a good one to read first. `forms/whale.js` follows single parts of the song, `forms/piano.js` single
 notes, and `forms/tree.js` changes over the whole song. A form that also has `far(motion)` can stand behind the others,

@@ -65,7 +65,10 @@ function partsOf() {
     bpm = kept.reduce((most, song) => song.parts.length > most.parts.length ? song : most).bpm;
     // Beside other files each file is one part, also when its only track uses several channels.
     for (const song of kept) if (kept.length > 1 && song.parts.length > 1 && song.parts.every(p => /(^| )Channel \d+$/.test(p.name))) song.parts = [{...song.parts[0], notes: song.parts.flatMap(p => p.notes).sort((a, b) => a[0] - b[0])}];
-    for (const {file, parts: tracks} of kept) for (const {name, group, notes} of tracks) parts.push({name: tracks.length > 1 || kept.length < 2 ? name : named(file), group, notes});
+    for (const {file, parts: tracks} of kept) for (const track of tracks) {
+      const {name, notes} = track, whole = kept.length < 2 || !notes.length || tracks.filter(p => p.notes.length).length > 1;
+      parts.push({...track, name: whole ? name : named(file)});
+    }
   }
   if (values.stems) for (const file of inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i)) {
     const row = levels(file, 768), loud = [...row].sort((a, b) => a - b)[Math.floor(row.length * 0.98)];   // 768 samples are 1/31.25 s, the pace of a score.

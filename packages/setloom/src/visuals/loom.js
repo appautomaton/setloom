@@ -205,6 +205,15 @@ void main() {
       const age = t - notes[i][0], k = Math.min(1, age / 0.09), to = place(part, notes[i]) ?? 0.5, from = i ? place(part, notes[i - 1]) ?? 0.5 : to;
       return {strike: Math.exp(-age * 5) * (0.5 + notes[i][3] / 254), pitch: from + (to - from) * k * k * (3 - 2 * k)};
     }
+    // Where a MIDI controller of a part stands (0-1), or null when it never moves. The part is named as in the recipe: control('Bass', 74, t).
+    function control(id, number, t) {
+      const line = score.controls?.[id]?.[number];
+      if (!line) return null;
+      let lo = 0, hi = line.length / 2 - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (line[mid * 2] <= t) lo = mid; else hi = mid - 1; }
+      const [a, v, b = a, w = v] = line.slice(lo * 2, lo * 2 + 4), k = b > a ? Math.max(0, (t - a) / (b - a)) : 0;
+      return (v + (w - v) * k) / 127;
+    }
     // When a part is next heard, or null while it is sounding. Wraps to its first entry.
     function nextSound(part, t) {
       const heard = s => measured(part, s) > 0.1;
@@ -233,7 +242,7 @@ void main() {
       for (let t = 0; t < duration; t += 0.25) if (around(upTo, t) > 0.8 * most) turn = t;
       return {upTo, most, turn: Math.max(0, Math.min(turn, duration - 8)), end: duration};
     }
-    return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound, story};
+    return {score, notes: byPart, words: score.words || [], control, row, level, measured, weight, group, after, place, touch, nextSound, story};
   }
 
   // What a form is given to move by at second `t`. `bars` counts the bars since the song began, `turn` is twice that and `flow` a quarter.

@@ -14,6 +14,10 @@ export interface PartInput {
   notes?: readonly Note[];
   /** How loud the part is, 0-1, `rate` values a second. Guessed from the notes when left out. */
   levels?: ArrayLike<number>;
+  /** The moves of its MIDI controllers, by number. 74 is usually the filter, 1 the wheel and 11 the expression. */
+  controls?: Record<number, readonly (readonly [second: number, value: number])[]>;
+  /** What it sings, syllable by syllable. */
+  words?: readonly (readonly [second: number, text: string])[];
 }
 
 /** What the pictures know about a song. It is plain JSON, so it can be made once and stored. */
@@ -26,6 +30,9 @@ export interface Score {
   energy: string;
   parts: { id: PartId; name: string; group: string; role: string }[];
   notes: [start: number, length: number, pitch: number, velocity: number, part: number][];
+  /** By the id of the part and the number of the controller, as second, value, second, value. Read it with `sound.control`. */
+  controls?: Record<string, Record<string, number[]>>;
+  words?: [second: number, text: string, part: PartId][];
 }
 
 export function makeScore(song: {
@@ -39,8 +46,17 @@ export function makeScore(song: {
   parts: readonly PartInput[];
 }): Score;
 
-/** The notes of a MIDI file, ready for `makeScore`. One part for each track and channel that plays. */
-export function readMidi(data: ArrayBuffer | Uint8Array): { title: string; bpm: number; parts: { name: string; group: string; notes: Note[] }[] };
+/**
+ * A MIDI file, ready for `makeScore`. One part for each track that plays, or for each channel when there is only one track.
+ * A track with controllers or words and no notes comes last, with an empty list of notes.
+ */
+export function readMidi(data: ArrayBuffer | Uint8Array): {
+  title: string;
+  bpm: number;
+  parts: { name: string; group: string; notes: Note[]; controls?: Record<string, [second: number, value: number][]>; words?: [second: number, text: string][] }[];
+};
+/** For a `song.js` in several files: runs these right after it. The addresses count from that script. Not for modules. */
+export function include(...files: string[]): void;
 /** Where the music changes, by comparing the four bars on either side of every fourth bar line. */
 export function changes(score: Score): { bar: number; at: number; enter: string[]; leave: string[]; size: number }[];
 /** A first recipe for `addSong`, guessed from the parts and from where the music changes. */
@@ -168,6 +184,10 @@ export interface Sound {
   group(ids: readonly PartId[], seconds: number, window: number): number;
   after(notes: readonly (readonly number[])[], seconds: number): number;
   place(part: number, note: readonly number[]): number | null;
+  /** Where a MIDI controller of a part stands, 0 to 1, or null when it never moves. */
+  control(id: PartId, number: number, seconds: number): number | null;
+  /** All the words of the song in order, each with the id of the part that sings it. */
+  words: [second: number, text: string, part: PartId][];
   touch(part: number, seconds: number): { strike: number; pitch: number };
   nextSound(part: number, seconds: number): number | null;
   /** Where the song is as a whole. `Motion` carries the same three numbers. */
