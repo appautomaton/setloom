@@ -154,7 +154,14 @@ void main() {
     if (!invented.has(name)) invented.set(name, color.invent(+seed[1]));
     return invented.get(name);
   }
+  // A song may change its palette with its scenes. Each cue that names one hands over to it, and the recipe's own holds until then.
   function tone(recipe, name, t) {
+    const cues = name === 'song' ? (recipe.forms || []).filter(c => c.palette) : [], i = cues.findLastIndex(c => t >= c.at);
+    if (i < 0) return wear(recipe, name, t);
+    const {at, over = 1.6, palette} = cues[i], k = over ? ease((t - at) / over) : 1, now = wear(recipe, palette, t);
+    return k < 1 ? mixTone(wear(recipe, i ? cues[i - 1].palette : 'song', t), now, k) : now;
+  }
+  function wear(recipe, name, t) {
     const {chapters, ring, turns, lens = {}, ...rest} = name === 'song' && recipe.colors ? {chapters: recipe.colors} : palette(name === 'song' ? recipe.palette : name);
     const along = (start, step) => recipe.chapters.reduce((now, {at, over}, i) => i && t >= at ? step(now, i, ease((t - at) / (over ?? 4))) : now, start);
     if (ring) {
@@ -260,23 +267,38 @@ void main() {
     const sound = createSound(score), {row, level, group} = sound;
     let recipe, passes = [], lens, threads = [], threadOf, energyTex, notesTex, figureTex, nothing;
 
-    function program(name, source) {
-      const p = gl.createProgram();
-      for (const [type, text] of [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, COMMON + source]]) {
+    // Every shader this picture has used stays, so a song can go back and forth between looks. The browser compiles one while the
+    // picture goes on. Only the first question about it has to wait, so ask for it early with `prepare`, and a cut is on time.
+    const programs = new Map();
+    function start(source) {
+      if (programs.has(source)) return programs.get(source);
+      const p = gl.createProgram(), shaders = [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, COMMON + source]].map(([type, text]) => {
         const s = gl.createShader(type);
         gl.shaderSource(s, text);
         gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(name + ': ' + gl.getShaderInfoLog(s));
         gl.attachShader(p, s);
-      }
+        return s;
+      });
       gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ': ' + gl.getProgramInfoLog(p));
-      const uniforms = {};
+      programs.set(source, {p, shaders});
+      return programs.get(source);
+    }
+    function prepare({ingredient}, numbers) {
+      if (!gl.isContextLost()) for (const {glsl, when} of ingredient.passes) if (!when || when(numbers)) start(glsl);
+    }
+    function program(name, source) {
+      const made = start(source), {p, shaders} = made;
+      if (made.uniforms) return made;
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        const broken = shaders.find(s => !gl.getShaderParameter(s, gl.COMPILE_STATUS));
+        throw new Error(name + ': ' + (broken ? gl.getShaderInfoLog(broken) : gl.getProgramInfoLog(p)));
+      }
+      const uniforms = made.uniforms = {};
       for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
         const u = gl.getActiveUniform(p, i), key = u.name.replace('[0]', '');
         uniforms[key] = {at: gl.getUniformLocation(p, u.name), type: u.type};
       }
-      return {p, uniforms};
+      return made;
     }
 
     function texture(filter) {
@@ -299,6 +321,7 @@ void main() {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       lens = undefined;
       passes = [];
+      programs.clear();
       if (recipe) use(recipe);
     }
     furnish();
@@ -320,7 +343,7 @@ void main() {
       threads = (recipe.threads || score.parts.map(p => p.id)).map(row);
       threadOf = new Map(threads.map((part, i) => [part, i]));
       passes = recipe.ingredient.passes.map(pass => ({...old.find(p => samePass(p, pass)), ...pass}));
-      for (const {prog, tex, fbo} of old) if (prog && !passes.some(p => p.tex === tex)) { gl.deleteProgram(prog.p); gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); }
+      for (const {prog, tex, fbo} of old) if (prog && !passes.some(p => p.tex === tex)) { gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); }
       lens ??= program('lens', LENS);
     }
 
@@ -419,7 +442,7 @@ void main() {
       run(lens, [['image', passes[passes.length - 1].tex]], width, height, Object.entries(optics));
     }
 
-    return {gl, sound, use, draw};
+    return {gl, sound, use, prepare, draw};
   }
 
   // A recipe needs `groups`: which parts are the low end, which are the lead voice and, if there is one, the air above.

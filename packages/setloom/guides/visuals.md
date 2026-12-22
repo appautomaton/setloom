@@ -86,7 +86,9 @@ const recipe = addSong('nocturne', {
 
   `catalog song.js` shows how many notes each part has, how high they lie and when it plays, which usually settles this.
 - **`forms`** is needed for every look except `cloth`, which shows no figure. `at` is in seconds, and one form turns
-  into the next over 1.6 seconds. `catalog song.js` prints good moments for a change.
+  into the next over 1.6 seconds. `over` sets another time, and `over: 0` is a cut, which suits a drop. `catalog song.js`
+  prints good moments for a change. A scene may also bring a `look` and a `palette`, which stay until another one does:
+  `{ at: 126, form: 'whale', behind: 'stars', look: 'neon', palette: 'prism', over: 0 }`.
 - **`chapters`** is when the colours move on, and `over` is how many seconds they take. Without it a palette stays where
   it starts for the whole song.
 - **`palette`** is any name from the catalogue. You can give `colors` instead, with one set of six for each chapter, in
@@ -95,7 +97,11 @@ const recipe = addSong('nocturne', {
 - `timeline` and `strings` move the open cloth through the states in the catalogue.
 
 `draftRecipe(score)` returns a first version of all this to start from, and `changes(score)` the bars where parts enter
-and leave.
+and leave. `draftRecipe(score, { shuffle: 7 })`, or `page --shuffle 7`, deals another figure, look and palette to every
+scene by chance and cuts at the drops. Every number deals differently, so try a few and keep what suits the song.
+
+**A song that looks pale usually has six colours.** A palette with `colors`, or a plain one, gives the whole frame one hue
+at a time. The brilliant ones and `mix-<number>` carry eight, and each part of the song keeps its own.
 
 ## Put it in a page
 

@@ -34,7 +34,10 @@ function check(songs) {
       if (cue.at >= score.duration) say(here, `${key}[${i}] is at ${cue.at} s, after the song has ended`);
     });
     if (recipe.look && recipe.look !== 'cloth' && !looks[recipe.look]) say(here, `unknown look "${recipe.look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
-    for (const {form, behind} of recipe.forms || []) {
+    for (const {form, behind, look, palette: worn, over = 0} of recipe.forms || []) {
+      if (look && look !== 'cloth' && !looks[look]) say(here, `unknown look "${look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
+      if (worn && worn !== 'song' && !palette(worn)) say(here, `unknown palette "${worn}". ${oneOf(['song', ...Object.keys(palettes)])}`);
+      if (!(over >= 0)) say(here, `\`over\` is the seconds a change takes, and ${over} is none`);
       if (!forms[form]) say(here, `unknown form "${form}". ${oneOf(Object.keys(forms))}`);
       if (behind && !forms[behind]?.far && !scenes[behind]) say(here, `"${behind}" cannot stand behind. ${oneOf(Object.keys(catalog().behind))}`);
     }

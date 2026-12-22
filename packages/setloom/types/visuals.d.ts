@@ -59,8 +59,11 @@ export function readMidi(data: ArrayBuffer | Uint8Array): {
 export function include(...files: string[]): void;
 /** Where the music changes, by comparing the four bars on either side of every fourth bar line. */
 export function changes(score: Score): { bar: number; at: number; enter: string[]; leave: string[]; size: number }[];
-/** A first recipe for `addSong`, guessed from the parts and from where the music changes. */
-export function draftRecipe(score: Score): RecipeInput;
+/**
+ * A first recipe for `addSong`, guessed from the parts and from where the music changes. With `shuffle` every scene gets
+ * another figure, look and palette by chance, and the same number always gives the same ones.
+ */
+export function draftRecipe(score: Score, options?: { shuffle?: number }): RecipeInput;
 
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
 export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'tree' | 'whale' | (string & {});
@@ -84,6 +87,18 @@ export interface StateCue {
   over?: number;
   with?: Record<string, number | readonly number[]>;
 }
+export interface SceneCue {
+  /** Seconds. */
+  at: number;
+  form: FormName;
+  behind?: BackdropName;
+  /** The look from here on, until another scene brings one. It changes at once. */
+  look?: LookName;
+  /** The colours from here on, until another scene brings some. `song` is the recipe's own. */
+  palette?: PaletteName;
+  /** Seconds the change takes, 1.6 by default. 0 is a cut. */
+  over?: number;
+}
 export interface RecipeInput {
   /** The name of the song this recipe is for, when that is not its own. */
   score?: string;
@@ -99,7 +114,7 @@ export interface RecipeInput {
   /** What a stage starts with. `cloth` when left out. */
   look?: LookName;
   /** Which scene comes when. Every look except `cloth` needs it. */
-  forms?: readonly { at: number; form: FormName; behind?: BackdropName }[];
+  forms?: readonly SceneCue[];
   palette?: PaletteName;
   /** Six hex colours for each chapter: shadow, body and sky, sheen, key light, fill light, lamps and sun. */
   colors?: readonly (readonly string[])[];
@@ -117,7 +132,8 @@ export function addSong(name: string, recipe: RecipeInput): Recipe;
 export function study(): { score: Score; recipe: Recipe };
 
 export interface Scene {
-  look?: LookName;
+  /** `null` hands the look back to the recipe. */
+  look?: LookName | null;
   /** `null` hands the figures back to the recipe. */
   form?: FormName | null;
   /** `null` clears the backdrop. */
@@ -142,8 +158,9 @@ export interface Stage {
   /** The forms that can stand behind another. */
   readonly distances: string[];
   /** Changes are animated unless `instant` is true. Returns what is now on the stage. */
-  set(next: Scene, instant?: boolean): Scene & { song: boolean };
-  scene(): Scene & { song: boolean };
+  set(next: Scene, instant?: boolean): Scene & { song: boolean; songLook: boolean };
+  /** What is on the stage. `song` and `songLook` say whether the recipe chooses the figure and the look. */
+  scene(): Scene & { song: boolean; songLook: boolean };
   /** Draw the song at a moment, in seconds. */
   draw(seconds: number, options?: DrawOptions): Tone;
   /** Keep up with a player. Returns a function that stops it. */
@@ -295,6 +312,8 @@ export function createLoom(canvas: HTMLCanvasElement, score: Score): {
   gl: WebGL2RenderingContext;
   sound: Sound;
   use(recipe: object): void;
+  /** Has the shaders for a recipe compiled while the picture goes on. */
+  prepare(recipe: object, numbers: Record<string, unknown>): void;
   draw(seconds: number, width?: number, height?: number, extra?: Record<string, unknown>): void;
 };
 export function createFigureLayer(svg: SVGSVGElement): {

@@ -94,9 +94,26 @@
     });
   };
 
+  // Another cast for every scene, by chance: figure, backdrop, look and colours, each unlike the one before it. The same number
+  // always deals the same. Where the music drops the picture cuts, and elsewhere one figure turns into the next.
+  function shuffled(score, number) {
+    let state = Math.imul(number + 1, 0x9E3779B1);
+    const chance = () => { state = state + 0x6D2B79F5 | 0; let x = Math.imul(state ^ state >>> 15, 1 | state); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 2 ** 32; };
+    // Everything is dealt once before anything comes again.
+    const dealer = all => { let deck = [], last; return not => { if (!deck.some(x => x !== last && x !== not)) deck.push(...all.map(x => [chance(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x)); [last] = deck.splice(deck.findIndex(x => x !== last && x !== not), 1); return last; }; };
+    const far = Object.keys(Loom.forms).filter(f => Loom.forms[f].far), form = dealer(Object.keys(Loom.forms)), behind = dealer([...Object.keys(Loom.scenes), ...far]), look = dealer(Object.keys(Loom.looks)), named = dealer(Object.keys(Loom.palettes).filter(p => Loom.palettes[p].ring));
+    const scene = (at, over) => { const figure = form(); return {at, form: figure, behind: behind(figure), look: look(), palette: chance() < 0.35 ? `mix-${Math.floor(chance() * 1e4)}` : named(), ...over}; };
+    const chosen = [], count = Math.max(2, Math.min(12, Math.round(score.duration / 28)));
+    for (const change of Loom.changes(score).slice(1).sort((a, b) => b.size - a.size)) if (chosen.length < count - 1 && change.at > 10 && change.at < score.duration - 10 && chosen.every(c => Math.abs(c.at - change.at) > 12)) chosen.push(change);
+    // A drop is where the bar after the line is much fuller than the bar before it.
+    const sound = Loom.createSound(score), bar = 240 / score.bpm, sum = from => { let all = 0; for (let k = 0; k < 16; k++) for (let p = 0; p < score.parts.length; p++) all += sound.measured(p, from + (k + 0.5) * bar / 16); return all; };
+    return [scene(0), ...chosen.sort((a, b) => a.at - b.at).map(({at}) => scene(at, sum(at) > 1.25 * sum(at - bar) && {over: 0}))];
+  }
+
   // A recipe to begin with, for `addSong`. It guesses who leads from the names of the parts and from what they play, and
   // puts a new scene where the music changes most. Taste is not in it, so go through it once you have seen the picture.
-  Loom.draftRecipe = function (score) {
+  // With a number as `shuffle` it changes figure, look and colours with every scene, by chance.
+  Loom.draftRecipe = function (score, {shuffle} = {}) {
     const sound = Loom.createSound(score), parts = score.parts.map(({id, name, group, role}, i) => {
       const notes = sound.notes[i], pitches = notes.map(n => n[2]).sort((a, b) => a - b), held = notes.reduce((sum, n) => sum + Math.min(2, n[1]), 0);   // A note longer than two seconds is a pad and sings no more for it.
       const alone = notes.filter((n, k) => !k || n[0] >= notes[k - 1][0] + notes[k - 1][1] * 0.7).length;
@@ -119,7 +136,7 @@
         voice: {parts: ids(first(named(/lead|voice|vocal|\bvox\b|sing|melod|solo/i).filter(p => p.kinds > 1), tune), 3)},
         ...(air.length && {air: {parts: ids(air, 4), window: 0.4}}),
       },
-      forms: [{at: 0, form: 'tree', behind: 'mountains'}, ...scenes],
+      forms: shuffle === undefined ? [{at: 0, form: 'tree', behind: 'mountains'}, ...scenes] : shuffled(score, shuffle),
       chapters: [{at: 0}, ...cuts.map(at => ({at, over: 8}))],
     };
   };

@@ -1032,6 +1032,8 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
 
     stage.set({look: 'neon'});
     assert.equal(run(1), 1, 'a new look shows while the player is paused');
+    assert.deepEqual([stage.scene().songLook, stage.set({look: null}, true).look, stage.scene().songLook], [false, 'cloth', true], 'the look goes back to the song');
+    stage.set({look: 'neon'}, true);
     stage.set({form: 'whale', palette: 'nebula'}, true);
     assert.equal(run(1), 1, 'so do a form and a palette that change at once');
     player.position = 40;
@@ -1140,6 +1142,27 @@ test('a song in several files runs in a page and in the catalogue', async () => 
     fs.writeFileSync(path.join(room, 'mast.js'), '');
     assert.match(check().stdout, /unknown form "mast"/);
   } finally { fs.rmSync(room, {recursive: true, force: true}); }
+});
+
+test('a scene brings its look and its colours, and the shuffle deals the same hand twice', async () => {
+  const {draftRecipe, figures, looks, makeScore, palette, study, tone} = await import(path.join(DIST_DIR, 'esm', 'visuals.js'));
+  const {score, recipe} = study(), song = {...recipe, look: 'silk', forms: [{at: 0, form: 'whale'}, {at: 20, form: 'coupe', look: 'neon', palette: 'prism', over: 0}, {at: 40, form: 'whale', palette: 'song', over: 4}]};
+  assert.deepEqual([0, 19.9, 20, 60].map(t => figures.lookAt(song, t)), ['silk', 'silk', 'neon', 'neon'], 'a look stays until another scene brings one');
+  assert.deepEqual([tone(song, 'song', 19.9), tone(song, 'song', 20), tone(song, 'song', 44)], [tone(recipe, 'song', 19.9), tone(recipe, 'prism', 20), tone(recipe, 'song', 44)], 'and so do the colours, at once after a cut');
+  assert.notDeepEqual(tone(song, 'song', 42), tone(recipe, 'song', 42), 'while the change lasts they are mixed');
+  assert.deepEqual(tone(song, 'peony', 42), tone(recipe, 'peony', 42), 'a palette someone picks holds for all scenes');
+
+  const dealt = draftRecipe(score, {shuffle: 7}).forms;
+  assert.deepEqual(draftRecipe(score, {shuffle: 7}).forms, dealt);
+  assert.notDeepEqual(draftRecipe(score, {shuffle: 8}).forms, dealt);
+  for (const number of [0, 1, 2, 3, 4, 5]) draftRecipe(score, {shuffle: number}).forms.forEach((now, i, all) => {
+    assert.ok(looks[now.look] && palette(now.palette) && now.form !== now.behind);
+    if (i) for (const key of ['form', 'behind', 'look', 'palette']) assert.notEqual(now[key], all[i - 1][key], `${key} comes twice in a row`);
+  });
+  // Eight bars of kick, eight of a lone pad, and the kick again from 32 seconds on.
+  const beats = (from, to) => Array.from({length: (to - from) * 2}, (_, i) => [from + i / 2, 0.2, 36, 120]);
+  const drop = makeScore({bpm: 120, duration: 90, parts: [{name: 'Kick', notes: [...beats(0, 16), ...beats(32, 90)]}, {name: 'Pad', notes: [[16, 16, 60, 50]]}]});
+  assert.deepEqual(draftRecipe(drop, {shuffle: 1}).forms.slice(1).map(({at, over}) => [at, over]), [[16, undefined], [32, 0]], 'the picture cuts where the music drops');
 });
 
 test('a scene that a page brings is in the shaders of every look', async () => {

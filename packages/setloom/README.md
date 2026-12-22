@@ -46,6 +46,8 @@ You get a folder that opens from disk and also works on any web host:
 | `mix.mp3` | The recording. MP3 stays as it is, and anything else is encoded. Artwork and tags are left out. |
 | `song.js` | What the page knows about the song. **The recipe at the top is yours to change**: save it and reload. |
 
+With `--shuffle 7` every scene gets another figure, look and palette by chance, and any other number deals again.
+
 The first recipe is only a draft. It guesses who leads from the names and the notes of the parts, and puts a new scene
 where the music changes most. Look at the page at several moments, then choose what suits the song. The file lists its
 parts and the seconds where the music changes, and the command prints a link to a page where you can try every choice on

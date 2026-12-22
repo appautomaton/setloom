@@ -208,14 +208,17 @@
   }
 
   // The song's own order of scenes. `motionAt(t)` gives the motion at any time, so a change can aim for where it will end.
+  // `over` on a cue is how many seconds the change takes, and 0 is a cut.
   const CROSS = 1.6;
   const cueAt = (cues, t) => Math.max(0, cues.findLastIndex(c => t >= c.at));
   const plans = new WeakMap();
   function cast(cues, t, motionAt, aspect, glass) {
-    const i = cueAt(cues, t), now = cues[i], x = (t - now.at) / CROSS, live = pose(now, motionAt(t));
+    const i = cueAt(cues, t), now = cues[i], over = now.over ?? CROSS, x = over ? (t - now.at) / over : 1, live = pose(now, motionAt(t));
     if (!i || x >= 1) return live;
-    if (plans.get(now)?.aspect !== aspect || plans.get(now).glass !== glass) plans.set(now, become(pose(cues[i - 1], motionAt(now.at)), pose(now, motionAt(now.at + CROSS)), aspect, glass));
+    if (plans.get(now)?.aspect !== aspect || plans.get(now).glass !== glass) plans.set(now, become(pose(cues[i - 1], motionAt(now.at)), pose(now, motionAt(now.at + over)), aspect, glass));
     return morph(plans.get(now), live, x);
   }
-  Loom.figures = {HORIZON, pose, cast, cueAt, become, morph, matrix, createRaster, createPainter, node};
+  // A cue may bring a look, which then stays until another cue brings one. It comes at once, however long the figure takes.
+  const lookAt = ({forms = [], look = 'cloth'}, t) => forms.findLast(c => c.look && t >= c.at)?.look ?? look;
+  Loom.figures = {HORIZON, pose, cast, cueAt, lookAt, become, morph, matrix, createRaster, createPainter, node};
 })();

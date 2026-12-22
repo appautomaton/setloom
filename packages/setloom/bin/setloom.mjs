@@ -12,6 +12,7 @@ Make a page for a song
   page MIX --stems FOLDER --out FOLDER           the same from the recordings of its parts, alone or along with --midi
   page MIX --out FOLDER                          only the mix: a listening page with a quiet abstract stage
       The same command with the same FOLDER measures a changed song again and keeps the recipe you wrote.
+      --shuffle NUMBER   another figure, look and palette for every scene, by chance. Each number gives its own.
       --title TEXT   --look NAME   --palette NAME   --layout aperture|folio (for a mix alone)
 
 Choose a picture
