@@ -78,6 +78,7 @@ See [working stages](docs/workflow.md#working-stages).
 
 ## Existing productions
 
+- [Potential Well](music/potential-well/) turns seven molecular energies into a melody and the electron cloud into a playable Surge XT wavetable.
 - [ALTUM](music/altum/) pairs 32 editable MIDI parts and 16 Surge XT instruments with a [neon performance](https://altum.setloom.pages.dev/) and six spatial returns.
 - [Umklapp](music/umklapp/): an original techno piece, synthesized entirely from its own source.
 - [Palimpsest](music/palimpsest/): an original piece composed as one score file and rendered in two stages.
