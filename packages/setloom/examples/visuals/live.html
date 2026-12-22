@@ -16,7 +16,7 @@
 <script src="../../dist/browser/visuals.js"></script>
 <script>
   // ?look=silk&form=whale&behind=city&palette=tropic&t=40&song=my-song.js&audio=mix.mp3
-  // `song` is a script that sets `SONG = {score, recipe}`. Without one you see the study that comes with the package.
+  // `song` is a script that sets `SONG = {score, recipe}`, such as the song.js that `page` writes. Without one you see the study that comes with the package.
   const q = new URLSearchParams(location.search);
   if (q.get('song')) {
     const song = new URL(q.get('song'), location.href);
@@ -70,7 +70,7 @@
   addEventListener('keydown', e => { if (e.code === 'Space' && !['SELECT', 'BUTTON'].includes(e.target.tagName)) { e.preventDefault(); clock.toggle(); } });
 
   const asked = Object.fromEntries(['form', 'behind', 'palette'].filter(k => q.get(k)).map(k => [k, q.get(k)]));
-  stage.set({look: q.get('look') || 'silk', ...asked}, true);
+  stage.set({look: q.get('look') || recipe.look || 'silk', ...asked}, true);
   tell();
   stage.follow(clock);
 </script>

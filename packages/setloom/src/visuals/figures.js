@@ -2,21 +2,31 @@
 // Forms and how materials read them.
 // A form is drawn by `draw(motion)`, a pure function of the song. It returns paths from back to front,
 // {d, role, tier, m?, o?}, and carries no colour and no material.
-// Motion: `sound` and `t`, plus `turn`, `flow` (bars), `kick` 0-1 and `lean` -1..1 for the simpler forms, and `grown`,
+// Motion: `sound` and `t` in seconds, `bars` since the beginning, `kick` 0-1 and `lean` -1..1 for the simpler forms, and `grown`,
 // `full` and `ebb`, all 0-1, for one that changes over the whole song. `story` in loom.js says what they mean.
-// Roles: body, mass (a second volume), ledge, plane (an opening), pane (an unlit window), light (a lit one),
-// figure (someone in it), dusk (darkness on a body), shade (darkness on a mass), glint, dark, accent, limb,
-// thread, seam, line, tyre, rim, spoke, ground, air, and contour (what a pencil draws; `fine` for its thin lines).
-// `limb1` is a stem for the looks that draw the fewest lines. In a backdrop, `far` is a distant shape, `farline` its outline
-// for glass and `lamp` a light on it.
 // Tier: 1 essential, 2 structural, 3 fine. A material asks for as much detail as it can carry.
-// Optional on a path: `tint`, its place on the palette's ring of hues, 0-1, normally the part it belongs to;
+// Units are the form's own, with the ground at y = `ground`, up negative, and x = 0 at `at`, a share of the frame's width.
+// Optional on a path: `m`, a transform as [a, b, c, d, e, f], and `o`, its opacity;
+// `tint`, its place on the palette's ring of hues, 0-1, normally the part it belongs to;
 // `tube`, the same shape as a glass bender would make it ('' to leave it out);
 // `hide`, an outline in front, inside which a pencil line is left out;
-// `flat`, a shape lying on another, which never hides it; `small`, too small to be outlined, or to be read if it were painted like a large one; `matte`, an accent that gives no light.
+// `flat`, a shape lying on another, which never hides it; `small`, too small to be outlined, or to be read if it were painted like a large one; `matte`, an accent that gives no light;
+// `fine`, a contour drawn with the thin pen.
 // On a form: `box` is width and height above the horizon, `fill` how much of the frame they may take,
 // `floats` when its parts hang on the body instead of standing on the ground, `far(motion)` how it looks as a distant backdrop.
 (function () {
+  // Every role a path can have. `Loom.painted(look, role)` says what a look makes of it.
+  Loom.roles = {
+    body: 'The main volume. Every form needs one, because it is what turns into the next form.',
+    mass: 'A second volume.', contour: 'What a pencil draws. Without contours the sketch look shows no figure.',
+    plane: 'An opening, or glass.', pane: 'An unlit window.', light: 'Something lit.', accent: 'A detail in a colour of its own.',
+    dark: 'Something dark and solid.', figure: 'A person, or anything as black as one.', ledge: 'A bright edge that sticks out.',
+    limb: 'A thick line, such as a neck or a leg.', limb1: 'The one line that stands for a whole trunk, for the sparest looks.',
+    thread: 'A thin free line, such as a string.', line: 'A bright line on a body.', seam: 'A dark line on a body.',
+    dusk: 'Shade lying on a body.', shade: 'Shade lying on a mass.', glint: 'A reflection.',
+    tyre: 'A tyre.', rim: 'A wheel rim.', spoke: 'A spoke.', ground: 'The line of the ground.', air: 'Wind, or ripples on water.',
+    far: 'A distant shape in a backdrop.', farline: 'The outline of a distant shape, for glass.', lamp: 'A light on a distant shape.',
+  };
   const {pen, flatten, apply, plan, between, length, trace} = Loom.lines;
   // Every figure stands on the same horizon, whatever the shape of the screen.
   const HORIZON = 0.735;

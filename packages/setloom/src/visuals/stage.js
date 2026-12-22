@@ -153,7 +153,7 @@
     }
     const stringsAt = t => Loom.resolve(Loom.ingredients.strings.states, recipe.strings, t);
 
-    set({look: 'cloth'}, true);
+    set({look: recipe.look ?? 'cloth'}, true);
     const stage = {
       sound, view, looks, forms, distances, set, draw, follow, solo, destroy, scene,
       changing: () => stale || !!(turn || tint),   // True while a paused page still has to draw.
