@@ -2,7 +2,8 @@
 // Forms and how materials read them.
 // A form is drawn by `draw(motion)`, a pure function of the song. It returns paths from back to front,
 // {d, role, tier, m?, o?}, and carries no colour and no material.
-// Motion: `sound` and `t`, plus `turn`, `flow` (bars), `kick` 0-1 and `lean` -1..1 for the simpler forms.
+// Motion: `sound` and `t`, plus `turn`, `flow` (bars), `kick` 0-1 and `lean` -1..1 for the simpler forms, and `grown`,
+// `full` and `ebb`, all 0-1, for one that changes over the whole song. `story` in loom.js says what they mean.
 // Roles: body, mass (a second volume), ledge, plane (an opening), pane (an unlit window), light (a lit one),
 // figure (someone in it), dusk (darkness on a body), shade (darkness on a mass), glint, dark, accent, limb,
 // thread, seam, line, tyre, rim, spoke, ground, air, and contour (what a pencil draws; `fine` for its thin lines).

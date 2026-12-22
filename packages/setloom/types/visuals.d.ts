@@ -40,7 +40,7 @@ export function makeScore(song: {
 }): Score;
 
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
-export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'rooms' | 'whale' | (string & {});
+export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'tree' | 'whale' | (string & {});
 export type BackdropName = 'mountains' | 'sea' | 'stars' | 'city' | 'palms' | (string & {});
 /** `song` is what the recipe gives. `mix-<number>` is an invented palette, always the same one for the same number. */
 export type PaletteName =
@@ -154,6 +154,8 @@ export interface Sound {
   place(part: number, note: readonly number[]): number | null;
   touch(part: number, seconds: number): { strike: number; pitch: number };
   nextSound(part: number, seconds: number): number | null;
+  /** Where the song is as a whole. `Motion` carries the same three numbers. */
+  story(seconds: number): { grown: number; full: number; ebb: number };
 }
 export function createSound(score: Score): Sound;
 export interface Motion {
@@ -167,6 +169,12 @@ export interface Motion {
   lean: number;
   /** The rows of the lead parts, for `sound.notes` and `sound.level`. */
   voice: number[];
+  /** How much of everything the song plays has sounded, 0 to 1. */
+  grown: number;
+  /** How much sounds around now, over four bars. The fullest moment of the song is 1. */
+  full: number;
+  /** 0 until the last full moment is over, then up to 1 at the end. */
+  ebb: number;
 }
 /** What a form is given to move by at a moment of the song. */
 export function motion(sound: Sound, recipe: Recipe, seconds: number, aspect?: number): Motion;

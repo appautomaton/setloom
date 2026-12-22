@@ -14,7 +14,7 @@ local recording, put FFmpeg and ffprobe on your path and choose a new output
 directory. The listener needs only a browser.
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.2
+npm install --save-exact @appautomaton/setloom@0.2.3
 node node_modules/@appautomaton/setloom/examples/listen.mjs mix.wav --title "Nocturne" --out listening-room
 ```
 
@@ -115,9 +115,9 @@ CSS tags above with exact versioned URLs. Keep the recording on the site.
 The optional layout stylesheet belongs after the player stylesheet.
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.2/dist/browser/setloom.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.2/dist/browser/layouts.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.2/dist/browser/setloom.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.3/dist/browser/setloom.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.3/dist/browser/layouts.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.3/dist/browser/setloom.js"></script>
 ```
 
 Keep local pages self-contained. The examples above inline the browser files
@@ -193,7 +193,7 @@ what stands behind it, what it is made of and its colours, and any choice works 
 
 | Choice | What there is |
 | --- | --- |
-| Form | `coupe`, `hotel`, `rooms`, `city`, `palms`, `flamingo`, `jellyfish`, `whale` |
+| Form | `tree`, `piano`, `coupe`, `hotel`, `rooms`, `city`, `palms`, `flamingo`, `jellyfish`, `whale` |
 | Behind it | `mountains`, `sea`, `stars`, `city`, `palms` |
 | Look | `cloth`, `silk`, `neon`, `block`, `ink`, `sketch` |
 | Palette | Twelve named ones, and `mix-<number>` for as many more as you like |

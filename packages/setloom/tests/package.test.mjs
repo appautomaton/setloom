@@ -933,6 +933,38 @@ test('every form draws in every part of the study, and the same second gives the
   }
 });
 
+test('the piano plays the notes of the song, and the tree grows with it', async () => {
+  const {forms, makeScore, addSong, createSound, motion, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const score = makeScore({bpm: 120, duration: 8, parts: [
+    {id: 'keys', notes: [[1, 1, 60, 90], [1, 1, 64, 90], [3, 1, 72, 90]]}, {id: 'drum', notes: [[0, 6, 36, 90]]},
+  ]});
+  const recipe = addSong('three-notes', {groups: {low: {parts: ['drum']}, voice: {parts: ['keys']}}}), sound = createSound(score);
+  // Where each key that is down has its left edge. The drum has one pitch, so it stays off the keyboard.
+  const down = t => forms.piano.draw(motion(sound, recipe, t)).filter(p => p.role === 'mass').map(p => +/^M(-?[\d.]+)/.exec(p.d)[1]);
+  const [[c4, e4], [c5]] = [down(1.5), down(3.5)];
+  assert.deepEqual([down(0.5), down(1.5), down(2.5), down(3.5), down(6)].map(keys => keys.length), [0, 2, 0, 1, 0]);
+  assert.ok(Math.abs((e4 - c4) / (c5 - c4) - 2 / 7) < 0.02, 'E is two of the seven white keys above C');
+  sound.weight[0] = 0;
+  assert.equal(down(1.5).length, 0, 'a part that is not lit presses nothing');
+
+  const song = study(), heard = createSound(song.score), wood = t => forms.tree.draw(motion(heard, song.recipe, t)).filter(p => p.role === 'figure').length;
+  assert.ok(wood(2) < wood(20) && wood(20) < wood(60), 'every part that comes in grows a branch');
+});
+
+test('the motion says where the song is as a whole', async () => {
+  const {makeScore, createSound, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const {score} = study(), sound = createSound(score), at = Array.from({length: 45}, (_, i) => sound.story(i * score.duration / 44));
+  assert.ok(at.every((now, i) => !i || now.grown >= at[i - 1].grown && now.ebb >= at[i - 1].ebb), 'grown and ebb never go back');
+  assert.ok(at.every(now => Object.values(now).every(x => x >= 0 && x <= 1)));
+  assert.deepEqual([at[0].grown, at[0].ebb, at.at(-1).grown, at.at(-1).ebb], [0, 0, 1, 1]);
+  assert.ok(Math.max(...at.map(now => now.full)) > 0.95 && at[1].full < 0.4 && at[30].ebb === 0);
+  sound.weight.fill(0);
+  assert.deepEqual(sound.story(40), createSound(score).story(40), 'a solo does not change where the song is');
+
+  const silent = createSound(makeScore({bpm: 120, parts: [{levels: new Float32Array(300)}]}));
+  assert.deepEqual(silent.story(5), {grown: 0, full: 0, ebb: 0}, 'silence has nothing to lose');
+});
+
 test('a song with levels and no notes still moves, and a song without a lead still draws', async () => {
   const {forms, makeScore, addSong, createSound, motion} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   const names = ['Drums', 'Bass', 'Piano', 'Voice'], hits = [0.5, 1, 2, 1.5];

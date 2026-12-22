@@ -94,7 +94,7 @@
       recipe: Loom.addSong('study', {
         groups: {low: {parts: ['Kick', 'Bass', 'Sub'].map(id)}, voice: {parts: ['Horn', 'Viola', 'Voice', 'Clarinet'].map(id)}, air: {parts: ['Pad', 'Bells'].map(id), window: 0.4}},
         palette: 'tropic', chapters: [0, 12, 24, 32].map(bar => ({at: bar * 4 * beat, over: 4})),
-        forms: [scene(0, 'palms'), scene(4, 'coupe', 'palms'), scene(8, 'hotel'), scene(12, 'city'), scene(16, 'rooms'), scene(20, 'flamingo', 'palms'), scene(24, 'jellyfish'), scene(28, 'coupe', 'city'), scene(32, 'whale', 'city'), scene(36, 'palms')],
+        forms: [scene(0, 'palms'), scene(4, 'coupe', 'palms'), scene(8, 'hotel'), scene(12, 'city'), scene(16, 'rooms'), scene(20, 'flamingo', 'palms'), scene(24, 'jellyfish'), scene(28, 'piano', 'stars'), scene(32, 'whale', 'city'), scene(36, 'tree', 'mountains')],
       }),
     };
   };

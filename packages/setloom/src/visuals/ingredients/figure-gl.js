@@ -276,7 +276,7 @@ void main() {
     vec2 q = vec2(p.x + (.0024 + .012 * depth) * sin(depth * 38. - flow * 2.), 2. * horizon - p.y);
     ${scenery.each('print', 'q', () => 'seen = max(seen, s.cover * (1. - .8 * s.deep) * (1. - .8 * s.light) * .8);')}
     seen *= 1. - smoothstep(.10, .80, depth);
-    col *= mix(vec3(1.), plate, smoothstep(0., .22, seen * .62 - thin) * .70 * smoothstep(sand - .5, sand + .1, .85));
+    col *= mix(vec3(1.), mix(plate, uInk[0], uNight * .55 * (1. - day)), smoothstep(0., .22, seen * .62 - thin) * .70 * smoothstep(sand - .5, sand + .1, .85));
     for (float i = 0.; i < 7.; i++) {
       float k = (i + .6) / 7., y = .06 + .84 * k * k, wide = edge * (.86 - .66 * k) * (1. + .13 * sin(flow * 3. + i * 2.1) + .10 * uVoice);
       float x = (s.x + edge * .08 * k * sin(flow * 1.7 + i * 1.7)) / wide, taper = 1. - x * x;

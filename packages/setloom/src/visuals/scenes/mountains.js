@@ -11,7 +11,10 @@
 const float mountains_EYE = -.26, mountains_F = 3.;   // Where the viewer's own level lies in the picture, and how long the lens is.
 const vec4 mountains_peak[8] = vec4[8](${PEAKS.map(([x, y, z, r]) => `vec4(${f(x * z / 3)}, ${f(z)}, ${f((y + 0.26) * z / 3)}, ${f(r)})`).join(', ')});
 const vec2 mountains_turn[8] = vec2[8](${PEAKS.map(p => `vec2(${f(Math.cos(p[4]))}, ${f(Math.sin(p[4]))})`).join(', ')});
+// A tall screen is too narrow for the range, so the view turns toward the main peak, where the hut and the lanterns are.
+float mountains_aside() { return .42 * smoothstep(1.4, .5, uRes.x / uRes.y); }
 `;
+  const aside = aspect => .42 * Loom.pen.ease(1.4, .5, aspect);
   const STILL = LAND + `
 const float mountains_FLOOR = -1.1;
 float mountains_noise(vec2 p) { return noise(p) * 2. - 1.; }
@@ -82,7 +85,7 @@ vec3 mountains_land(vec2 q, float fine) {
 void main() {
   vec2 p = place();
   o = vec4(0.);
-  float rise = (p.y - mountains_EYE) / mountains_F, across = p.x / mountains_F, z = 3.2, dz = 0.;
+  float rise = (p.y - mountains_EYE) / mountains_F, across = (p.x - mountains_aside()) / mountains_F, z = 3.2, dz = 0.;
   if (p.y > .95 || p.y < HORIZON - .02) return;
   vec3 land;
   bool hit = false;
@@ -134,11 +137,16 @@ vec4 mountains_rock(vec2 p) {
     [.7, [-1.27, .45], [-1.2, .524], [-1.13, .455], [-1.02, .484], [-.9, .455], [-.87, .44]],
     [.7, [.36, .23], [.49, .25], [.58, .187], [.65, .167], [.71, .213], [.75, .176], [.87, .233], [.93, .278], [.98, .256], [1.11, .362], [1.18, .3], [1.27, .318], [1.39, .36]],
   ];
-  // The sun is a tube as well, and ends where the land hides it.
+  // The sun is a tube as well, and ends where the land hides it. On a tall screen the peak cuts it in two.
   const skyline = x => Math.max(...RIDGES.flatMap(([, ...points]) => points.slice(1).map(([u, v], i) => { const [a, b] = points[i]; return x >= a && x <= u ? b + (v - b) * (x - a) / (u - a) : -1; })));
   function sunrise(aspect) {
-    const free = Array.from({length: 181}, (_, i) => [.28 * aspect - .72 * Math.cos(i * Math.PI / 180), .01 + .72 * Math.sin(i * Math.PI / 180)]).filter(([x, y]) => y > skyline(x) + .006).map(([x, y]) => `${Loom.pen.n(x * 500)} ${Loom.pen.n((y + .47) * -500)}`);
-    return free.length > 1 ? `M${free[0]}A360 360 0 0 1 ${free.at(-1)}` : '';
+    const {n} = Loom.pen, arcs = [[]];
+    for (let i = 0; i <= 180; i++) {
+      const a = i * Math.PI / 180, x = .28 * aspect - .72 * Math.cos(a), y = .01 + .72 * Math.sin(a);
+      if (y > skyline(x - aside(aspect)) + .006) arcs.at(-1).push(`${n(x * 500)} ${n((y + .47) * -500)}`);
+      else if (arcs.at(-1).length) arcs.push([]);
+    }
+    return arcs.filter(arc => arc.length > 1).map(arc => `M${arc[0]}A360 360 0 0 1 ${arc.at(-1)}`).join('');
   }
   // The way up runs along the left ridge of the main peak, a few steps below the crest where it is dark.
   const WAY = RIDGES[0].slice(5, 16).map(([x, y]) => [x + .016, y - .030]), LAMPS = 14;
@@ -166,6 +174,8 @@ void main() {
   if (p.y > .95 || p.y < HORIZON - .02) return;
   vec4 s = mountains_rock(p);
   float fine = 1.5 / uRes.y;
+  vec2 sun = p - sunAt();
+  p.x -= mountains_aside();   // From here on, places are those of the land.
   // One small hut on the shoulder of the main peak says how large everything else is.
   vec2 h = p - vec2(-.728, .529);
   if (abs(h.x) < .04 && abs(h.y) < .05) {
@@ -176,7 +186,6 @@ void main() {
   }
   if (s.g < .002) return;
   float z = s.a / s.g * 64., up = p.y - mountains_EYE, far = log2(z / 7.), drift = uBars * .035;
-  vec2 sun = p - sunAt();
   float glare = exp(-dot(sun, sun) * 1.1);
   // Mist lies in every valley. Its surface is higher the further off it is, and heaves slowly.
   float swirl = fbm(vec2(p.x * 1.25 / (1. + .25 * far) + drift + far * .7, p.y * 3.4 - drift * .3 + far * 1.1));
@@ -251,7 +260,7 @@ vec3 mountains_ink(Scene s, vec2 p, float cloud, vec3 pigment) {
     },
     far: ({aspect}) => [
       {d: sunrise(aspect), role: 'farline', tier: 1, o: 2.1},
-      ...RIDGES.map(([o, ...points]) => ({d: Loom.pen.through(points.map(([x, y]) => [x * 500, (y + .47) * -500])), role: 'farline', tier: 1, o})),
+      ...RIDGES.map(([o, ...points]) => ({d: Loom.pen.through(points.map(([x, y]) => [(x + aside(aspect)) * 500, (y + .47) * -500])), role: 'farline', tier: 1, o})),
     ],
   };
 })();

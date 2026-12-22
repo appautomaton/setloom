@@ -297,8 +297,10 @@ vec3 stars_ink(Scene s, vec2 p, float cloud, vec3 pigment) {
     print: PLACE + `
 vec3 stars_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
   float disc = stars_disc(p) * smoothstep(.45, .60, s.deep), near = 1. - smoothstep(.0, .5, s.deep), up = p.y - HORIZON;
-  float tone = mix(mix(.62, .93, smoothstep(0., .9, up)) - .95 * s.light, .84 - 5. * s.light, disc);
-  vec3 night = paper * mix(vec3(1.), plate, grains(clamp(mix(tone, 1.1, near), 0., 1.1)) * .94);
+  // The plate alone would make a coloured sky. The drawing ink goes over it, and where the stars stand thick it lets the colour through.
+  float day = smoothstep(.03, .16, dot(uPal[0], vec3(.33))), tone = mix(mix(.74, 1.02, smoothstep(0., .9, up)) - 1.05 * s.light, .90 - 5. * s.light, disc);
+  vec3 ink = mix(uInk[0], plate, mix(.06, .55, day)), night = paper * mix(vec3(1.), plate, grains(clamp(.95 - 1.5 * s.light, 0., 1.)) * .85);
+  night *= mix(vec3(1.), ink, grains(clamp(mix(tone, 1.1, near), 0., 1.1)) * .94);
   return mix(col, mix(night, paper, min(1., s.glow * 1.2)), s.cover);
 }`,
   };
@@ -312,15 +314,16 @@ vec3 stars_print(vec3 col, Scene s, vec2 p, vec3 paper, vec3 plate) {
       const curve = across => through(Array.from({length: 25}, (_, i) => { const a = 1.5 - 2.35 * i / 24, u = Math.cos(a) * across * r, v = Math.sin(a) * r; return [x + 0.969 * u + 0.248 * v, y + 0.248 * u - 0.969 * v]; }));
       return [{d: curve(1), role: 'farline', tier: 1}, {d: curve(0.41), role: 'farline', tier: 1, o: 0.45}];
     },
-    numbers({sound, t, voice}) {
+    numbers({sound, t, voice, aspect}) {
       const played = voice.flatMap(part => { const notes = sound.notes[part], end = sound.after(notes, t); return notes.slice(Math.max(0, end - NOTES * 2), end).map(n => [n, sound.place(part, n) ?? 0.5]); }).sort(([a], [b]) => b[0] - a[0]);
-      const stars = [];
+      // A tall screen has no room beside the moon, so the melody is written across the whole width above it.
+      const stars = [], narrow = Loom.pen.ease(1.3, 0.6, aspect), spread = 0.40 + 0.36 * narrow, middle = -0.47 * (1 - narrow), high = 0.67 + 0.09 * narrow;
       for (const [[start, , , velocity], height] of played) {
         const age = t - start, last = stars.at(-1);
         if (age > 14 || stars.length === NOTES) break;
         if (last && last.start - start < 0.12) continue;   // Two voices on one beat are one star.
         const k = start * 0.1 + 0.1, sweep = Math.abs(k % 2 - 1) * 2 - 1, away = Loom.pen.ease(14, 6, age) * (1 - stars.length / NOTES);
-        stars.push({start, at: [sweep * 0.40 - 0.47 + 0.05 * (Loom.pen.rand(start) - 0.5), 0.67 + 0.11 * Math.sign((k + 2) % 2 - 1) + 0.28 * (height - 0.5), Loom.pen.ease(0, 0.12, age) * away, Math.exp(-age * 1.6) * velocity / 127]});
+        stars.push({start, at: [sweep * spread + middle + 0.05 * (Loom.pen.rand(start) - 0.5), high + (0.11 - 0.05 * narrow) * Math.sign((k + 2) % 2 - 1) + 0.28 * (height - 0.5) * (1 - 0.2 * narrow), Loom.pen.ease(0, 0.12, age) * away, Math.exp(-age * 1.6) * velocity / 127]});
       }
       const {at, seed} = returns(sound).findLast(r => r.at <= t) || {}, {rand} = Loom.pen;
       const fall = t - at < 1.6 ? [rand(seed) * 1.2 - 0.9, 0.96 - 0.15 * rand(seed + 3), -0.35 - 0.3 * rand(seed), t - at + 0.01] : [0, 0, 0, 0];

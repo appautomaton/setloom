@@ -213,13 +213,33 @@ void main() {
       for (let s = 0; s < t; s += 0.05) if (heard(s)) return s;
       return null;
     }
-    return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound};
+    // Where the song is as a whole, for what changes between its first bar and its last. A solo leaves it alone.
+    //   grown: how much of everything the song plays has sounded, 0-1. It climbs quickly where many parts play.
+    //   full: how much sounds around now, over four bars, 0-1. The fullest moment of the song is 1.
+    //   ebb: 0 until the last full moment is over, then up to 1 at the end.
+    let whole;
+    function story(t) {
+      whole ??= survey();
+      const {upTo, most, turn, end} = whole, clip = x => Math.max(0, Math.min(1, x));
+      return {grown: upTo(t) / (upTo(end) || 1), full: most ? around(upTo, t) / most : 0, ebb: most ? clip((t - turn) / (end - turn)) : 0};
+    }
+    const around = (upTo, t) => upTo(t + 480 / score.bpm) - upTo(t - 480 / score.bpm);
+    function survey() {
+      const {frames, rate, duration} = score, sum = new Float64Array(frames + 1);
+      for (let i = 0; i < frames; i++) { sum[i + 1] = sum[i]; for (let at = i; at < bytes.length; at += frames) sum[i + 1] += bytes[at]; }
+      const upTo = t => { const x = Math.max(0, Math.min(frames - 0.001, t * rate)), i = Math.floor(x); return sum[i] + (sum[i + 1] - sum[i]) * (x - i); };
+      let most = 0, turn = 0;
+      for (let t = 0; t < duration; t += 0.25) most = Math.max(most, around(upTo, t));
+      for (let t = 0; t < duration; t += 0.25) if (around(upTo, t) > 0.8 * most) turn = t;
+      return {upTo, most, turn: Math.max(0, Math.min(turn, duration - 8)), end: duration};
+    }
+    return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound, story};
   }
 
   // What a form is given to move by at second `t`. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
   function motion(sound, recipe, t, aspect = 16 / 9) {
     const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
-    return {sound, t, aspect, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row)};
+    return {sound, t, aspect, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row), ...sound.story(t)};
   }
 
   const samePass = (a, b) => a.name === b.name && a.glsl === b.glsl && a.scale === b.scale && String(a.size) === String(b.size) && a.mips === b.mips && a.precise === b.precise && a.still === b.still;

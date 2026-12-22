@@ -113,7 +113,9 @@ checkout, a new file goes in `packages/setloom/src/visuals/`, with its name in t
 - **A form** is in `forms/<name>.js`. Its `draw(motion)` returns SVG paths from back to front. Each path has a role such
   as `body`, `plane` or `light`, and the look decides how that role is painted, so a form never names a colour. The
   comment at the top of `figures.js` explains every role. `forms/coupe.js` is a good one to start from, and
-  `forms/whale.js` shows how to follow single parts of the song. A form that also has `far(motion)` can stand behind the
+  `forms/whale.js` shows how to follow single parts of the song. To change over the whole song instead of from beat to beat,
+  read `grown`, `full` and `ebb` from the motion, as `forms/tree.js` does. They say how much of the song has been played, how
+  much of it sounds now, and how far it has died away since its last full moment. A form that also has `far(motion)` can stand behind the
   others, as `city` and `palms` do.
 - **A scene** fills the picture behind the figure, as `sea` does. It is in `scenes/<name>.js` and is written in GLSL. For
   each pixel it says how much light falls there, how much of the sky it hides, how much it glows and how far away it is. A
