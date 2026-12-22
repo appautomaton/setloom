@@ -1,6 +1,6 @@
 {
   "name": "@appautomaton/setloom",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Turn a finished song into a web page: a player with synchronized stems, and pictures that move with the song's own notes. For people and coding agents.",
   "keywords": [
     "music",
