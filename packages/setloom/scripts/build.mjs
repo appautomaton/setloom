@@ -35,15 +35,16 @@ const TRANSPORT_EXPORTS = [
 
 // The visuals are plain scripts that share one `Loom` object, in this order.
 const VISUALS = [
-  'loom', 'color', 'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'lines',
-  'forms/_pen', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
+  'loom', 'color', 'lines', 'forms/_pen',
+  'scenes/_scene', 'scenes/mountains', 'scenes/sea', 'scenes/stars',
+  'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
   'forms/jellyfish', 'forms/palms', 'forms/rooms', 'forms/whale',
   'figures', 'materials', 'stage', 'palettes', 'score',
 ];
 const VISUALS_OPEN = 'const Loom = (() => {';
 const VISUALS_CLOSE = '\nreturn Loom;\n})();\n';
 const VISUALS_EXPORTS = [
-  'createStage', 'addSong', 'makeScore', 'study', 'forms', 'looks', 'palettes', 'palette', 'recipes', 'people', 'ingredients',
+  'createStage', 'addSong', 'makeScore', 'study', 'forms', 'scenes', 'looks', 'palettes', 'palette', 'recipes', 'people', 'ingredients',
   'createSound', 'motion', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
 ];
 
@@ -84,7 +85,7 @@ function generateVisuals() {
     if (to < from) throw new Error('dist/esm/visuals.js does not have the shape this script gives it');
     body = module.slice(from, to);
   } else {
-    const found = ['', 'forms/', 'ingredients/'].flatMap(folder => fs.readdirSync(path.join(dir, folder))
+    const found = ['', 'forms/', 'scenes/', 'ingredients/'].flatMap(folder => fs.readdirSync(path.join(dir, folder))
       .filter(name => name.endsWith('.js')).map(name => folder + name.slice(0, -3)));
     const stray = found.filter(name => !VISUALS.includes(name));
     if (stray.length) throw new Error(`Not in the VISUALS list of scripts/build.mjs: ${stray.join(', ')}`);

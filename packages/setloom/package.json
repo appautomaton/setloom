@@ -1,6 +1,6 @@
 {
   "name": "@appautomaton/setloom",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Build offline and web listening rooms with synchronized stem solos, waveform seeking and passage loops, and give a song a picture that moves with its notes.",
   "license": "AGPL-3.0-only",
   "author": "AppAutomaton",

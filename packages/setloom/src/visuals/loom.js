@@ -6,6 +6,8 @@
 //   Each pass writes `out vec4 o` and reads earlier passes as `uniform sampler2D <name>`.
 //   `mips` builds smaller copies of a pass, for those that are read blurred. The last pass needs them if the lens blooms.
 //   `still` marks a texture that never changes with time or sound, so it is drawn once per window size.
+//   `when` says from the numbers it would get whether a pass has anything to show. Until it does, nothing is made for it
+//   and the passes that read it see black. Two looks that share a pass share its picture too.
 //   The last pass is linear light. The shared lens turns it into the final image.
 // Recipe: {ingredient, chapters, colors | palette, threads, groups, lens, timeline: [{at, state, over, with}], forms, strings}
 //   Every frame is a pure function of song time, so seeking and export match playback.
@@ -113,10 +115,6 @@ void main() {
 
   const lerp = (a, b, k) => Array.isArray(a) ? a.map((v, i) => v + (b[i] - v) * k) : a + (b - a) * k;
   const ease = x => { x = Math.max(0, Math.min(1, x)); return x * x * x * (x * (x * 6 - 15) + 10); };
-  const linear = hex => [1, 3, 5].map(i => {
-    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
 
   // Resolve the timeline at `t`. Missing params inherit the ingredient's first state.
   function resolve(states, timeline, t) {
@@ -218,18 +216,19 @@ void main() {
     return {score, notes: byPart, row, level, measured, weight, group, after, place, touch, nextSound};
   }
 
-  // What a form is given to move by at second `t`. A song without a lead voice leans neither way.
-  function motion(sound, recipe, t) {
+  // What a form is given to move by at second `t`. A song without a lead voice leans neither way. `voice` lists the rows of the lead parts.
+  function motion(sound, recipe, t, aspect = 16 / 9) {
     const bars = t * sound.score.bpm / 240, {low, voice} = recipe.groups;
-    return {sound, t, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0};
+    return {sound, t, aspect, turn: bars * 2, flow: bars / 4, kick: sound.group(low.parts, t, 0.06), lean: voice.parts.length ? sound.group(voice.parts, t, 0.5) * 2 - 1 : 0, voice: voice.parts.map(sound.row)};
   }
 
+  const samePass = (a, b) => a.name === b.name && a.glsl === b.glsl && a.scale === b.scale && String(a.size) === String(b.size) && a.mips === b.mips && a.precise === b.precise && a.still === b.still;
   function createLoom(canvas, score) {
     const gl = canvas.getContext('webgl2', {alpha: false, antialias: false, depth: false, powerPreference: 'high-performance', preserveDrawingBuffer: true});
     if (!gl) throw new Error('WebGL2 is unavailable');
     if (!gl.getExtension('EXT_color_buffer_float') || !gl.getExtension('OES_texture_float_linear')) throw new Error('Float textures are unavailable');
     const sound = createSound(score), {row, level, group} = sound;
-    let recipe, passes = [], lens, threads = [], threadOf, lastKey = '', energyTex, notesTex, figureTex;
+    let recipe, passes = [], lens, threads = [], threadOf, energyTex, notesTex, figureTex, nothing;
 
     function program(name, source) {
       const p = gl.createProgram();
@@ -266,6 +265,8 @@ void main() {
       gl.getExtension('OES_texture_float_linear');
       gl.bindVertexArray(gl.createVertexArray());
       [energyTex, notesTex, figureTex] = [gl.LINEAR, gl.NEAREST, gl.LINEAR_MIPMAP_LINEAR].map(texture);
+      nothing = texture(gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       lens = undefined;
       passes = [];
       if (recipe) use(recipe);
@@ -279,34 +280,30 @@ void main() {
       if (!u) return;
       if (u.type === gl.INT) gl.uniform1i(u.at, value);
       else if (typeof value === 'number') gl.uniform1f(u.at, value);
-      else gl['uniform' + (u.type === gl.FLOAT_VEC2 ? 2 : u.type === gl.FLOAT_VEC4 ? 4 : 3) + 'fv'](u.at, value);
+      else gl[`uniform${{[gl.FLOAT]: 1, [gl.FLOAT_VEC2]: 2, [gl.FLOAT_VEC4]: 4}[u.type] || 3}fv`](u.at, value);
     }
 
     function use(next) {
       if (gl.isContextLost()) { recipe = next; return; }
-      for (const pass of passes) { gl.deleteProgram(pass.prog.p); gl.deleteTexture(pass.tex); gl.deleteFramebuffer(pass.fbo); }
+      const old = passes;
       recipe = next;
       threads = (recipe.threads || score.parts.map(p => p.id)).map(row);
       threadOf = new Map(threads.map((part, i) => [part, i]));
-      passes = recipe.ingredient.passes.map(pass => ({...pass, prog: program(pass.name, pass.glsl), tex: texture(pass.mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR), fbo: gl.createFramebuffer()}));
+      passes = recipe.ingredient.passes.map(pass => ({...old.find(p => samePass(p, pass)), ...pass}));
+      for (const {prog, tex, fbo} of old) if (prog && !passes.some(p => p.tex === tex)) { gl.deleteProgram(prog.p); gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); }
       lens ??= program('lens', LENS);
-      lastKey = '';
     }
 
-    function resize(width, height) {
-      const key = width + 'x' + height;
-      if (key === lastKey) return;
-      lastKey = key;
-      canvas.width = width;
-      canvas.height = height;
-      for (const pass of passes) {
-        [pass.w, pass.h] = pass.size || [Math.round(width * (pass.scale || 1)), Math.round(height * (pass.scale || 1))];
-        gl.bindTexture(gl.TEXTURE_2D, pass.tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, pass.precise ? gl.RGBA32F : gl.RGBA16F, pass.w, pass.h, 0, gl.RGBA, pass.precise ? gl.FLOAT : gl.HALF_FLOAT, null);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, pass.fbo);
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pass.tex, 0);
-        pass.done = false;
-      }
+    // Everything a pass needs on the graphics card, at this window size.
+    function fit(pass, width, height) {
+      const [w, h] = pass.size || [Math.round(width * (pass.scale || 1)), Math.round(height * (pass.scale || 1))];
+      if (!pass.prog) Object.assign(pass, {prog: program(pass.name, pass.glsl), tex: texture(pass.mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR), fbo: gl.createFramebuffer(), w: 0});
+      if (pass.w === w && pass.h === h) return;
+      Object.assign(pass, {w, h, done: false});
+      gl.bindTexture(gl.TEXTURE_2D, pass.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, pass.precise ? gl.RGBA32F : gl.RGBA16F, w, h, 0, gl.RGBA, pass.precise ? gl.FLOAT : gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, pass.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pass.tex, 0);
     }
 
     function uploadSound(t) {
@@ -339,7 +336,7 @@ void main() {
 
     function draw(t, width = canvas.width, height = canvas.height, extra = {}) {
       if (gl.isContextLost()) return;
-      resize(width, height);
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       const count = uploadSound(t);
       if (extra.figure) {
         gl.bindTexture(gl.TEXTURE_2D, figureTex);
@@ -350,8 +347,8 @@ void main() {
       }
       const params = resolve(recipe.ingredient.states, recipe.timeline, t);
       const groups = Object.entries(recipe.groups || {}).map(([name, g]) => ['u' + name[0].toUpperCase() + name.slice(1), group(g.parts || g, t, g.window || 0.12)]);
-      const {colors, ring, sky, sun, ink, rich, lens: tint} = extra.tone || tone(recipe, 'song', t);
-      const arrays = {uPal: colors.flatMap(linear), uHue: ring.flatMap(global.Loom.color.toLab), uSky: sky.flatMap(linear), uSun: sun.flatMap(linear), uInk: ink.flatMap(linear)};
+      const {toLab, toLinear} = global.Loom.color, {colors, ring, sky, sun, ink, rich, lens: tint} = extra.tone || tone(recipe, 'song', t);
+      const arrays = {uPal: colors.flatMap(toLinear), uHue: ring.flatMap(toLab), uSky: sky.flatMap(toLinear), uSun: sun.flatMap(toLinear), uInk: ink.flatMap(toLinear)};
       const run = (prog, inputs, w, h, extra) => {
         gl.useProgram(prog.p);
         gl.viewport(0, 0, w, h);
@@ -371,25 +368,24 @@ void main() {
         for (const [name, value] of extra) set(prog, name, value);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       };
-      const values = [...Object.entries(params), ...groups, ...Object.entries(extra)], inputs = [];
+      const known = {...params, ...extra}, values = [...Object.entries(params), ...groups, ...Object.entries(extra)], inputs = [];
       for (const pass of passes) {
-        const blank = pass.when && !pass.when(params);
-        if (!(pass.done && (pass.still || blank && pass.blank))) {
+        if (pass.when && !pass.when(known)) { inputs.push([pass.name, nothing]); continue; }
+        fit(pass, width, height);
+        if (!(pass.done && pass.still)) {
           gl.bindFramebuffer(gl.FRAMEBUFFER, pass.fbo);
-          if (blank) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
-          else run(pass.prog, inputs, pass.w, pass.h, values);
+          run(pass.prog, inputs, pass.w, pass.h, values);
           if (pass.mips) {
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, pass.tex);
             gl.generateMipmap(gl.TEXTURE_2D);
           }
           pass.done = true;
-          pass.blank = blank;
         }
         inputs.push([pass.name, pass.tex]);
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      const optics = {...LENS_DEFAULTS, ...recipe.lens, ...tint, ...recipe.ingredient.lens, uVivid: tint.uVivid || 0, uFrame: Math.floor(t * 24) % 997};
+      const optics = {...LENS_DEFAULTS, ...recipe.lens, ...tint, uVivid: tint.uVivid || 0, ...recipe.ingredient.lens, uFrame: Math.floor(t * 24) % 997};
       run(lens, [['image', passes[passes.length - 1].tex]], width, height, Object.entries(optics));
     }
 
@@ -406,5 +402,5 @@ void main() {
     return global.Loom.recipes[name] = {score: name, ingredient: global.Loom.ingredients.silk, ...PLAIN, ...given, groups: {low: {window: 0.06, ...low}, voice: {window: 0.5, ...voice}, air}};
   }
 
-  global.Loom = {createLoom, createSound, motion, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, recipes: {}};
+  global.Loom = {createLoom, createSound, motion, resolve, tone, mixTone, palette, addSong, ingredients: {}, palettes: {}, forms: {}, scenes: {}, recipes: {}};
 })(globalThis);

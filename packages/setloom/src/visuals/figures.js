@@ -21,8 +21,9 @@
   const HORIZON = 0.735;
   const SUN = -0.95;   // Where its light comes from, for lines that show it.
   const UNIT = {unit: true, ground: 0};
-  const matrix = ({unit, box, fill, at, ground}, width, height, rise = 1) => {
+  const matrix = ({unit, glsl, box, fill, at, ground}, width, height, rise = 1) => {
     if (unit) return [height / 1000, 0, 0, height / 1000, 0, 0];
+    if (glsl) return [height / 1000, 0, 0, height / 1000 * rise, width / 2, HORIZON * height];   // A scene fills the frame, which is 1000 units high.
     const k = Math.min(fill[0] * width / box[0], fill[1] * HORIZON * height / box[1]);
     return [k, 0, 0, k * rise, at * width, HORIZON * height - ground * k * rise];
   };
@@ -131,9 +132,10 @@
     };
   }
 
-  // What is on screen: an optional backdrop, then the figure.
+  // What is on screen: an optional backdrop, which is a scene or a form seen from far away, then the figure.
+  const distance = (name, motion) => { const scene = Loom.scenes[name], form = scene || Loom.forms[name]; return {form, scene: scene && name, numbers: scene?.numbers?.(motion), paths: form.far?.(motion) || [], far: true}; };
   const pose = ({form, behind}, motion) => [
-    ...(behind ? [{form: Loom.forms[behind], paths: Loom.forms[behind].far(motion), far: true}] : []),
+    ...(behind ? [distance(behind, motion)] : []),
     {form: Loom.forms[form], paths: Loom.forms[form].draw(motion)},
   ];
 

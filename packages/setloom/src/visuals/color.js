@@ -11,16 +11,16 @@ Loom.color = (function () {
     const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
     return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
   });
-  const linear = ([L, a, b]) => {
+  const fromLab = ([L, a, b]) => {
     const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
     return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
   };
   // The nearest colour a screen can show: same lightness and hue, as much chroma as fits.
   function toHex([L, a, b]) {
     let k = 1;
-    const fits = k => linear([L, a * k, b * k]).every(v => v > -0.002 && v < 1.002);
+    const fits = k => fromLab([L, a * k, b * k]).every(v => v > -0.002 && v < 1.002);
     if (!fits(1)) { let lo = 0; for (let i = 0; i < 9; i++) { const mid = (lo + k) / 2; if (fits(mid)) lo = mid; else k = mid; } k = lo; }
-    return '#' + linear([L, a * k, b * k]).map(v => { v = clamp(v); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0'); }).join('');
+    return '#' + fromLab([L, a * k, b * k]).map(v => { v = clamp(v); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0'); }).join('');
   }
   const polar = (L, C, h) => [L, C * Math.cos(h * Math.PI / 180), C * Math.sin(h * Math.PI / 180)];
   const between = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
@@ -81,7 +81,7 @@ Loom.color = (function () {
     let best = 0, at = 0.7;
     for (let L = 0.4; L < 0.98; L += 0.02) {
       let C = 0;
-      while (C < 0.34 && linear(polar(L, C, hue)).every(v => v > -0.002 && v < 1.002)) C += 0.005;
+      while (C < 0.34 && fromLab(polar(L, C, hue)).every(v => v > -0.002 && v < 1.002)) C += 0.005;
       if (C > best) { best = C; at = L; }
     }
     return at;
@@ -103,5 +103,6 @@ Loom.color = (function () {
     const ring = Array.from({length: 8}, (_, i) => toHex(polar(0.8 * brightest(hues(i)) + 0.15 + 0.05 * Math.cos((i - crest) * Math.PI / 4), 0.32, hues(i))));
     return {label: `Mix ${seed}`, ring, night: toHex(polar(0.13, 0.04, home + leap)), turns: [0, 0.25, 0.625, 0.375].map(t => t + next() * 0.06)};
   }
-  return {toLab, toHex, mix, sample, derive, invent, darker: (hex, L, rich = 1.1) => toHex(tone(toLab(hex), Math.min(L, toLab(hex)[0]), rich))};
+  const toLinear = memo(hex => fromLab(toLab(hex)));
+  return {toLab, toHex, toLinear, mix, sample, derive, invent, darker: (hex, L, rich = 1.1) => toHex(tone(toLab(hex), Math.min(L, toLab(hex)[0]), rich))};
 })();

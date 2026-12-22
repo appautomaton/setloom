@@ -886,7 +886,7 @@ test('visuals import without a browser or globals, and the classic bundle offers
   }
   // The names written into the types are the names there are.
   const types = fs.readFileSync(path.join(DIST_DIR, 'types', 'visuals.d.ts'), 'utf8');
-  for (const name of [...Object.keys(visuals.forms), ...Object.keys(visuals.looks), ...Object.keys(visuals.palettes)]) assert.match(types, new RegExp(`'${name}'`));
+  for (const name of [...Object.keys(visuals.forms), ...Object.keys(visuals.scenes), ...Object.keys(visuals.looks), ...Object.keys(visuals.palettes)]) assert.match(types, new RegExp(`'${name}'`));
   for (const name of Object.keys(visuals)) assert.match(types, new RegExp(`export (?:function|const) ${name}\\b`), `${name} has no type`);
 });
 
@@ -920,9 +920,10 @@ test('every form draws in every part of the study, and the same second gives the
   assert.equal(checked.status, 0, checked.stdout + checked.stderr);
 
   const listed = JSON.parse(execFileSync(process.execPath, [catalog, '--json'], {encoding: 'utf8'}));
-  const {forms, looks, study, createSound, motion} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+  const {forms, scenes, looks, study, createSound, motion} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   assert.deepEqual(Object.keys(listed.form), Object.keys(forms));
   assert.deepEqual(Object.keys(listed.look), ['cloth', ...Object.keys(looks)]);
+  for (const name of [...Object.keys(scenes), 'city', 'palms']) assert.ok(listed.behind[name], `${name} is not in the catalogue`);
 
   const {score, recipe} = study(), at = t => motion(createSound(score), recipe, t);
   for (const [name, form] of Object.entries(forms)) {
@@ -959,11 +960,13 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
   const {createStage, study} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
   const {doc, createHost, raf, installRaf} = createMiniDom(), restoreRaf = installRaf();
   let frames = 0, webgl = true;
+  const shaders = [];
   // Just enough of WebGL to count finished pictures. The last thing each one does is draw to the screen.
   const gl = new Proxy({
     getExtension: () => ({loseContext() {}}), getShaderParameter: () => true, isContextLost: () => false,
     getProgramParameter: (_, what) => what === 'LINK_STATUS' ? true : 0,
     bindFramebuffer: (_, target) => { if (target === null) frames++; },
+    shaderSource: (_, text) => shaders.push(text),
   }, {get: (own, key) => own[key] ?? (/^[A-Z0-9_]+$/.test(key) ? key : () => ({}))});
   const paper = new Proxy({}, {get: (own, key) => own[key] ?? (() => {})});
   const dress = node => Object.assign(Object.defineProperty(node, 'className', {set: name => node.setAttribute('class', name)}), {
@@ -1004,6 +1007,18 @@ test('the stage keeps up with a player, rests while it is paused, and redraws wh
     assert.equal(run(1), 1, 'and a new window size');
     stage.view.dispatch('webglcontextrestored');
     assert.equal(run(1), 1, 'and a graphics card that comes back');
+
+    // A scene costs nothing until someone asks for it, and two looks share the work it has done.
+    const {scenes} = await import(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href);
+    for (const [name, {glsl}] of Object.entries(scenes)) {
+      const made = () => shaders.filter(text => text.endsWith(glsl)).length;
+      assert.equal(made(), 0);
+      stage.set({look: 'silk', form: 'coupe', behind: name}, true);
+      assert.equal(run(1), 1);
+      stage.set({look: 'ink'}, true);
+      assert.equal(run(1), 1);
+      assert.equal(made(), 1, `${name} was made again for the second look`);
+    }
 
     stage.destroy();
     player.playing = true;

@@ -41,7 +41,7 @@ export function makeScore(song: {
 
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
 export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'rooms' | 'whale' | (string & {});
-export type BackdropName = 'city' | 'palms' | (string & {});
+export type BackdropName = 'mountains' | 'sea' | 'stars' | 'city' | 'palms' | (string & {});
 /** `song` is what the recipe gives. `mix-<number>` is an invented palette, always the same one for the same number. */
 export type PaletteName =
   | 'song' | 'dark' | 'neon' | 'pastel' | 'cyber'
@@ -159,13 +159,17 @@ export function createSound(score: Score): Sound;
 export interface Motion {
   sound: Sound;
   t: number;
+  /** Width over height. */
+  aspect: number;
   turn: number;
   flow: number;
   kick: number;
   lean: number;
+  /** The rows of the lead parts, for `sound.notes` and `sound.level`. */
+  voice: number[];
 }
 /** What a form is given to move by at a moment of the song. */
-export function motion(sound: Sound, recipe: Recipe, seconds: number): Motion;
+export function motion(sound: Sound, recipe: Recipe, seconds: number, aspect?: number): Motion;
 export interface FormPath {
   d: string;
   role: string;
@@ -191,6 +195,18 @@ export interface Form {
   far?(motion: Motion): FormPath[];
 }
 export const forms: Record<string, Form>;
+/** A place that fills the picture behind the figure. `src/visuals/scenes/_scene.js` explains what its GLSL has to write. */
+export interface SceneSource {
+  about: string;
+  glsl: string;
+  still?: string;
+  night?: number;
+  paint?: Partial<Record<LookName, string>>;
+  /** Uniforms of its own, by name. */
+  numbers?(motion: Motion): Record<string, number | ArrayLike<number>>;
+  far?(motion: Motion): FormPath[];
+}
+export const scenes: Record<string, SceneSource>;
 export const looks: Record<string, { about: string; label: string; detail: number; gl?: string; [key: string]: unknown }>;
 export const palettes: Record<string, { about: string; [key: string]: unknown }>;
 export const recipes: Record<string, Recipe>;
@@ -205,8 +221,10 @@ export function createLoom(canvas: HTMLCanvasElement, score: Score): {
   use(recipe: object): void;
   draw(seconds: number, width?: number, height?: number, extra?: Record<string, unknown>): void;
 };
-export function createFigureLayer(back: SVGSVGElement, front: SVGSVGElement): {
+export function createFigureLayer(svg: SVGSVGElement): {
   raster(look: object, poses: unknown[], width: number, height: number): HTMLCanvasElement | undefined;
+  /** What the WebGL picture has to know besides the outline. */
+  numbers(look: object, frame: { poses: unknown[]; tone: Tone; flow?: number }): Record<string, number | number[]>;
   draw(look: object, frame: Record<string, unknown>): void;
 };
 export function recipeFor(recipe: Recipe, look: string): object | null;

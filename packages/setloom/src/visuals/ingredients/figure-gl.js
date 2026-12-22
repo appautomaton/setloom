@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-// WebGL halves of the materials: `cut` (silk showing through the silhouette), `lit`, `ink` and `print`.
+// WebGL halves of the materials: `cut` (silk showing through the silhouette), `lit`, `poster`, `ink` and `print`.
 (function () {
-  const silk = Loom.ingredients.silk;
+  const {scenery} = Loom, silk = Loom.ingredients.silk, scenes = scenery.passes();
   // The same cloth, with its lighting pass changed for a picture that shows only some of it.
   const cloth = (change, before = '') => silk.passes.map(p => p.name === 'image' ? {...p, mips: false, ...change, glsl: before + p.glsl} : p);
   const EDGE = `
@@ -13,28 +13,34 @@ float crisp(float v) { float w = max(fwidth(v), .02); return smoothstep(.5 - w, 
 
   // Red holds the figure: 1 in light, down to .6 in dusk, .25 for a distant shape. Blue holds lights.
   // The cloth is lit once, then seen through the figure against quiet planes of colour.
-  const CUT = EDGE + `
+  const CUT = EDGE + scenery.glsl('cut') + scenery.painters('cut') + `
 uniform sampler2D image;
-uniform float uLow, uVoice;
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes, p = (gl_FragCoord.xy * 2. - uRes) / uRes.y;
-  vec3 f = figureLod(uv, 0.).rgb, cloth = texture(image, uv).rgb;
-  float horizon = -.47, up = p.y - horizon;
-  vec3 sky = mix(uPal[1] * 1.15, uPal[1] * .35 + uPal[2] * .10, smoothstep(0., 1.5, up));
-  vec3 ground = mix(uPal[0], uPal[1] * .55, smoothstep(-.55, 0., up));
-  // A brilliant sky burns at the horizon and cools toward the top; the water keeps some of it.
+// The sky with the sun in it, and whatever stands in front of them. By day a light palette keeps a light sky.
+vec3 air(vec2 p, float day, out vec3 sky) {
+  float up = p.y - HORIZON, noon = day * uRich;
+  sky = mix(uPal[1] * 1.15, uPal[1] * .35 + uPal[2] * .10, smoothstep(0., 1.5, up));
+  // A brilliant sky burns at the horizon and cools toward the top.
   vec3 blaze = mix(mix(uSky[0], uSky[1], smoothstep(.0, .62, up)), uSky[2], smoothstep(.38, 1.32, up));
-  float day = smoothstep(.03, .16, dot(uPal[0], vec3(.33)));   // Light palettes keep a light sky.
-  float noon = day * uRich;
   sky = mix(sky, blaze * mix(.62, 1.35, day), uRich);
-  ground = mix(ground, mix(uPal[0], uSky[0] * .20 + uSky[1] * .10, exp(up * 3.4)), uRich);
-  ground = mix(ground, mix(uSky[2], uSky[1], smoothstep(-.5, 0., up)) * .80, noon);
-  vec2 s = p - vec2(.50, horizon + .48);
-  float px = 2. / uRes.y, disc = 1. - smoothstep(-px, px, length(s) - .72 - .02 * uVoice);
+  vec2 s = p - sunAt();
+  float px = 2. / uRes.y, disc = 1. - smoothstep(-px, px, length(s) - RADIUS - .02 * uVoice);
   vec3 sun = mix(mix(uPal[2], uPal[5], .5) * .62, mix(uSun[1], uSun[0], smoothstep(-.60, .66, s.y)) * mix(.92, 1.9, day), uRich);
   vec3 back = mix(sky, sun * (1. + .16 * uVoice), disc);
   // The air around the sun takes its colour.
-  back += (uRich - noon) * uSun[1] * .16 * exp(-max(0., length(s) - .72) * 3.2) * (1. - disc);
+  back += (uRich - noon) * uSun[1] * .16 * exp(-max(0., length(s) - RADIUS) * 3.2) * (1. - disc);
+  ${scenery.each('cut', 'p', fn => `back = ${fn}(back, s, p);`)}
+  return back;
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes, p = place();
+  vec3 f = figureLod(uv, 0.).rgb, cloth = texture(image, uv).rgb, sky, low;
+  float horizon = HORIZON, up = p.y - horizon, px = 2. / uRes.y, day = smoothstep(.03, .16, dot(uPal[0], vec3(.33))), noon = day * uRich;
+  vec3 back = air(p, day, sky), ground = mix(uPal[0], uPal[1] * .55, smoothstep(-.55, 0., up));
+  // The water keeps some of the sky.
+  ground = mix(ground, mix(uPal[0], uSky[0] * .20 * (1. - uNight) + uSky[1] * .10, exp(up * 3.4)), uRich);
+  ground = mix(ground, mix(uSky[2], uSky[1], smoothstep(-.5, 0., up)) * .80, noon);
+  // A scene lies in it once more, upside down and broken by the ripples.
+  if (uScene > 0. && up < px) ground = mix(ground, air(vec2(p.x + (.002 - .012 * up) * sin(p.y * 70. + uTime * 1.7), 2. * horizon - p.y + .004), day, low) * mix(.62, .40, day), uScene * mix(.85, .30, smoothstep(0., .5, -up)));
   // A distant skyline is the sky's own colour, one step nearer, with its lamps still on.
   vec3 lamp = mix(mix(uPal[5], uPal[3], .4), hue(p.x * .3 + .5) * .7 + uPal[3] * .4, uRich);
   vec3 haze = mix(mix(sky, uPal[1] * .8 + uPal[4] * .12, .62), mix(uSky[1], uSky[2], .55) * mix(.5, .72, day), uRich);
@@ -65,26 +71,55 @@ void main() {
   col += lamp * halo * (1. - below) * (1. - .5 * f.b);
   o = vec4(col, 1.);
 }`;
-  Loom.ingredients.cut = {...silk, name: 'cut', passes: [...cloth({}, '#define CUTOUT\nuniform sampler2D uFigure;\n'), {name: 'cut', scale: 1, mips: true, glsl: CUT}], lens: {uBloom: 0.1, uVignette: 0.35}};
+  Loom.ingredients.cut = {...silk, name: 'cut', passes: [...cloth({}, '#define CUTOUT\nuniform sampler2D uFigure;\n'), ...scenes, {name: 'cut', scale: 1, mips: true, glsl: CUT}], lens: {uBloom: 0.1, uVignette: 0.35}};
 
   // Tubes are drawn by SVG. Here their light falls on the cloth, wide and smooth, and colours it.
-  const LIT = EDGE + `
+  const LIT = EDGE + scenery.glsl('lit') + scenery.painters('lit') + `
 uniform sampler2D image;
-uniform float uLow, uVoice;
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes;
   vec3 cloth = texture(image, uv).rgb, glow = vec3(0.);
   for (float k = 1.; k <= 7.; k++) glow += figureLod(uv, k).rgb * (k < 3. ? .20 : k < 5. ? .42 : .75);
   glow *= .85 + .45 * uLow;
   // Red is the main tube, which runs through the ring across the sign. Green and blue are the rest.
-  vec2 p = (gl_FragCoord.xy * 2. - uRes) / uRes.y;
-  float place = .5 + .28 * p.x + .10 * p.y;
-  vec3 light = mix(uPal[2], hue(place), uRich) * glow.r + mix(uPal[4], hue(place + .42), uRich) * glow.g + mix(uPal[5], hue(place + .2), uRich) * glow.b;
+  vec2 p = place();
+  float at = .5 + .28 * p.x + .10 * p.y;
+  vec3 light = mix(uPal[2], hue(at), uRich) * glow.r + mix(uPal[4], hue(at + .42), uRich) * glow.g + mix(uPal[5], hue(at + .2), uRich) * glow.b;
   float weave = dot(cloth, vec3(.3, .5, .2));
-  vec3 col = cloth * .045 + light * (.10 + 1.25 * weave) + light * light * .12;
+  vec3 col = cloth * .045 + light * (.10 + 1.25 * weave) + light * light * .12, dry = col;
+  // A scene stands in the dark behind the sign, and lies dimly in the floor in front of it.
+  float up = p.y - HORIZON;
+  vec2 q = up > 0. ? p : vec2(p.x + (.002 - .012 * up) * sin(p.y * 70. + uTime * 1.7), 2. * HORIZON - p.y);
+  ${scenery.each('lit', 'q', fn => `col = ${fn}(col, s, q, light);`)}
+  if (up < 0.) col = mix(dry, col, .85 * exp(up * 4.));
   o = vec4(col, 1.);
 }`;
-  Loom.ingredients.lit = {...silk, name: 'lit', passes: [...cloth({scale: 0.5}), {name: 'lit', scale: 1, mips: true, glsl: LIT}], lens: {uBloom: 0.12, uVignette: 0.75}};
+  Loom.ingredients.lit = {...silk, name: 'lit', passes: [...cloth({scale: 0.5}), ...scenes, {name: 'lit', scale: 1, mips: true, glsl: LIT}], lens: {uBloom: 0.12, uVignette: 0.75}};
+
+  // Flat planes, as on a travel poster: sky, rings around the sun, the sun itself, ground, and the sun's path on the water.
+  // `uPlanes` holds their colours: the sky, five rings from the sun outward, the sun, the ground and the path.
+  const POSTER = EDGE + scenery.glsl('poster') + `
+uniform vec3 uPlanes[9];
+` + scenery.painters('poster') + `
+// Two flat colours mixed as a printer's screen or an SVG would, by eye instead of by light.
+vec3 tint(vec3 under, vec3 over, float k) { return pow(mix(pow(under, vec3(1. / 2.2)), pow(over, vec3(1. / 2.2)), k), vec3(2.2)); }
+void main() {
+  vec2 p = place(), s = p - sunAt();
+  float px = 1. / uRes.y, up = p.y - HORIZON, flow = uBars * .25, edge = RADIUS + .028 * uVoice, far = length(s);
+  vec3 back = uPlanes[0], glint = mix(uPlanes[8], uPal[3], uNight);
+  for (int k = 5; k > 0; k--) back = mix(back, uPlanes[k], 1. - smoothstep(-px, px, far - edge - float(k) * (.30 + .02 * uLow * (k % 2 == 1 ? 1. : -.6))));
+  back = mix(back, uPlanes[6], 1. - smoothstep(-px, px, far - edge));
+  if (up > -px) { ${scenery.each('poster', 'p', fn => `back = ${fn}(back, s, p);`)} }
+  vec3 ground = uPlanes[7];
+  // Each stroke is wide near the horizon, breaks up toward the viewer, and rocks with the water.
+  for (float i = 0.; i < 6.; i++) {
+    float k = (i + .7) / 6., wide = edge * (.80 - .62 * k) * (1. + .14 * sin(flow * 12.566 + i * 2.1) + .10 * uVoice), r = .006 + .0104 * k;
+    vec2 d = vec2(max(0., abs(s.x - edge * .10 * k * sin(flow * 6.283 + i * 1.7)) - wide), up + .53 * (.07 + .80 * k * k) - r);
+    ground = tint(ground, glint, (1. - smoothstep(-px, px, length(d) - r)) * .75 * (1. - .5 * k));
+  }
+  o = vec4(mix(ground, back, smoothstep(-px, px, up)), 1.);
+}`;
+  Loom.ingredients.poster = {name: 'poster', passes: [...scenes, {name: 'image', scale: 1, glsl: POSTER}], lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0, uGrain: 0, uVivid: 0}, states: {fresh: {}}};
 
   // Ink on paper. Pigments absorb light, so washes darken where they overlap, as they do on a page.
   // The sheet itself: fibre, tooth, the slow crawl of water through it, its frayed edges and the hairs of the brush.
@@ -118,9 +153,9 @@ void main() {
   if (at.y == 1) o = vec4((.006 + .034 * force * hash(vec2(id.y * 13., 7.))) * (1. - exp(-n.x * 16.)) * uSplash, 1. + 2.6 * force * hash(vec2(id.y * 57., 1.)), 1. - smoothstep(2.2, 5.5, n.x), step(.72, hash(vec2(id.y * 23., 5.))));
   if (at.y == 2) o = vec4(id.y, id.x, 0., 0.);
 }`;
-  const INK = EDGE + `
+  const INK = EDGE + scenery.glsl('ink') + scenery.painters('ink') + `
 uniform sampler2D paper, bristle, drops;
-uniform float uBleed, uLow, uVoice, uDry;
+uniform float uBleed, uDry;
 vec3 absorb(vec3 pigment) { return -log(clamp(pigment, .012, .97)); }
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, p = (gl_FragCoord.xy * 2. - uRes) / uRes.y;
@@ -172,7 +207,12 @@ void main() {
   // Watercolour is a film over white paper: it gathers in the pools and never blocks the light completely.
   ink = mix(ink, 1.15 * pow(max(ink, 0.), .62), uRich);
   vec3 wash_ = mix(black * .62, -log(clamp(mix(wet, vec3(dot(wet, vec3(.33))), .10) + .035, .05, .98)) * .60, uRich), dots = mix(absorb(uPal[2]) * 1.1, absorb(hue(.5 + .3 * p.x + .42)) * 1.1, uRich);
-  vec3 col = page * exp(-wash_ * max(ink, 0.) - black * .62 * max(drawn, 0.) - dots * max(colour, 0.) - thrown);
+  // A scene is washed in first and bleeds a little. The paper stays bare along the edge of the figure, as a painter leaves it.
+  vec3 land = vec3(0.);
+  vec2 q = p + drift * 1.4 + fray * .006;
+  ${scenery.each('ink', 'q', fn => `land += ${fn}(s, q, cloud, wash_);`)}
+  land *= smoothstep(-.012, .012, p.y - HORIZON + crawl.x * .05) * (1. - smoothstep(.03, .30, mid.r)) * (1. - .8 * smoothstep(.05, .5, near.b));
+  vec3 col = page * exp(-land - wash_ * max(ink, 0.) - black * .62 * max(drawn, 0.) - dots * max(colour, 0.) - thrown);
   o = vec4(col, 1.);
 }`;
   Loom.ingredients.ink = {
@@ -181,6 +221,7 @@ void main() {
       {name: 'paper', scale: 1, still: true, glsl: PAPER},
       {name: 'bristle', scale: 1, still: true, glsl: BRISTLE},
       {name: 'drops', size: [44, 3], precise: true, glsl: DROPS},
+      ...scenes,
       {name: 'image', scale: 1, glsl: INK},
     ],
     lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0.08, uGrain: 0.012},
@@ -189,16 +230,16 @@ void main() {
 
   // A two-plate print. Paper, a sun, and one second colour laid down as fine grain, a hair out of register.
   // Red is the figure's volumes, green what is hollow or in shade, blue a distant shape. The lines themselves are SVG.
-  const PRINT = EDGE + `
-uniform float uLow, uVoice;
+  const PRINT = EDGE + scenery.glsl('print') + `
 float sand;
 // Grain gets denser instead of darker, so a shadow is always clean colour on clean paper.
 float grains(float density) { return smoothstep(sand - .10, sand + .10, density * 1.12 - .06); }
+` + scenery.painters('print') + `
 void main() {
   vec2 uv = gl_FragCoord.xy / uRes, p = (gl_FragCoord.xy * 2. - uRes) / uRes.y, dot_ = gl_FragCoord.xy / max(1., uRes.y / 1000.);
   // Specks are round and lie at no angle, so no pixel grid shows however large the picture is.
   sand = clamp((noise(mat2(.87, .49, -.49, .87) * dot_ * .78) - .5) * 1.35 + .5, 0., 1.) * .68 + .32 * hash(gl_FragCoord.xy);
-  float px = 2. / uRes.y, horizon = -.47, up = p.y - horizon, flow = uTime * .5, day = smoothstep(.03, .16, dot(uPal[0], vec3(.33)));
+  float px = 2. / uRes.y, horizon = HORIZON, up = p.y - horizon, flow = uTime * .5, day = smoothstep(.03, .16, dot(uPal[0], vec3(.33)));
   float fibre = noise(p * vec2(240., 80.)) * .5 + noise(p * vec2(60., 190.)) * .5;
   vec3 paper = mix(uPal[3], vec3(1.), .45) * (.955 + .05 * fibre);
   vec3 low = mix(uPal[2], uSun[1], uRich), high = mix(mix(uPal[2], uPal[3], .55), uSun[0], uRich);
@@ -208,10 +249,11 @@ void main() {
   // The sun warms the air above the horizon.
   col = mix(col, low, .06 + .10 * exp(-max(up, 0.) * 2.6));
   col = mix(col, mix(low, paper, .25), step(0., up) * grains(.42 * exp(-max(up, 0.) * 3.4)) * .55);
-  vec2 s = p - vec2(.28 * uRes.x / uRes.y, horizon + .48);
+  vec2 s = p - sunAt();
   float edge = .72 + .02 * uVoice + .0022 * (noise(s * 34.) - .5), disc = 1. - smoothstep(-px, px, length(s) - edge);
   vec3 sun = mix(high, low, grains(smoothstep(.70, -.62, s.y + .10 * s.x)));
   col = mix(col, sun, disc);
+  if (up > 0.) { ${scenery.each('print', 'p', fn => `col = ${fn}(col, s, p, paper, plate);`)} }
   // A distant shape is a pale overprint that dissolves into mist before it reaches the ground.
   float far = figureLod(uv, 0.).b, mist = smoothstep(-.02, .62, up);
   col *= mix(vec3(1.), mix(plate, vec3(1.), .30), crisp(far) * grains(.10 + .62 * mist) * .80);
@@ -230,20 +272,23 @@ void main() {
     float depth = -up / .53;
     col = mix(paper, low, .045 * (1. - depth));
     vec2 mirror = vec2(uv.x + (.0012 + .006 * depth) * sin(depth * 38. - flow * 2.), (horizon * 2. - p.y + .015) * .5 + .5);
-    float rows = pow(depth, .62) * 21., thin = abs(fract(rows) - .5) * 2., seen = smoothstep(.10, .75, figureLod(mirror, 3.2).r) * (1. - smoothstep(.10, .80, depth));
+    float rows = pow(depth, .62) * 21., thin = abs(fract(rows) - .5) * 2., seen = smoothstep(.10, .75, figureLod(mirror, 3.2).r);
+    vec2 q = vec2(p.x + (.0024 + .012 * depth) * sin(depth * 38. - flow * 2.), 2. * horizon - p.y);
+    ${scenery.each('print', 'q', () => 'seen = max(seen, s.cover * (1. - .8 * s.deep) * (1. - .8 * s.light) * .8);')}
+    seen *= 1. - smoothstep(.10, .80, depth);
     col *= mix(vec3(1.), plate, smoothstep(0., .22, seen * .62 - thin) * .70 * smoothstep(sand - .5, sand + .1, .85));
     for (float i = 0.; i < 7.; i++) {
       float k = (i + .6) / 7., y = .06 + .84 * k * k, wide = edge * (.86 - .66 * k) * (1. + .13 * sin(flow * 3. + i * 2.1) + .10 * uVoice);
       float x = (s.x + edge * .08 * k * sin(flow * 1.7 + i * 1.7)) / wide, taper = 1. - x * x;
       float gap = abs(depth - y + .004 * sin(x * 5. + i)) - (.008 + .013 * k) * max(taper, 0.) * (.8 + .4 * noise(vec2(x * 9., i * 7.)));
-      col = mix(col, mix(low, high, .25), (1. - smoothstep(-px * 1.9, px * 1.9, gap)) * step(0., taper) * (.92 - .35 * k) * (.55 + .45 * grains(.9 - .3 * k)));
+      col = mix(col, mix(mix(low, high, .25), plate, uNight * .5), (1. - smoothstep(-px * 1.9, px * 1.9, gap)) * step(0., taper) * (.92 - .35 * k) * (.55 + .45 * grains(.9 - .3 * k)));
     }
   }
   o = vec4(col, 1.);
 }`;
   Loom.ingredients.print = {
     name: 'print',
-    passes: [{name: 'image', scale: 1, glsl: PRINT}],
+    passes: [...scenes, {name: 'image', scale: 1, glsl: PRINT}],
     lens: {uFlat: 1, uExposure: 1, uBloom: 0, uVignette: 0.05, uGrain: 0.006},
     states: {fresh: {}},
   };

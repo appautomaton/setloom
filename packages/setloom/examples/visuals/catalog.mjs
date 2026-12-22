@@ -9,12 +9,12 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {createSound, forms, ingredients, lines, looks, motion as motionOf, palette, palettes, study} from '../../dist/esm/visuals.js';
+import {createSound, forms, ingredients, lines, looks, motion as motionOf, palette, palettes, scenes, study} from '../../dist/esm/visuals.js';
 
 const list = (of, keep = () => true) => Object.fromEntries(Object.entries(of).filter(([, v]) => keep(v)).map(([k, v]) => [k, v.about || '']));
 const catalog = () => ({
   form: list(forms),
-  behind: Object.fromEntries(Object.keys(list(forms, f => f.far)).map(k => [k, `The ${k} form, far away on the horizon.`])),
+  behind: {...list(scenes), ...Object.fromEntries(Object.keys(list(forms, f => f.far)).map(k => [k, `The ${k} form, far away on the horizon.`]))},
   look: {cloth: 'The open sheet of silk with one string for each part of the song, and no figure.', ...list(looks)},
   // A plain palette is six colours. A brilliant one is a ring of eight hues, and every part of the song keeps its own place on it.
   'plain palette': {...list(palettes, p => !p.ring), song: 'The colours the recipe gives, which is also where every stage starts.'},
@@ -25,7 +25,7 @@ const catalog = () => ({
 
 function check(songs) {
   const wrong = [], say = (where, what) => wrong.push(`${where}: ${what}`), oneOf = names => `There are: ${names.join(', ')}`;
-  for (const [kind, of] of Object.entries({form: forms, look: looks, palette: palettes})) for (const [k, v] of Object.entries(of)) if (!v.about) say(`${kind} ${k}`, 'has no `about` line');
+  for (const [kind, of] of Object.entries({form: forms, scene: scenes, look: looks, palette: palettes})) for (const [k, v] of Object.entries(of)) if (!v.about) say(`${kind} ${k}`, 'has no `about` line');
 
   // A role is known when some material paints it or reads its outline.
   const roles = new Set(['ground', 'air', 'seam', 'line', 'contour', 'limb1', 'glint', 'pane', 'farline', 'far', 'lamp', 'figure']);
@@ -44,16 +44,16 @@ function check(songs) {
     });
     for (const {form, behind} of recipe.forms || []) {
       if (!forms[form]) say(here, `unknown form "${form}". ${oneOf(Object.keys(forms))}`);
-      if (behind && !forms[behind]?.far) say(here, `"${behind}" cannot stand behind. ${oneOf(Object.keys(catalog().behind))}`);
+      if (behind && !forms[behind]?.far && !scenes[behind]) say(here, `"${behind}" cannot stand behind. ${oneOf(Object.keys(catalog().behind))}`);
     }
     if (wrong.some(w => w.startsWith(here))) continue;
 
     const sound = createSound(score);
-    for (const [form, drawing] of Object.entries(forms)) for (let i = 0; i < 9; i++) {
+    for (const [form, drawing] of Object.entries({...forms, ...scenes})) for (let i = 0; i < 9; i++) {
       const t = score.duration * (i + 0.5) / 9, motion = motionOf(sound, recipe, t), seen = `form ${form} in ${name} at ${t.toFixed(1)} s`;
       try {
-        const paths = drawing.draw(motion);
-        if (!paths.some(p => p.role === 'body')) say(seen, 'has no path with role "body", so it cannot turn into another form');
+        const paths = drawing.draw?.(motion) || [];   // A scene has nothing in front.
+        if (drawing.draw && !paths.some(p => p.role === 'body')) say(seen, 'has no path with role "body", so it cannot turn into another form');
         for (const p of [...paths, ...(drawing.far?.(motion) || [])]) {
           if (/NaN|Infinity|undefined/.test([p.d, p.tube, p.m, p.o].join(' '))) say(seen, `a ${p.role} path holds a number that is not a number`);
           if (!roles.has(p.role)) say(seen, `unknown role "${p.role}". ${oneOf([...roles])}`);

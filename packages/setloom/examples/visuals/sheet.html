@@ -32,23 +32,22 @@
     }
     return looms[key];
   };
-  const motion = Loom.motion(Loom.createSound(score), recipe, t), {kick, lean, flow} = motion;
+  const motion = Loom.motion(Loom.createSound(score), recipe, t, W / H), {flow} = motion;
   // Cells are drawn one at a time: a long sheet in a single task can exhaust the graphics card and lose the context.
   (async () => {
     for (const palette of list('palettes', 'song')) for (const name of list('forms', 'coupe')) for (const key of list('looks', 'silk,neon,block,ink,sketch')) {
       if (!Loom.looks[key]) throw new Error(`No figure can be drawn in the look "${key}". There are: ${Object.keys(Loom.looks).join(', ')}`);
       const material = Loom.looks[key], tone = Loom.tone(recipe, palette, t), cell = document.createElement('div');
-      const back = document.createElementNS(NS, 'svg'), front = document.createElementNS(NS, 'svg'), layer = Loom.createFigureLayer(back, front);
+      const front = document.createElementNS(NS, 'svg'), layer = Loom.createFigureLayer(front);
       const [form, behind] = name.split(':'), poses = Loom.figures.pose({form, behind}, motion);
       cell.style.aspectRatio = '16 / 9';
-      cell.append(back);
       if (material.gl) {
         const gl = loomFor(key), img = new Image();
-        gl.draw(t, W, H, {tone, figure: layer.raster(material, poses, W, H)});
+        gl.draw(t, W, H, {tone, figure: layer.raster(material, poses, W, H), ...layer.numbers(material, {poses, tone, flow})});
         img.src = gl.gl.canvas.toDataURL('image/jpeg', 0.93);
         cell.append(img);
       }
-      layer.draw(material, {poses, width: W, height: H, tone, voice: (lean + 1) / 2, kick, flow});
+      layer.draw(material, {poses, width: W, height: H, tone, flow});
       cell.append(front, Object.assign(document.createElement('p'), {textContent: `${name} / ${key} / ${palette}`}));
       document.body.append(cell);
       await new Promise(next => setTimeout(next, 30));

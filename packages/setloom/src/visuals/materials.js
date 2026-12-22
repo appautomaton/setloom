@@ -2,9 +2,7 @@
 // Materials. Each says how much of a drawing it wants (`detail`), what the WebGL layer
 // needs to know about the outline (`reading`), and how SVG paints what is left (`style`).
 (function () {
-  const {mix, sample, toLab, toHex} = Loom.color;
-  const {node} = Loom.figures;
-  const set = (n, attrs) => { for (const [k, v] of Object.entries(attrs)) if (n.getAttribute(k) !== String(v)) n.setAttribute(k, v); };
+  const {mix, sample, toLab, toHex, toLinear} = Loom.color;
   const fill = (color, opacity = 1) => [{fill: color, opacity}];
   const line = (color, width, opacity = 1) => [{stroke: color, 'stroke-width': width, opacity}];
   const nib = (color, width, opacity = 1) => [{fill: color, nib: width, opacity}];
@@ -14,29 +12,6 @@
   function inks({colors, ring, rich, sun, rings, ink}, flow = 0) {
     const labs = ring.map(toLab), hue = x => toHex(sample(labs, x)), at = (x, plain) => rich ? mix(plain, hue(x), rich) : plain;
     return {c: colors, flow, rich, sun, rings, at, of: (p, plain) => p.tint === undefined ? plain : at(p.tint, plain), deep: x => mix(ink[0], ink[1], 0.5 - 0.5 * Math.cos(2 * Math.PI * x))};
-  }
-
-  // Flat planes behind a figure: sky, rings around the sun, the sun itself, ground, and the sun's path on the water.
-  const RINGS = 5, GLINTS = 6;
-  let suns = 0;
-  function planes(svg) {
-    const g = node('g', svg), sky = node('rect', g), rings = Array.from({length: RINGS}, () => node('circle', g)), sun = node('circle', g), ground = node('rect', g), glints = Array.from({length: GLINTS}, () => node('path', g)), id = 'planes' + suns++;
-    const ramp = name => { const r = node('linearGradient', g, {id: id + name, x2: 0, y2: 1}); return [0, 1].map(offset => node('stop', r, {offset})); };
-    const ramps = {sky: ramp('sky'), sun: ramp('sun')};
-    return (w, h, c, {voice, kick, flow}) => {
-      const y = h * Loom.figures.HORIZON, x = w * 0.64, r = h * (0.36 + 0.014 * voice), at = {cx: x, cy: y - h * 0.24};
-      for (const key in ramps) ramps[key].forEach((n, i) => set(n, {'stop-color': c[key][i]}));
-      set(sky, {width: w, height: y, fill: `url(#${id}sky)`});
-      rings.forEach((n, i) => { const k = RINGS - i; set(n, {...at, r: r + h * k * (0.15 + 0.010 * kick * (k % 2 ? 1 : -0.6)), fill: c.rings?.[k - 1] || 'none', visibility: c.rings ? 'inherit' : 'hidden'}); });
-      set(sun, {...at, r, fill: `url(#${id}sun)`});
-      set(ground, {y, width: w, height: h - y, fill: c.ground});
-      // Each stroke is wide near the horizon, breaks up toward the viewer, and rocks with the water.
-      glints.forEach((n, i) => {
-        const k = (i + 0.7) / GLINTS, long = r * (0.80 - 0.62 * k) * (1 + 0.14 * Math.sin(flow * Math.PI * 4 + i * 2.1) + 0.10 * voice), gy = y + (h - y) * (0.07 + 0.80 * k * k), sway = r * 0.10 * k * Math.sin(flow * Math.PI * 2 + i * 1.7);
-        const t = h * (0.0030 + 0.0052 * k), d = `M${x - long + sway} ${gy}a${t} ${t} 0 0 1 0 ${-2 * t}h${2 * long}a${t} ${t} 0 0 1 0 ${2 * t}Z`;
-        set(n, {d, fill: c.glint, opacity: (0.75 * (1 - 0.5 * k)).toFixed(3)});
-      });
-    };
   }
 
   // `limb1` is a stem that only the sparest materials draw; the rest show the trunk itself.
@@ -76,8 +51,8 @@
     },
     block: {
       about: 'Flat cut colour, as on a travel poster. The sky steps outward from the sun in rings that open on the kick.',
-      label: 'Block', detail: 2, back: planes, under: c => c[1],
-      ground: ({c, sun, rich, rings}) => ({sky: Array(2).fill(rich ? mix(c[2], rings[5], rich) : c[2]), rings: rich ? rings.map(r => mix(c[2], r, rich)) : null, sun: rich ? [sun[0], sun[0]] : [c[3], c[3]], ground: c[1], glint: rich ? sun[0] : c[3]}),
+      label: 'Block', gl: 'poster', detail: 2, under: c => c[1],
+      numbers: ({c, sun, rich, rings}) => ({uPlanes: [mix(c[2], rings[5], rich), ...Array.from({length: 5}, (_, k) => mix(c[2], rings[k], rich)), rich ? sun[0] : c[3], c[1], rich ? sun[0] : c[3]].flatMap(toLinear)}),
       style: ({c, of, rich}) => p => {
         const body = of(p, c[4]);
         return ({
@@ -112,23 +87,22 @@
 
   Loom.looks = Loom.materials;   // The name everyone outside this file uses.
 
-  // The recipe a loom needs to draw a material, or null if SVG does all of it. States written for the song's
+  // The recipe a loom needs to draw a material, or null for one that is all SVG. States written for the song's
   // own cloth carry over where the material shares them; the others start from their first state.
   Loom.recipeFor = (recipe, key) => {
     const ingredient = Loom.ingredients[Loom.materials[key]?.gl], states = ingredient && Object.keys(ingredient.states);
     return ingredient ? {...recipe, ingredient, timeline: recipe.timeline.every(c => states.includes(c.state)) ? recipe.timeline : [{state: states[0]}]} : null;
   };
 
-  // One figure layer: SVG planes behind, the WebGL picture, SVG detail in front.
-  Loom.createFigureLayer = (backSvg, frontSvg) => {
-    const raster = Loom.figures.createRaster(), paint = Loom.figures.createPainter(frontSvg), back = planes(backSvg);
+  // The figure of one stage: its outline for the WebGL picture, the numbers that picture needs, and SVG detail in front.
+  Loom.createFigureLayer = svg => {
+    const raster = Loom.figures.createRaster(), paint = Loom.figures.createPainter(svg);
     return {
       raster: (material, poses, w, h) => material.reading && raster(poses, w, h, material),
-      draw(material, {poses, width, height, tone, voice = 0, kick = 0, flow = 0}) {
+      numbers: (material, {poses, tone, flow = 0}) => ({...Loom.scenery.amounts(poses, {flow}), ...material.numbers?.(inks(tone, flow))}),
+      draw(material, {poses, width, height, tone, flow = 0}) {
         const set = inks(tone, flow);
-        for (const svg of [backSvg, frontSvg]) svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-        backSvg.style.visibility = material.back ? 'visible' : 'hidden';
-        if (material.back) back(width, height, material.ground(set), {voice, kick, flow});
+        svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
         paint({poses, width, height, detail: material.detail, veil: material.veil?.(tone.colors), style: material.style ? material.style(set) : () => null,
           ramp: {ring: Array.from({length: 17}, (_, i) => set.at(i / 16, tone.colors[2])), deep: Array.from({length: 17}, (_, i) => set.deep(i / 16))}});
       },

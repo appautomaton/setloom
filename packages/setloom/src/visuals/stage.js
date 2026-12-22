@@ -15,13 +15,13 @@
     const layer = (make, name) => { const n = make(); n.setAttribute('class', name); n.setAttribute('aria-hidden', 'true'); n.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block'; box.append(n); return n; };
     if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
     const svg = () => document.createElementNS(NS, 'svg');
-    const back = layer(svg, 'back'), view = layer(() => document.createElement('canvas'), 'view'), front = layer(svg, 'front'), over = layer(svg, 'strings');
+    const view = layer(() => document.createElement('canvas'), 'view'), front = layer(svg, 'front'), over = layer(svg, 'strings');
     let loom;
-    try { loom = Loom.createLoom(view, score); } catch (e) { for (const n of [back, view, front, over]) n.remove(); throw e; }
-    const {sound} = loom, figures = Loom.createFigureLayer(back, front), strings = Loom.ingredients.strings.mount(over, sound, recipe);
-    const forms = Object.keys(Loom.forms), distances = forms.filter(f => Loom.forms[f].far), looks = recipe.forms ? ['cloth', ...Object.keys(Loom.materials)] : ['cloth'];
+    try { loom = Loom.createLoom(view, score); } catch (e) { for (const n of [view, front, over]) n.remove(); throw e; }
+    const {sound} = loom, figures = Loom.createFigureLayer(front), strings = Loom.ingredients.strings.mount(over, sound, recipe);
+    const forms = Object.keys(Loom.forms), distances = [...forms.filter(f => Loom.forms[f].far), ...Object.keys(Loom.scenes)], looks = recipe.forms ? ['cloth', ...Object.keys(Loom.materials)] : ['cloth'];
 
-    let look, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false;
+    let look, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
     view.addEventListener('webglcontextrestored', () => { stale = true; });
 
     function dress(next) {
@@ -33,7 +33,7 @@
       const material = Loom.materials[look], needs = material ? Loom.recipeFor(recipe, look) : recipe;
       if (needs) loom.use(needs);
       view.style.visibility = needs ? 'visible' : 'hidden';
-      back.style.display = front.style.display = material ? 'block' : 'none';
+      front.style.display = material ? 'block' : 'none';
       over.style.display = material ? 'none' : 'block';
     }
     // The last frame stays on top and fades while the new material plays beneath it.
@@ -41,8 +41,8 @@
       const ghost = document.createElement('div');
       ghost.className = 'ghost';
       ghost.style.cssText = 'position:absolute;inset:0;pointer-events:none';
-      ghost.append(...[back, view, front, over].filter(n => n.style.display !== 'none' && n.style.visibility !== 'hidden').map(n => {
-        if (n !== view) { const copy = n.cloneNode(true); copy.innerHTML = copy.innerHTML.replaceAll('under', 'ghost').replaceAll('planes', 'ghostly').replaceAll('string-', 'ghost-'); return copy; }
+      ghost.append(...[view, front, over].filter(n => n.style.display !== 'none' && n.style.visibility !== 'hidden').map(n => {
+        if (n !== view) { const copy = n.cloneNode(true); copy.innerHTML = copy.innerHTML.replaceAll('under', 'ghost').replaceAll('string-', 'ghost-'); return copy; }
         const still = document.createElement('canvas');
         still.width = view.width; still.height = view.height; still.style.cssText = view.style.cssText;
         still.getContext('2d').drawImage(view, 0, 0);
@@ -53,7 +53,7 @@
       ghost.animate([{opacity: 1}, {opacity: 0}], {duration: FADE * 1000, easing: 'cubic-bezier(.4, 0, .3, 1)', fill: 'forwards'}).finished.then(() => ghost.remove(), () => ghost.remove());
     }
 
-    const motionAt = t => Loom.motion(sound, recipe, t);
+    const motionAt = t => Loom.motion(sound, recipe, t, shape);
     const glass = () => !!Loom.materials[look]?.glass;
     const live = (t, aspect) => picked ? Loom.figures.pose(picked, motionAt(t)) : Loom.figures.cast(recipe.forms, t, motionAt, aspect, glass());
     // The figure on screen turns into the next one from wherever it is, so quick picks never jump, and it works while paused.
@@ -95,12 +95,12 @@
     // Draw the song at `t` seconds and return the tone it was drawn in. `ratio` is pixels per CSS pixel, by default what the
     // screen has, up to 2560 across. `playing` lets a change aim ahead. `held` (Map of part id to 0-1), `focus` and `focusAt` light single strings on the open cloth.
     function draw(t, {width = box.clientWidth, height = box.clientHeight, ratio = Math.min(devicePixelRatio || 1, 2560 / width), playing = false, held, focus = 0, focusAt = 0} = {}) {
-      last = t; moving = playing; drawn = true; stale = false;
+      last = t; moving = playing; drawn = true; stale = false; shape = width / height;
       const w = Math.round(width * ratio), h = Math.round(height * ratio), tone = toneAt(t), material = Loom.materials[look];
       if (material) {
-        const poses = posesAt(t, w / h), {flow, lean, kick} = motionAt(t);
-        if (material.gl) loom.draw(t, w, h, {tone, figure: figures.raster(material, poses, w, h)});
-        figures.draw(material, {poses, width, height, tone, voice: (lean + 1) / 2, kick, flow});
+        const poses = posesAt(t, w / h), {flow} = motionAt(t);
+        if (material.gl) loom.draw(t, w, h, {tone, figure: figures.raster(material, poses, w, h), ...figures.numbers(material, {poses, tone, flow})});
+        figures.draw(material, {poses, width, height, tone, flow});
       } else {
         loom.draw(t, w, h, {tone, uFocus: focus, uFocusAt: focusAt});
         strings.draw(t, width, height, stringsAt(t), tone, held);
@@ -148,7 +148,7 @@
     }
     function destroy() {
       leave?.();
-      for (const n of [back, view, front, over, ...box.querySelectorAll('.ghost')]) n.remove();
+      for (const n of [view, front, over, ...box.querySelectorAll('.ghost')]) n.remove();
       view.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
     }
     const stringsAt = t => Loom.resolve(Loom.ingredients.strings.states, recipe.strings, t);

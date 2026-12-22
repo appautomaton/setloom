@@ -115,13 +115,17 @@ checkout, a new file goes in `packages/setloom/src/visuals/`, with its name in t
   comment at the top of `figures.js` explains every role. `forms/coupe.js` is a good one to start from, and
   `forms/whale.js` shows how to follow single parts of the song. A form that also has `far(motion)` can stand behind the
   others, as `city` and `palms` do.
+- **A scene** fills the picture behind the figure, as `sea` does. It is in `scenes/<name>.js` and is written in GLSL. For
+  each pixel it says how much light falls there, how much of the sky it hides, how much it glows and how far away it is. A
+  look turns that into silk, ink or print, so a scene never names a colour either. The comment at the top of
+  `scenes/_scene.js` explains the rest. Put whatever never changes in `still`, which is drawn once for each window size.
 - **People and the things in their rooms** are in `forms/_people.js`. Each one is a black silhouette that fills a window
   104 wide and 78 high. `people.violinist(sway, strike)` returns the path, and you place it with the `m` of the path you
   put it in.
 - **A palette** is in `palettes.js`. For a brilliant one, eight hues and a night colour are enough, and `turns` says
   where on that ring each chapter stands.
 - **A look** is in `materials.js`. `style` paints each role in SVG. If it also needs a shader, add that to
-  `ingredients/figure-gl.js` and name it in `gl`. Mark a shader pass `still` when nothing in it moves, and it is drawn
+  `ingredients/figure-gl.js` and name it in `gl`. One function in `PLAIN` in `scenes/_scene.js` then paints every scene in it. Mark a shader pass `still` when nothing in it moves, and it is drawn
   once for each window size. Ask for `mips` only when another pass reads the result blurred.
 
 Every piece keeps to these:
