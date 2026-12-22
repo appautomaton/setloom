@@ -36,7 +36,7 @@ const TRANSPORT_EXPORTS = [
 // The visuals are plain scripts that share one `Loom` object, in this order.
 const VISUALS = [
   'loom', 'color', 'lines', 'forms/_pen',
-  'scenes/_scene', 'scenes/mountains', 'scenes/sea', 'scenes/stars',
+  'scenes/_scene', 'scenes/mountains', 'scenes/sea', 'scenes/stars', 'scenes/street',
   'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
   'forms/jellyfish', 'forms/palms', 'forms/piano', 'forms/rooms', 'forms/salon', 'forms/tree', 'forms/whale',
   'figures', 'materials', 'stage', 'palettes', 'score', 'song',
