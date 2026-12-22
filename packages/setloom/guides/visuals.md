@@ -210,5 +210,7 @@ as `city` and `palms` do.
   of the 33 milliseconds in a frame of 2374 by 1614.
 - **It says how big things are.** Put something very small beside something very large, as the rowing boat under the
   whale does.
+- **People stay small, or stay out.** A silhouette in a lit window reads as life. A person or a face that fills the frame
+  looks like a mannequin and unsettles whoever watches, so let water, light and rooms carry a close shot.
 - **It has to look finished at full size.** Small stills hide gaps, stray lines and hard edges, so open the new piece on
   `sheet.html` with `cols=1&w=2400` before you call it done.
