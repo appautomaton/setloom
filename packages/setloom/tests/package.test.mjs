@@ -1159,9 +1159,11 @@ test('a scene brings its look and its colours, and the shuffle deals the same ha
     assert.ok(looks[now.look] && palette(now.palette) && now.form !== now.behind);
     if (i) for (const key of ['form', 'behind', 'look', 'palette']) assert.notEqual(now[key], all[i - 1][key], `${key} comes twice in a row`);
   });
+  const long = draftRecipe(makeScore({bpm: 120, duration: 300, parts: [{name: 'Kick', notes: Array.from({length: 600}, (_, i) => [i / 2, 0.2, 36, 100])}, {name: 'Pad', notes: [[200, 90, 60, 50]]}]}), {shuffle: 1}).forms.map(f => f.at);
+  assert.ok([...long, 300].every((at, i, all) => !i || at - all[i - 1] <= 44), `a scene stays too long: ${long}`);
   // Eight bars of kick, eight of a lone pad, and the kick again from 32 seconds on.
   const beats = (from, to) => Array.from({length: (to - from) * 2}, (_, i) => [from + i / 2, 0.2, 36, 120]);
-  const drop = makeScore({bpm: 120, duration: 90, parts: [{name: 'Kick', notes: [...beats(0, 16), ...beats(32, 90)]}, {name: 'Pad', notes: [[16, 16, 60, 50]]}]});
+  const drop = makeScore({bpm: 120, duration: 70, parts: [{name: 'Kick', notes: [...beats(0, 16), ...beats(32, 70)]}, {name: 'Pad', notes: [[16, 16, 60, 50]]}]});
   assert.deepEqual(draftRecipe(drop, {shuffle: 1}).forms.slice(1).map(({at, over}) => [at, over]), [[16, undefined], [32, 0]], 'the picture cuts where the music drops');
 });
 

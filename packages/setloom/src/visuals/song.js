@@ -103,11 +103,17 @@
     const dealer = all => { let deck = [], last; return not => { if (!deck.some(x => x !== last && x !== not)) deck.push(...all.map(x => [chance(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x)); [last] = deck.splice(deck.findIndex(x => x !== last && x !== not), 1); return last; }; };
     const far = Object.keys(Loom.forms).filter(f => Loom.forms[f].far), form = dealer(Object.keys(Loom.forms)), behind = dealer([...Object.keys(Loom.scenes), ...far]), look = dealer(Object.keys(Loom.looks)), named = dealer(Object.keys(Loom.palettes).filter(p => Loom.palettes[p].ring));
     const scene = (at, over) => { const figure = form(); return {at, form: figure, behind: behind(figure), look: look(), palette: chance() < 0.35 ? `mix-${Math.floor(chance() * 1e4)}` : named(), ...over}; };
-    const chosen = [], count = Math.max(2, Math.min(12, Math.round(score.duration / 28)));
-    for (const change of Loom.changes(score).slice(1).sort((a, b) => b.size - a.size)) if (chosen.length < count - 1 && change.at > 10 && change.at < score.duration - 10 && chosen.every(c => Math.abs(c.at - change.at) > 12)) chosen.push(change);
+    const all = Loom.changes(score).slice(1), chosen = [], count = Math.max(2, Math.min(12, Math.round(score.duration / 28)));
+    for (const change of [...all].sort((a, b) => b.size - a.size)) if (chosen.length < count - 1 && change.at > 10 && change.at < score.duration - 10 && chosen.every(c => Math.abs(c.at - change.at) > 12)) chosen.push(change);
+    chosen.sort((a, b) => a.at - b.at);
+    // No scene stays longer than about forty seconds, so a long one is parted where most changes in it.
+    for (let i = 0; i <= chosen.length; i++) {
+      const from = i ? chosen[i - 1].at : 0, to = chosen[i]?.at ?? score.duration, [most] = to - from > 44 ? all.filter(c => c.at > from + 12 && c.at < to - 12).sort((a, b) => b.size - a.size) : [];
+      if (most) { chosen.splice(i, 0, most); i--; }
+    }
     // A drop is where the bar after the line is much fuller than the bar before it.
     const sound = Loom.createSound(score), bar = 240 / score.bpm, sum = from => { let all = 0; for (let k = 0; k < 16; k++) for (let p = 0; p < score.parts.length; p++) all += sound.measured(p, from + (k + 0.5) * bar / 16); return all; };
-    return [scene(0), ...chosen.sort((a, b) => a.at - b.at).map(({at}) => scene(at, sum(at) > 1.25 * sum(at - bar) && {over: 0}))];
+    return [scene(0), ...chosen.map(({at}) => scene(at, sum(at) > 1.25 * sum(at - bar) && {over: 0}))];
   }
 
   // A recipe to begin with, for `addSong`. It guesses who leads from the names of the parts and from what they play, and
