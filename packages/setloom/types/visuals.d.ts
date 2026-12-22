@@ -61,12 +61,23 @@ export function include(...files: string[]): void;
 export function changes(score: Score): { bar: number; at: number; enter: string[]; leave: string[]; size: number }[];
 /**
  * A first recipe for `addSong`, guessed from the parts and from where the music changes. With `shuffle` every scene gets
- * another figure, look and palette by chance, and the same number always gives the same ones.
+ * another figure, look and palette by chance, never two of one kin in a row, and the same number always gives the same ones.
  */
 export function draftRecipe(score: Score, options?: { shuffle?: number }): RecipeInput;
 
-export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
-export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'salon' | 'tree' | 'whale' | (string & {});
+export type LookName =
+  | 'cloth' | 'silk' | 'neon' | 'ink'
+  | 'block' | 'block-rays' | 'block-stripes'
+  | 'sketch' | 'sketch-lines' | 'sketch-dots'
+  | 'glass' | 'glass-scales' | 'glass-lattice'
+  | (string & {});
+export type FormName =
+  | 'city' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'salon' | 'tree'
+  | 'whale' | 'sperm-whale' | 'orca' | 'narwhal' | 'whale-leap' | 'whale-tail'
+  | 'coupe' | 'convertible' | 'bubble'
+  | 'flamingo' | 'crane' | 'peacock'
+  | 'hotel' | 'tower' | 'cinema'
+  | (string & {});
 export type BackdropName = 'mountains' | 'sea' | 'stars' | 'street' | 'city' | 'palms' | (string & {});
 /** `song` is what the recipe gives. `mix-<number>` is an invented palette, always the same one for the same number. */
 export type PaletteName =
@@ -282,6 +293,8 @@ export interface FormPath {
 }
 export interface Form {
   about: string;
+  /** The form it is another kind of, such as `whale` for `orca`. A shuffle deals relatives as one card. */
+  kin?: string;
   /** Width and height of the drawing above the ground, in its own units. */
   box: [width: number, height: number];
   /** The share of the frame it may take, across and above the horizon. */
@@ -315,14 +328,17 @@ export interface SceneSource {
   night?: number;
   /** It fills the whole frame and paints what lies below the horizon too. */
   floor?: boolean;
-  /** A GLSL function of its own for a look: `cut` for silk, `lit` for neon, `poster` for block, `ink`, and `print` for sketch. */
-  paint?: Partial<Record<'cut' | 'lit' | 'poster' | 'ink' | 'print', string>>;
+  /** How high above the horizon its water begins, for a look that lays the water itself, as glass does. */
+  shore?: number;
+  /** A GLSL function of its own for a look: `cut` for silk, `lit` for neon, `poster` for block, `ink`, `print` for sketch, and `leaded` for glass. */
+  paint?: Partial<Record<'cut' | 'lit' | 'poster' | 'ink' | 'print' | 'leaded', string>>;
   /** Uniforms of its own, by name. */
   numbers?(motion: Motion): Record<string, number | ArrayLike<number>>;
   far?(motion: Motion): FormPath[];
 }
 export const scenes: Record<string, SceneSource>;
-export const looks: Record<string, { about: string; label: string; detail: number; gl?: string; [key: string]: unknown }>;
+/** `kin` names the look that this one is another manner of. */
+export const looks: Record<string, { about: string; kin?: string; label: string; detail: number; gl?: string; [key: string]: unknown }>;
 export const palettes: Record<string, { about: string; [key: string]: unknown }>;
 export const recipes: Record<string, Recipe>;
 export const ingredients: Record<string, Record<string, unknown>>;
@@ -341,7 +357,7 @@ export function createLoom(canvas: HTMLCanvasElement, score: Score): {
   draw(seconds: number, width?: number, height?: number, extra?: Record<string, unknown>): void;
 };
 export function createFigureLayer(svg: SVGSVGElement): {
-  raster(look: object, poses: unknown[], width: number, height: number): HTMLCanvasElement | undefined;
+  raster(look: object, poses: unknown[], width: number, height: number, tone?: Tone, flow?: number): HTMLCanvasElement | undefined;
   /** What the WebGL picture has to know besides the outline. */
   numbers(look: object, frame: { poses: unknown[]; tone: Tone; flow?: number }): Record<string, number | number[]>;
   draw(look: object, frame: Record<string, unknown>): void;

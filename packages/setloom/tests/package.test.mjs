@@ -944,6 +944,9 @@ test('a shot frames the figure and the sun, travels while the scene lasts, and i
   assert.ok(last.frame.size > 3.9 && last.frame.x > 0.59);
   assert.deepEqual(first.sun.map(v => +v.toFixed(3)), [0.889, 0.44, 0.36]);
   assert.deepEqual(cast(scenes, 40).sun, at(40).sun, 'a scene without a shot has the sun in its usual place');
+  assert.deepEqual([20.4, 21.4].map(t => cast(scenes, t).like.form), [forms.piano, forms.whale], 'glass is cut in the units of the figure that a changing one is most like');
+  const [now, later, soon] = [20.4, 40, 60].map(t => figures.cast(scenes, t, at, 16 / 9)), again = figures.morph(figures.become(now, later, 16 / 9), soon, 0.1);
+  assert.equal(again.at(-1).like.form, forms.piano, 'also when someone picks another figure before it has finished');
 
   const room = fs.mkdtempSync(path.join(os.tmpdir(), 'setloom-shot-')), file = path.join(room, 'song.mjs');
   const check = shot => { fs.writeFileSync(file, `import {study} from ${JSON.stringify(pathToFileURL(path.join(DIST_DIR, 'esm', 'visuals.js')).href)};\nexport const {score, recipe} = study();\nrecipe.forms[1].shot = ${JSON.stringify(shot)};`); return spawnSync(process.execPath, [path.join(PKG_DIR, 'bin', 'catalog.mjs'), file, '--check'], {encoding: 'utf8'}).stdout; };
@@ -1168,7 +1171,7 @@ test('a song in several files runs in a page and in the catalogue', async () => 
 });
 
 test('a scene brings its look and its colours, and the shuffle deals the same hand twice', async () => {
-  const {draftRecipe, figures, looks, makeScore, palette, study, tone} = await import(path.join(DIST_DIR, 'esm', 'visuals.js'));
+  const {draftRecipe, figures, forms, looks, makeScore, palette, study, tone} = await import(path.join(DIST_DIR, 'esm', 'visuals.js'));
   const {score, recipe} = study(), song = {...recipe, look: 'silk', forms: [{at: 0, form: 'whale'}, {at: 20, form: 'coupe', look: 'neon', palette: 'prism', over: 0}, {at: 40, form: 'whale', palette: 'song', over: 4}]};
   assert.deepEqual([0, 19.9, 20, 60].map(t => figures.lookAt(song, t)), ['silk', 'silk', 'neon', 'neon'], 'a look stays until another scene brings one');
   assert.deepEqual([tone(song, 'song', 19.9), tone(song, 'song', 20), tone(song, 'song', 44)], [tone(recipe, 'song', 19.9), tone(recipe, 'prism', 20), tone(recipe, 'song', 44)], 'and so do the colours, at once after a cut');
@@ -1181,6 +1184,8 @@ test('a scene brings its look and its colours, and the shuffle deals the same ha
   for (const number of [0, 1, 2, 3, 4, 5]) draftRecipe(score, {shuffle: number}).forms.forEach((now, i, all) => {
     assert.ok(looks[now.look] && palette(now.palette) && now.form !== now.behind);
     if (i) for (const key of ['form', 'behind', 'look', 'palette']) assert.notEqual(now[key], all[i - 1][key], `${key} comes twice in a row`);
+    const kin = (of, name) => of[name].kin || name;
+    if (i) for (const [key, of] of [['form', forms], ['look', looks]]) assert.notEqual(kin(of, now[key]), kin(of, all[i - 1][key]), `two of one family follow each other as ${key}`);
   });
   const long = draftRecipe(makeScore({bpm: 120, duration: 300, parts: [{name: 'Kick', notes: Array.from({length: 600}, (_, i) => [i / 2, 0.2, 36, 100])}, {name: 'Pad', notes: [[200, 90, 60, 50]]}]}), {shuffle: 1}).forms.map(f => f.at);
   assert.ok([...long, 300].every((at, i, all) => !i || at - all[i - 1] <= 44), `a scene stays too long: ${long}`);

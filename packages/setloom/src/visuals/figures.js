@@ -29,7 +29,7 @@
     tyre: 'A tyre.', rim: 'A wheel rim.', spoke: 'A spoke.', ground: 'The line of the ground.', air: 'Wind, or ripples on water.',
     far: 'A distant shape in a backdrop.', farline: 'The outline of a distant shape, for glass.', lamp: 'A light on a distant shape.',
   };
-  const {pen, flatten, apply, plan, between, length, trace} = Loom.lines;
+  const {pen, flatten, apply, plan, between, length, trace, reach} = Loom.lines;
   // Every figure stands on the same horizon, whatever the shape of the screen.
   const HORIZON = 0.735;
   const SUN = -0.95;   // Where its light comes from, for lines that show it.
@@ -47,12 +47,15 @@
     const one = Math.min(fill[0] * width / box[0], fill[1] * HORIZON * height / box[1]), k = size * one;
     return [k, 0, 0, k * rise, x * width, HORIZON * height - ground * k * rise + middle * Math.max(0, k - one)];
   };
+  const undo = ([a, b, c, d, e, f]) => { const k = a * d - b * c; return [d / k, -b / k, -c / k, a / k, (c * f - d * e) / k, (b * e - a * f) / k]; };   // The way back from a transform.
   const times = ([a, b, c, d, e, f], [g, h, i, j, k, l]) => [a * g + c * h, b * g + d * h, a * i + c * j, b * i + d * j, a * k + c * l + e, b * k + d * l + f];
 
   // Line widths are given for a frame 720 high, and grow finer on a narrow one.
   const weight = (width, height) => Math.min(height / 720, width / 900);
 
-  // Outlines as a texture. `reading` maps a role to [colour, stroke width | 0 for fill, blend, nib] or a list of them.
+  // Outlines as a texture. `reading` maps a role to [colour, stroke width | 0 for fill, blend, nib] or a list of them, or is a function
+  // that gives such a list for a path. A colour may be a function too: it gets the canvas, clipped to the shape,
+  // the form, how large a pixel is and the box around the shape, all in the form's units, and fills it.
   function createRaster() {
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), shapes = new Map();
     const shape = d => {
@@ -60,7 +63,7 @@
       if (!shapes.has(d)) shapes.set(d, new Path2D(d));
       return shapes.get(d);
     };
-    return (poses, width, height, {reading, detail, glass}) => {
+    return (poses, width, height, {reading, detail, tubes: glass}) => {
       const w = 1600, h = Math.round(1600 * height / width);
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -69,15 +72,16 @@
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, w, h);
       ctx.lineCap = ctx.lineJoin = 'round';
-      for (const {form, paths, rise, frame} of poses) {
-        const base = matrix(form, w, h, rise, frame);
+      for (const {form, paths, rise, frame, like} of poses) {
+        const base = matrix(form, w, h, rise, frame), own = like ? matrix(like.form, w, h, 1, like.frame) : base;
         for (const p of paths) {
-          const read = (p.matte && reading[p.role + ' matte']) || (p.small && reading[p.role + ' small']) || reading[p.role], d = glass ? p.tube ?? p.d : p.d;
+          const read = typeof reading === 'function' ? reading(p) : (p.matte && reading[p.role + ' matte']) || (p.small && reading[p.role + ' small']) || reading[p.role], d = glass ? p.tube ?? p.d : p.d;
           if (!read || !d || p.tier > detail) continue;
           const m = p.m ? times(base, p.m) : base, scale = Math.hypot(m[0], m[1]) || 1e-6;
           ctx.setTransform(...m);
           for (const [color, gauge, mode = 'lighter', nib] of Array.isArray(read[0]) ? read : [read]) {
             const width = gauge * weight(w, h) / scale;
+            if (typeof color === 'function') { ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = p.o ?? 1; ctx.clip(shape(d)); ctx.setTransform(...own); color(ctx, (like || {form}).form, weight(w, h) / Math.hypot(own[0], own[1]), reach(apply(times(undo(own), m), flatten(d)))); ctx.restore(); continue; }
             ctx.globalCompositeOperation = mode;
             ctx.globalAlpha = (p.o ?? 1) * (p.drawn === undefined || nib ? 1 : p.drawn);
             ctx.fillStyle = ctx.strokeStyle = color;
@@ -177,8 +181,10 @@
   }
   const front = poses => poses.findLast(p => !p.far), behind = poses => poses.filter(p => p.far);
   const drawnAs = (p, glass) => glass ? p.tube ?? p.d : p.d;
-  // Volumes split and fuse freely. Lines would tangle, so each line becomes one line: the longest find partners,
+  // Volumes split and fuse, as long as the copies of a rich outline such as the tree's stay below this many corners, and the smaller
+  // ones then fade. Lines would tangle, so each line becomes one line: the longest find partners,
   // the rest are lifted off the paper and new ones are drawn.
+  const CORNERS = 24000;
   const GROUPS = {body: p => p.role === 'body', line: p => p.role === 'contour' && !p.fine, fine: p => p.role === 'contour' && p.fine};
   const groupOf = p => Object.keys(GROUPS).find(key => GROUPS[key](p));
   function become(from, to, aspect, glass) {
@@ -186,9 +192,9 @@
     if (!same) for (const [key, belongs] of Object.entries(GROUPS)) {
       const outlines = pose => pose.paths.filter(p => belongs(p) && drawnAs(p, glass)).map(p => apply(p.m ? times(frame(pose), p.m) : frame(pose), flatten(drawnAs(p, glass))).map(s => Object.assign(s, {o: p.o})));
       const before = outlines(a).flat(), after = outlines(b), flat = after.flat();
-      const longest = (list, count) => new Set([...list].sort((p, q) => length(q) - length(p)).slice(0, count)), few = key === 'body' ? Infinity : Math.min(before.length, flat.length);
-      const old = longest(before, few), young = longest(flat, few), chosen = flat.filter(s => young.has(s)), pairs = plan(before.filter(s => old.has(s)), chosen);
-      for (const s of before) if (!old.has(s)) lifted.push({d: trace(s), role: 'contour', fine: key === 'fine', tier: 1, o: s.o});
+      const longest = (list, count) => new Set([...list].sort((p, q) => length(q) - length(p)).slice(0, count)), most = key === 'body' ? Math.max(1, Math.floor(CORNERS / Math.max(1, ...[...before, ...flat].map(s => s.points.length)))) : Math.min(before.length, flat.length);
+      const old = longest(before, most), young = longest(flat, most), chosen = flat.filter(s => young.has(s)), pairs = plan(before.filter(s => old.has(s)), chosen);
+      for (const s of before) if (!old.has(s)) lifted.push({d: trace(s), role: key === 'body' ? 'body' : 'contour', fine: key === 'fine', tier: 1, o: s.o});
       parts[key] = after.map(subs => ({bends: subs.filter(s => young.has(s)).flatMap(s => pairs[chosen.indexOf(s)]), fresh: subs.filter(s => !young.has(s)).map(trace)}));
     }
     const leaving = a.paths.filter(p => !groupOf(p)), under = new Set(a.paths.slice(0, a.paths.findIndex(p => p.role === 'body')));
@@ -221,7 +227,7 @@
       }
     }
     if (away > 0.01) out.push(...lifted.map(p => ({...p, drawn: away})), ...leaving.filter(p => !under.has(p)).map(gone));
-    return [...back, {form: UNIT, paths: out, sun}];
+    return [...back, {form: UNIT, paths: out, sun, like: x < 0.5 ? a.like || a : b}];   // `like` is the figure whose units a colour that fills a shape by itself still counts in.
   }
 
   // The song's own order of scenes. `motionAt(t)` gives the motion at any time, so a change can aim for where it will end.

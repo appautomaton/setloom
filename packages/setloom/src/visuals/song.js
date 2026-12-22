@@ -99,9 +99,21 @@
   function shuffled(score, number) {
     let state = Math.imul(number + 1, 0x9E3779B1);
     const chance = () => { state = state + 0x6D2B79F5 | 0; let x = Math.imul(state ^ state >>> 15, 1 | state); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 2 ** 32; };
-    // Everything is dealt once before anything comes again.
-    const dealer = all => { let deck = [], last; return not => { if (!deck.some(x => x !== last && x !== not)) deck.push(...all.map(x => [chance(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x)); [last] = deck.splice(deck.findIndex(x => x !== last && x !== not), 1); return last; }; };
-    const far = Object.keys(Loom.forms).filter(f => Loom.forms[f].far), form = dealer(Object.keys(Loom.forms)), behind = dealer([...Object.keys(Loom.scenes), ...far]), look = dealer(Object.keys(Loom.looks)), named = dealer(Object.keys(Loom.palettes).filter(p => Loom.palettes[p].ring));
+    const mixed = all => all.map(x => [chance(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+    // Everything is dealt once before anything comes again. Relatives share one card and take turns on it, so a whale of any kind is as rare as a tree.
+    const dealer = (names, of = {}) => {
+      const kin = x => of[x]?.kin || x, families = new Map(), waiting = new Map();
+      for (const x of names) families.set(kin(x), [...(families.get(kin(x)) || []), x]);
+      let deck = [], last;
+      return not => {
+        const free = k => k !== last && k !== kin(not);
+        if (!deck.some(free)) deck.push(...mixed([...families.keys()]));
+        [last] = deck.splice(deck.findIndex(free), 1);
+        if (!waiting.get(last)?.length) waiting.set(last, mixed(families.get(last)));
+        return waiting.get(last).shift();
+      };
+    };
+    const far = Object.keys(Loom.forms).filter(f => Loom.forms[f].far), form = dealer(Object.keys(Loom.forms), Loom.forms), behind = dealer([...Object.keys(Loom.scenes), ...far], Loom.forms), look = dealer(Object.keys(Loom.looks), Loom.looks), named = dealer(Object.keys(Loom.palettes).filter(p => Loom.palettes[p].ring));
     let way = -1;
     const framing = figure => { const {shots = [{}]} = Loom.forms[figure], left = shots.map((_, i) => i).filter(i => i !== way || shots.length < 2); way = left[Math.floor(chance() * left.length)]; return shots[way]; };
     const scene = (at, over) => { const figure = form(); return {at, form: figure, behind: behind(figure), shot: framing(figure), look: look(), palette: chance() < 0.35 ? `mix-${Math.floor(chance() * 1e4)}` : named(), ...over}; };

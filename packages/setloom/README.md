@@ -55,7 +55,8 @@ You get a folder that opens from disk and also works on any web host:
 | `tracks/` | One MP3 for each stem, for the page to play alone. |
 | `song.js` | What the page knows about the song. **The recipe at the top is yours to change**: save it and reload. |
 
-With `--shuffle 7` every scene gets another figure, framing, look and palette by chance, and any other number deals again.
+With `--shuffle 7` every scene gets another figure, framing, look and palette by chance, never two of one family in a row,
+and any other number deals again.
 
 The first recipe is only a draft. It guesses who leads from the names and the notes of the parts, and puts a new scene
 where the music changes most. Look at the page at several moments, then choose what suits the song. The file lists its
@@ -77,7 +78,7 @@ recording. `--layout folio` gives it a light layout.
 ## In your own page
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.7
+npm install --save-exact @appautomaton/setloom@0.2.8
 ```
 
 ```js
@@ -123,9 +124,9 @@ the pictures.
 On a public site you can load a fixed version instead of copying it:
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/setloom.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/setloom.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.7/dist/browser/visuals.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/setloom.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/setloom.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.8/dist/browser/visuals.js"></script>
 ```
 
 ## What is in the package

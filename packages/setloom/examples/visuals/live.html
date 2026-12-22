@@ -27,7 +27,7 @@
 <div id="stage"></div>
 <div id="desk"></div>
 <script>
-  const {createStage, study, palettes, forms} = SetloomVisuals, {score, recipe} = globalThis.SONG || study();
+  const {createStage, study, palettes, forms, looks} = SetloomVisuals, {score, recipe} = globalThis.SONG || study();
   const stage = createStage(document.getElementById('stage'), score, recipe), desk = document.getElementById('desk');
   const add = (tag, attrs) => { const n = Object.assign(document.createElement(tag), attrs); desk.append(n); return n; };
 
@@ -58,7 +58,9 @@
   pick('palette', 'Palette', ['song', ...Object.keys(palettes)].map(k => [k, k]));
   add('button', {textContent: 'Mix', title: 'Invent a palette', onclick: () => { stage.set({palette: `mix-${Math.floor(Math.random() * 10000)}`}); tell(); }});
   const any = list => list[Math.floor(Math.random() * list.length)];
-  add('button', {textContent: 'Shuffle', title: 'Another figure, backdrop, shot, look and palette', onclick: () => { const form = any(stage.forms); stage.set({look: any(stage.looks.filter(k => k !== 'cloth')), form, shot: any(forms[form].shots || [{}]), behind: any(stage.distances), palette: any([...Object.keys(palettes).filter(k => palettes[k].ring), `mix-${Math.floor(Math.random() * 10000)}`])}); tell(); }});
+  // First a family, then one of it, and never the family that is on the stage.
+  const other = (names, of, now) => { const kin = name => of[name]?.kin || name, first = any([...new Set(names.map(kin))].filter(k => k !== kin(now))); return any(names.filter(name => kin(name) === first)); };
+  add('button', {textContent: 'Shuffle', title: 'Another figure, backdrop, shot, look and palette', onclick: () => { const now = stage.scene(), form = other(stage.forms, forms, now.form); stage.set({look: other(stage.looks.filter(k => k !== 'cloth'), looks, now.look), form, shot: any(forms[form].shots || [{}]), behind: any(stage.distances), palette: any([...Object.keys(palettes).filter(k => palettes[k].ring), `mix-${Math.floor(Math.random() * 10000)}`])}); tell(); }});
   const bar = add('input', {name: 'position', type: 'range', min: 0, max: score.duration, step: 0.01, ariaLabel: 'Position in seconds', oninput: () => clock.seek(Number(bar.value))});
   // The menus say what is on the stage, and the address bar brings it back.
   function tell() {

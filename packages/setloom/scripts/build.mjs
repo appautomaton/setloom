@@ -37,7 +37,7 @@ const TRANSPORT_EXPORTS = [
 const VISUALS = [
   'loom', 'color', 'lines', 'forms/_pen',
   'scenes/_scene', 'scenes/mountains', 'scenes/sea', 'scenes/stars', 'scenes/street',
-  'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/flamingo', 'forms/hotel',
+  'ingredients/silk', 'ingredients/strings', 'ingredients/figure-gl', 'forms/_people', 'forms/city', 'forms/coupe', 'forms/cars', 'forms/flamingo', 'forms/crane', 'forms/peacock', 'forms/hotel', 'forms/tower', 'forms/cinema',
   'forms/jellyfish', 'forms/palms', 'forms/piano', 'forms/rooms', 'forms/salon', 'forms/tree', 'forms/whale',
   'figures', 'materials', 'stage', 'palettes', 'score', 'song',
 ];

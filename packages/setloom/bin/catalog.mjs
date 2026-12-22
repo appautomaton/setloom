@@ -31,6 +31,7 @@ function framing({size = 1, x = 0.5, sun = {}, ...other}, say) {
 function check(songs) {
   const wrong = [], say = (where, what) => wrong.push(`${where}: ${what}`), oneOf = names => `There are: ${names.join(', ')}`;
   for (const [kind, of] of Object.entries({form: forms, scene: scenes, look: looks, palette: palettes})) for (const [k, v] of Object.entries(of)) if (!v.about) say(`${kind} ${k}`, 'has no `about` line');
+  for (const [kind, of] of Object.entries({form: forms, look: looks})) for (const [k, {kin}] of Object.entries(of)) if (kin && (!of[kin] || of[kin].kin)) say(`${kind} ${k}`, `is kin to "${kin}", and that has to be the name of the first of its family. ${oneOf(Object.keys(of).filter(n => !of[n].kin))}`);
 
   for (const [k, {shots = []}] of Object.entries(forms)) for (const shot of shots) framing(shot, what => say(`form ${k}`, what));
 
@@ -127,7 +128,9 @@ else {
   for (const [kind, pieces] of Object.entries(catalog())) {
     console.log(`\n${kind.toUpperCase()}`);
     const wide = Math.max(...Object.keys(pieces).map(k => k.length));
-    for (const [name, about] of Object.entries(pieces)) console.log(`  ${name.padEnd(wide)}  ${about}`);
+    // Relatives stand below the first of their family, set in a little.
+    const of = {form: forms, look: looks}[kind] || {}, kin = name => of[name]?.kin;
+    for (const first of Object.keys(pieces).filter(name => !kin(name))) for (const name of [first, ...Object.keys(pieces).filter(name => kin(name) === first)]) console.log(`  ${(kin(name) ? '  ' + name : name).padEnd(wide + 2)}  ${pieces[name]}`);
   }
   const page = name => pathToFileURL(fileURLToPath(new URL(`../examples/visuals/${name}`, import.meta.url)));
   console.log(`\nLook at a combination, in a browser from disk:\n  ${page('live.html')}?look=sketch&form=whale&behind=city&palette=tropic\n  ${page('sheet.html')}?forms=whale:city,coupe::2&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2`);

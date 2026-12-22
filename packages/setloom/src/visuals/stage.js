@@ -59,7 +59,7 @@
     }
 
     const motionAt = t => Loom.motion(sound, recipe, t, shape);
-    const glass = () => !!Loom.materials[look]?.glass;
+    const glass = () => !!Loom.materials[look]?.tubes;
     const live = (t, aspect) => picked ? Loom.figures.pose(picked, motionAt(t)) : Loom.figures.cast(recipe.forms, t, motionAt, aspect, glass());
     // The figure on screen turns into the next one from wherever it is, so quick picks never jump, and it works while paused.
     function posesAt(t, aspect) {
@@ -120,7 +120,7 @@
       const w = Math.round(width * ratio), h = Math.round(height * ratio), tone = toneAt(t), material = Loom.materials[look];
       if (material) {
         const poses = posesAt(t, w / h), {flow} = motionAt(t);
-        if (material.gl) loom.draw(t, w, h, {tone, figure: figures.raster(material, poses, w, h), ...figures.numbers(material, {poses, tone, flow})});
+        if (material.gl) loom.draw(t, w, h, {tone, figure: figures.raster(material, poses, w, h, tone, flow), ...figures.numbers(material, {poses, tone, flow})});
         figures.draw(material, {poses, width, height, tone, flow});
       } else {
         loom.draw(t, w, h, {tone, uFocus: focus, uFocusAt: focusAt});
