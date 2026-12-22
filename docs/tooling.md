@@ -59,6 +59,17 @@ time (`probe_surge_patch`), distinguishes `bypass_time_fx` from `bypass_all_fx`
 gap-segmented MIDI with block-rate parameter automation and 14-bit pitch bend
 (`render_surge_window`, `render_surge_segments`).
 
+`setloom.surge_patch.SurgePatch` writes your own `.fxp` presets with modulation. Set
+oscillators, filters and envelopes by host name with `from_params`, route velocity,
+envelopes, LFOs, the wheel or expression with `modulate`, draw a one-shot curve such as a
+kick's pitch fall with `draw_lfo`, then `save`. Saving loads the file back into Surge and
+raises if an edit did not survive.
+
+`setloom.midi.read_parts` reads any `.mid` file into named parts, each with its notes in
+seconds, its controllers and bend, and the text or lyric written at a note.
+`setloom.midi_check.check_midi_drives_sound` plays a part three times: as written, with the
+notes removed, and with the notes moved up. It raises when the sound ignores either edit.
+
 For spatial convolution,
 `setloom.audio.load_impulse_response` and `convolve_stereo_ir` decode and
 RMS-normalize WAV, AIFF, FLAC, or Logic Space Designer `.SDIR` impulse responses.
