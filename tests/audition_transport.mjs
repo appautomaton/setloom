@@ -352,64 +352,54 @@ test('bindKeyboard keeps single-key shortcuts active when a button has focus', (
   transport.destroy();
 });
 
-test('edition buttons survive playback frames and switch in place while playing', async () => {
+test('the Booth switches versions in place while playing and brings the full mix back after a solo', async () => {
   const {transport, media, context, raf} = setup();
-  const elements = new Map();
+  const elements = new Map(), paint = new Proxy({}, {get: () => () => {}, set: () => true});
   const element = () => ({
-    children: [], dataset: {}, handlers: {},
-    append(...children) { this.children.push(...children); },
-    classList: {toggle() {}}, style: {setProperty() {}},
-    appendChild(child) { this.children.push(child); },
-    replaceChildren(...children) { this.children = children; },
-    setAttribute(name, value) { this[name] = value; },
-    toggleAttribute() {},
-    addEventListener(name, fn) { this.handlers[name] = fn; },
-    click() { if (!this.disabled) this.handlers.click(); },
+    children: [], dataset: {}, style: {setProperty() {}}, clientWidth: 900, offsetWidth: 60, hidden: false,
+    classList: {toggle() {}}, append(...kids) { this.children.push(...kids); }, replaceChildren(...kids) { this.children = kids; }, remove() {}, querySelector: () => element(),
+    setAttribute(name, value) { this[name] = value; }, addEventListener() {}, querySelectorAll() { return this.children; },
+    getBoundingClientRect: () => ({left: 0, width: 900, height: 90}), getContext: () => paint,
   });
-  const byId = id => {
-    if (!elements.has(id)) elements.set(id, element());
-    return elements.get(id);
-  };
-  context.document = {
-    getElementById: byId, createElement: element, createTextNode: text => text,
-    querySelectorAll: () => [], addEventListener() {},
-  };
+  const byId = id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
+  context.document = {getElementById: byId, createElement: element, createElementNS: element, querySelectorAll: () => [], addEventListener() {}};
+  context.ResizeObserver = class { observe() {} };
+  context.performance ??= performance;
   context.SetloomAudition.Transport = class { constructor() { return transport; } };
   byId('setloom-audition-data').textContent = JSON.stringify({
     session: {options: [...transport.options.values()]},
-    presentation: {passages: [
-      {name: 'Call', start: 6, end: 8}, {name: 'Answer', start: 11, end: 13},
-    ], editions: [
-      {id: 'a', label: 'Synth', mixOption: 'one'},
-      {id: 'b', label: 'Reference', mixOption: 'two'},
-    ]},
+    presentation: {
+      passages: [{name: 'Call', start: 6, end: 8}, {name: 'Answer', start: 11, end: 13}],
+      editions: [{id: 'a', label: 'Reference', mixOption: 'one'}, {id: 'b', label: 'Replay', mixOption: 'two'}],
+      parts: [{id: 'lead', name: 'Lead', options: {a: null, b: 'excerpt'}}],
+    },
   });
   vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
-  assert.equal(byId('chapter').hidden, true);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
   await transport.play();
-  const buttons = byId('editions');
-  const [synth, reference] = buttons.children;
-  // A normal press spans multiple frames. The release must hit the same button.
   media[0].currentTime = 7.25;
-  for (const [id, frame] of [...raf]) {
-    raf.delete(id);
-    frame();
-  }
-  assert.equal(buttons.children[1], reference);
-  assert.equal(byId('chapter').textContent, 'Call');
-  for (const [button, option] of [[reference, 'two'], [synth, 'one']]) {
-    button.click();
-    await new Promise(resolve => setImmediate(resolve));
+  for (const [id, frame] of [...raf]) { raf.delete(id); frame(performance.now()); }
+  assert.equal(byId('now-name').textContent, 'Call');
+  const [reference, replay] = byId('editions').children, lead = byId('names').children[0].children.at(-1);
+  for (const [button, option] of [[replay, 'two'], [reference, 'one'], [replay, 'two']]) {
+    button.onclick(); await settle();
     assert.equal(transport.state().option, option);
     assert.equal(transport.state().playing, true);
     assert.equal(transport.now(), 7.25);
     assert.equal(button['aria-pressed'], 'true');
-    assert.equal(buttons.children[0], synth);
-    assert.equal(buttons.children[1], reference);
   }
-  transport.seek(9);
-  assert.equal(byId('chapter').hidden, true);
-  assert.equal(byId('chapter').textContent, '');
+  // Only the replay has the lead alone. From the reference it is played there, and the full mix comes back on the reference.
+  reference.onclick(); await settle();
+  lead.onclick(); await settle();
+  assert.equal(transport.state().option, 'excerpt');
+  assert.equal(byId('now-name').textContent, 'Lead');
+  assert.match(byId('now-text').textContent, /Reference has no recording of it alone/);
+  assert.equal(reference.disabled, true);
+  lead.onclick(); await settle();
+  assert.equal(transport.state().option, 'one');
+  replay.onclick(); await settle();
+  byId('loop').onclick();   // Without a tempo the loop is the passage, here the last one before this moment.
+  assert.deepEqual({...transport.state().loop}, {start: 11, end: 13});
   transport.destroy();
 });
 
@@ -465,66 +455,6 @@ test('bindKeyboard routes pin, zoom, blind, rate, theme and escape hooks', () =>
     listeners.get('keydown')({code, key, preventDefault() {}});
   }
   assert.deepEqual(hits, ['pin', 'zoom', 'blind', 'rate', 'theme', 'esc']);
-  transport.destroy();
-});
-
-test('blind mode masks edition labels, status text, and stem console until Reveal', async () => {
-  const {transport, context} = setup();
-  const elements = new Map();
-  const element = () => ({
-    children: [], dataset: {}, handlers: {}, hidden: false,
-    append(...children) { this.children.push(...children); },
-    classList: {toggle() {}, add() {}, remove() {}},
-    style: {setProperty() {}, removeProperty() {}},
-    appendChild(child) { this.children.push(child); },
-    replaceChildren(...children) { this.children = children; },
-    setAttribute(name, value) { this[name] = value; },
-    toggleAttribute() {},
-    addEventListener(name, fn) { this.handlers[name] = fn; },
-    click() { if (!this.disabled && this.handlers.click) this.handlers.click(); },
-  });
-  const byId = id => {
-    if (!elements.has(id)) elements.set(id, element());
-    return elements.get(id);
-  };
-  const docRoot = element();
-  context.document = {
-    documentElement: docRoot,
-    getElementById: byId, createElement: element,
-    createTextNode: text => ({nodeValue: text}),
-    querySelectorAll: () => [], addEventListener() {},
-  };
-  context.SetloomAudition.Transport = class { constructor() { return transport; } };
-  byId('setloom-audition-data').textContent = JSON.stringify({
-    session: {options: [...transport.options.values()]},
-    presentation: {
-      editions: [
-        {id: 'ref', label: 'Reference', mixOption: 'one'},
-        {id: 'rep', label: 'Replay', mixOption: 'two'},
-      ],
-      parts: [
-        {id: 'lead', name: 'Lead', options: {ref: null, rep: 'excerpt'}},
-      ],
-    },
-  });
-  vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
-  assert.equal(docRoot['data-edition-slot'], '0');
-  assert.equal(docRoot['data-blind'], 'false');
-  assert.match(byId('status').textContent, /One/);
-
-  byId('blind-btn').click();
-  assert.equal(docRoot['data-blind'], 'true');
-  assert.equal(byId('blind-btn').textContent, 'Reveal');
-  assert.match(byId('status').textContent, /Deck [AB]/);
-  assert.doesNotMatch(byId('status').textContent, /Reference|Replay|One|Two/);
-  assert.equal(byId('stems-console').hidden, true);
-  assert.equal(byId('blind-console-shield').hidden, false);
-
-  byId('blind-btn').click();
-  assert.equal(docRoot['data-blind'], 'false');
-  assert.equal(byId('blind-btn').textContent, 'Blind');
-  assert.equal(byId('stems-console').hidden, false);
-  assert.equal(byId('blind-console-shield').hidden, true);
   transport.destroy();
 });
 

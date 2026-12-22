@@ -4,7 +4,7 @@
 Commands: ``play`` (audition audio), ``inspect``
 (waveform/spectrum/spectrogram plots), ``transcribe`` (audio-to-MIDI notes),
 ``separate`` (reference estimates), ``voicebox`` (speech-driven vocals),
-and ``audition`` (offline HTML listening room assembly).
+and ``audition`` (Setloom Booth, the local page for reviewing a song).
 Musical composition lives in per-track code.
 """
 
@@ -560,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audition = sub.add_parser(
         "audition",
-        help="cut short compressed listening clips or build and verify offline listening rooms",
+        help="build and verify a Setloom Booth for reviewing a song, or cut short listening clips",
     )
     aud_sub = p_audition.add_subparsers(dest="audition_command", required=True)
     clip = aud_sub.add_parser("clip", help="export a short MP3 or M4A listening window")

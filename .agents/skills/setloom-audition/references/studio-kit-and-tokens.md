@@ -1,34 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-# Studio schema, design tokens and custom widgets
+# Studio schema and custom widgets
 
 ## Choose the right surface
 
-1. **Declarative studio compiler (`build_studio_page` / `setloom audition build`)**:
-   Supply `EditionSpec`, `PartSpec` (with optional `group` & `color`), `PassageSpec`
-   (with optional `section`), and song-owned styling (`preset`, `tokens`, `extra_css`,
-   `visual_shader`, `visual_fps=24`, `visual_enabled`, `default_waveform_mode="mono"`,
-   `extra_script`, either in Python or `<song>/audition/studio.json`). Supports native
-   synchronized word-clock `lyrics`, `estimates_href` / `estimates_label`, paused
-   `initial_seek_s`, optional `artwork`, dual-polarity dark/light toggling, passage zoom
-   (`Z`), timestamped Markdown feedback pins (`N`), blind A/B (`B`), `0.75×` slow
-   inspection (`R`), and a mobile bottom thumb dock. Computes cached 3-band chromatograms,
-   MIDI velocity capsules, size-guarded Base64 inline exports (`<= 64 KB`), and
-   compatibility redirects. Preview rooms prioritize storage efficiency (VBR MP3 or VBR
-   AAC via `encode_preview` / `encode_mp3_preview` / `encode_aac_preview`, automatically
-   omitting lossless audio downloads and per-stem download buttons), default to uncluttered
-   monochrome waveforms with an optional 3-band spectral toggle, include a 24fps
-   audio-reactive WebGL stage (`mountWebGLStage`) that sleeps at 0fps when paused or
-   scrolled offscreen, and render viewport-culled matte canvases for smooth scrolling.
-   Keep `grid_origin_s` (bar-1 beat-0 grid alignment) distinct from `midi_offset_s`
-   (`0.0` when `.mid` files already start at session `0.0s`; set only when `.mid` starts
-   on musical beat zero).
-2. **Low-level token-themed studio room (`build_page` without custom HTML)**:
-   Supply `Session` + `styles` (CSS `:root` design tokens) + optional `presentation`
-   keys. Unused panels stay hidden automatically:
-   - Minimal `presentation={}`: clean header, transport bar, and flat view buttons.
-   - Full study: edition × solo matrix, HiDPI waveform scrubber, passage loop pills,
-     collapsible MIDI piano-roll inspector, and Blob-backed `.mid`/`.json` downloads.
+1. **The Booth (`build_studio_page` / `setloom audition build`)**:
+   Supply `EditionSpec`, `PartSpec` (with `group`) and `PassageSpec` (with `section` and
+   `focus`), in Python or in `<song>/audition/studio.json`. One edition opens one deck, two
+   open the A/B table. `bpm` and `grid_origin_s` (bar 1, beat 1) draw the beat grid and set
+   the loop lengths. Keep `grid_origin_s` distinct from `midi_offset_s`, which stays `0.0`
+   when `.mid` files already start at session `0.0s`. It also takes word-clock `lyrics`,
+   `estimates_href`, a paused `initial_seek_s` and `downloads`.
+   The page draws both mixes at one scale in three bands (`presentation["bands"]`: blue
+   below 200 Hz, orange to 2 kHz, white above). Keys: `Space` plays, `A` moves the
+   crossfader, `1–9` press the passage pads, `L` loops, `Z` zooms, `R` slows down, and `Esc`
+   brings the full mix back. MIDI and JSON exports up to 64 KB are embedded, and lossless
+   downloads are left out.
+   `preset`, `tokens`, `artwork`, `visual_shader`, `visual_fps` and `default_waveform_mode`
+   are still accepted for older songs and for custom templates. They do not change the
+   Booth.
+2. **Low-level page (`build_page` without custom HTML)**:
+   Supply `Session` and optional `presentation` keys. Without `editions`, every option of
+   the session becomes a version. What has no data stays hidden.
 3. **Bespoke layout (`audition/index.html.in` + custom CSS/JS)**:
    Use when a release or study warrants a custom spatial visualization (such as a
    multi-lane arrangement polygon map). Mount `SetloomAudition` primitives instead
@@ -102,17 +95,13 @@ presentation = {
 
 When a track has no stem solo audio (full mix + MIDI inspection only), set
 `"options": {}` and `"spectral": midi_lane_summary(notes, duration_s=..., kind=...)`
-on each entry in `parts`; the spectral console still renders register-colored
-activity lanes with live playback progress and opens the corresponding MIDI lane on click.
+on each entry in `parts`. Their pads still light up with the notes, but cannot be played alone.
 
-For **pure full-mix A/B/C version comparisons without stems**, omit `parts` and pass
-`"spectral": spectral_lane_summary(version_m4a)` on each item in `editions` (along
-with optional `"note"`). The console automatically stacks each version as its own
-spectral lane on the shared playhead, supporting `1–9` and `A` instant A/B flipping.
+To compare full mixes only, omit `parts`. `A` goes from one version to the next.
 
-## Design tokens (`styles` parameter)
+## Design tokens for custom templates (`styles` parameter)
 
-Override `:root` tokens to match the song's sonic material and polarity. Ensure
+These tokens colour the Canvas primitives below. The Booth does not read them. Ensure
 WCAG-legible contrast between `--audition-paper`/`--audition-surface` and
 `--audition-ink`/`--audition-muted`, and pass resolved hex/`rgba()` values so
 Canvas 2D primitives (`mountStemConsole`, `mountWaveform`, `mountPianoRoll`) render

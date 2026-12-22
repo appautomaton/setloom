@@ -6,7 +6,7 @@ A picture has four choices: a **form** (what is drawn), a backdrop **behind** it
 **palette**. Every form works in every look and every palette, and everything that moves is driven by the song's own
 notes and levels. A **recipe** says which of them comes when, and which parts of the song lead.
 
-The shortest way to a first picture is the [`page` command](../README.md#make-a-page-for-a-song). It writes a `song.js`
+A page that plays a song with its picture is a **Setloom Film**. The shortest way to a first one is the [`page` command](../README.md#make-a-page-for-a-song). It writes a `song.js`
 with a drafted recipe, and the rest of this guide is about making that recipe right.
 
 ## Find a piece

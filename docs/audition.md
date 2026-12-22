@@ -1,6 +1,17 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
-# Local HTML auditions
+# Setloom Booth and local auditions
+
+**Setloom Booth** is the page we review songs on, a DJ table in the browser.
+**Setloom Film** is the page that publishes one, and the
+[npm package](../packages/setloom/README.md) makes it. This document covers the
+Booth and the audition tools below it.
+
+`build_studio_page` makes a Booth. One edition opens one deck, for a song of our
+own. A Reference and a Replay open two decks in step with a crossfader, for a
+reconstruction. A part can be compared only when both editions list a recording of
+it alone in `PartSpec.stems`. The
+[audition skill](../.agents/skills/setloom-audition/SKILL.md) has the rules.
 
 `setloom.audition` compiles a directly openable `index.html` with inlined CSS, classic JavaScript and display projections while keeping compressed preview audio in relative child paths. Listening requires no server, Python runtime or network access.
 
@@ -14,8 +25,7 @@ scripts and require no Node installation.
 offer a wide dark stage (Aperture) and a light split layout (Folio).
 The [example](../packages/setloom/examples/score-plate/) maps the same score
 to both. Its `--page` build inlines classic scripts and CSS for the verifier.
-These layouts are optional browser views. Studio's reconstruction presets
-and Reference/Replay workflow remain available independently.
+These layouts are optional browser views and independent of the Booth.
 
 The [visuals guide](../packages/setloom/guides/visuals.md) covers the
 full-screen pictures that follow a song's notes, with forms, looks and palettes
@@ -98,7 +108,7 @@ Custom templates passed to `build_page(root, session, template=..., styles=..., 
 A custom listening page can include these optional classic scripts independently.
 Read them with `importlib.resources.files("setloom.audition").joinpath(name).read_text()`
 and put them before the caller in the `script` argument to `build_page`. The
-standard room does not load them automatically.
+Booth does not load them automatically.
 
 - [`indexed_mp3.js`](../src/setloom/audition/indexed_mp3.js) provides
   `makePlayer(media, session, indices)`. It extends the standard transport to

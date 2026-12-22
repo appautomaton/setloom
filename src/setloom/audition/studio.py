@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Declarative Edition × Stem × Passage × MIDI studio compiler.
+"""Setloom Booth: the declarative Edition × Stem × Passage × MIDI compiler.
 
 Compiles a concise track-owned studio specification (Python dataclasses or a
 JSON/dict spec) into ``Session``, projected 3-band chromatograms, MIDI velocity
@@ -10,6 +10,7 @@ remain strictly owned by each track.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import html
 import json
@@ -21,16 +22,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import numpy as np
+
 from setloom.audio import cache_dir
 
 from .page import AudioOption, Session, build_page, local_file, probe_duration
 from .projections import (
+    band_peaks,
     midi_lane_summary,
     midi_notes_projection,
     spectral_lane_summary,
 )
 
 MAX_INLINE_EXPORT_BYTES = 65_536
+BAND_RATE = 150
 LOSSLESS_AUDIO_SUFFIXES = frozenset({".flac", ".wav", ".aif", ".aiff", ".alac", ".caf"})
 
 STUDIO_PRESETS: dict[str, dict[str, Any]] = {
@@ -267,7 +272,7 @@ STUDIO_PRESETS: dict[str, dict[str, Any]] = {
 
 @dataclass(frozen=True)
 class EditionSpec:
-    """One full-mix version in an audition room."""
+    """One full-mix version of the song. One opens a single deck, two open the A/B table."""
 
     id: str
     label: str
@@ -311,7 +316,7 @@ class PassageSpec:
     section: str | None = None
 
 
-def write_redirect_page(target: Path, *, href: str = "../index.html", title: str = "Listening Room") -> Path:
+def write_redirect_page(target: Path, *, href: str = "../index.html", title: str = "Setloom Booth") -> Path:
     """Write a clean local HTML redirect preserving legacy nested entry paths."""
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -576,6 +581,20 @@ def build_studio_page(
             ed_entry["spectral"] = _cached_spectral(mix_file, stem_points)
         editions_ui.append(ed_entry)
 
+    # The two decks are drawn at one scale, so a louder band in one of them also looks larger.
+    peaks = {
+        e.option_id or f"{e.id}:full": band_peaks(local_file(root_path, e.mix_path), rate=BAND_RATE)
+        * e.gain
+        for e in editions_list
+    }
+    scale = np.max([np.percentile(p, 99.5, axis=0) for p in peaks.values()], axis=0)
+    bands = {
+        option: base64.b64encode(
+            np.round(255 * np.clip(p / np.maximum(scale, 1e-6), 0, 1)).astype(np.uint8).tobytes()
+        ).decode("ascii")
+        for option, p in peaks.items()
+    }
+
     default_opt_id = next(e["mixOption"] for e in editions_ui if e["id"] == primary_ed_id)
 
     parts_ui: list[dict] = []
@@ -674,6 +693,7 @@ def build_studio_page(
     presentation: dict[str, Any] = {
         "duration_seconds": resolved_duration,
         "spectralWaveforms": spec_waveforms,
+        "bands": {"rate": BAND_RATE, "peaks": bands},
         "editions": editions_ui,
         "defaultTheme": resolved_theme,
         "visualFps": max(1, min(60, int(visual_fps))),
@@ -730,7 +750,7 @@ def build_studio_page(
         target = root_path / rel_redirect
         depth = len(Path(rel_redirect).parts) - 1
         back_href = "../" * depth + "index.html" if depth > 0 else "index.html"
-        write_redirect_page(target, href=back_href, title=f"{title} — Listening Room")
+        write_redirect_page(target, href=back_href, title=f"{title} · Setloom Booth")
 
     return build_page(
         root_path,

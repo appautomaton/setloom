@@ -11,6 +11,7 @@ from typing import Any
 
 import mido
 import numpy as np
+from scipy.signal import butter, sosfiltfilt
 
 
 def _decode_mono(path: str | Path, decode_rate: int) -> np.ndarray:
@@ -127,6 +128,27 @@ def spectral_lane_summary(
         bins.append([amp_i, low_i, high_i])
 
     return {"bins": bins, "register": dominant}
+
+
+def band_peaks(path: str | Path, *, rate: int = 150, decode_rate: int = 24000) -> np.ndarray:
+    """Return the peak of the low, middle and high band, ``rate`` times a second, as ``(n, 3)``.
+
+    The bands cross over at 200 Hz and 2 kHz. The levels are linear and not normalized, so two
+    recordings measured this way can be drawn at one scale.
+    """
+    if rate < 1 or decode_rate % rate:
+        raise ValueError("decode_rate must be a multiple of rate")
+    samples = _decode_mono(path, decode_rate)
+    if samples.size == 0:
+        return np.zeros((1, 3), dtype=np.float32)
+    low = sosfiltfilt(butter(2, 200, fs=decode_rate, output="sos"), samples)
+    high = sosfiltfilt(butter(2, 2000, "high", fs=decode_rate, output="sos"), samples)
+    bands = np.stack([low, samples - low - high, high])
+    step = decode_rate // rate
+    count = -(-samples.size // step)
+    padded = np.zeros((3, count * step), dtype=np.float32)
+    padded[:, : samples.size] = np.abs(bands)
+    return padded.reshape(3, count, step).max(axis=2).T
 
 
 def midi_lane_summary(

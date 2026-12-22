@@ -65,7 +65,7 @@ def test_safe_data_and_paths_preserve_actual_filenames(root):
     )
     assert payload(page)["presentation"]["question"] == title
     assert payload(page)["session"]["options"][0]["path"] == "audio/L%27%C3%A9t%C3%A9%20%231.wav"
-    assert "<title>A &lt;/script&gt; &amp; an &lt;opening&gt;</title>" in page.read_text()
+    assert "<title>A &lt;/script&gt; &amp; an &lt;opening&gt; · Setloom Booth</title>" in page.read_text()
 
 
 @pytest.mark.parametrize("path", ["../outside.wav", "/absolute.wav", "audio/missing.wav"])

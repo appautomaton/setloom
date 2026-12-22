@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -625,6 +627,29 @@ def test_vbr_preview_encoding_shrinks_silent_stems_and_reuses_fingerprint(tmp_pa
     mtime_before = vbr_mp3.stat().st_mtime_ns
     encode_mp3_preview(src, vbr_mp3)
     assert vbr_mp3.stat().st_mtime_ns == mtime_before
+
+
+def test_deck_waveforms_separate_the_bands_and_share_one_scale(tmp_path):
+    for name, amplitude in (("loud", 0.4), ("quiet", 0.2)):
+        low = _sine_stereo(amplitude, 60.0, 1.0)
+        high = _sine_stereo(amplitude, 6000.0, 1.0)
+        sf.write(tmp_path / f"{name}.wav", np.concatenate([low, high]), 44_100)
+    page = build_studio_page(
+        tmp_path,
+        title="Decks",
+        editions=[EditionSpec("a", "Loud", "loud.wav"), EditionSpec("b", "Quiet", "quiet.wav")],
+    )
+    payload = page.read_text().split('type="application/json">')[1].split("</script>")[0]
+    bands = json.loads(payload)["presentation"]["bands"]
+    loud, quiet = (
+        np.frombuffer(base64.b64decode(bands["peaks"][f"{key}:full"]), np.uint8).reshape(-1, 3)
+        for key in "ab"
+    )
+    assert len(loud) == 2 * bands["rate"]
+    first, second = loud[20:130].mean(axis=0), loud[170:280].mean(axis=0)
+    assert first[0] > 230 and first[2] < 20
+    assert second[2] > 230 and second[0] < 20
+    assert quiet[20:130, 0].mean() == pytest.approx(first[0] / 2, abs=4)
 
 
 def test_studio_modularity_extra_css_shader_script_and_fps(tmp_path: Path) -> None:

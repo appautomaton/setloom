@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const here = path => fileURLToPath(new URL(path, import.meta.url)), {version} = JSON.parse(readFileSync(here('../package.json'), 'utf8'));
 const HELP = `@appautomaton/setloom ${version}
 
-Make a page for a song
+Make a page for a song. With a picture it is a Setloom Film.
   page MIX --midi FILE_OR_FOLDER --out FOLDER    plays the song and draws a picture that moves with its notes
   page MIX --stems FOLDER --out FOLDER           the same from the recordings of its parts, alone or along with --midi
   page MIX --out FOLDER                          only the mix: a listening page with a quiet abstract stage

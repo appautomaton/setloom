@@ -1,182 +1,51 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!doctype html>
-<html lang="en" data-edition-slot="0">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{{TITLE}}</title><!-- AUDITION_STYLE --></head>
-<body><main id="room" class="room" data-edition-slot="0">
-  <header class="masthead">
-    <div class="masthead-left">
-      <div id="artwork-wrap" class="artwork-wrap" hidden><img id="artwork" class="artwork-img" alt=""></div>
-      <div class="masthead-primary">
-        <p id="eyebrow" class="eyebrow">SETLOOM / LISTENING ROOM</p>
-        <h1>{{TITLE}}</h1>
-        <p id="subtitle" class="subtitle" hidden></p>
-      </div>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{{TITLE}} · Setloom Booth</title><!-- AUDITION_STYLE --></head>
+<body>
+<main id="table">
+  <section id="screen" aria-label="Waveforms">
+    <header>
+      <div id="song"><h1>{{TITLE}}</h1><p id="about"></p></div>
+      <div id="clock"><span id="time">0:00</span><span id="count"><span id="bar"></span><span id="beats" aria-hidden="true"><i></i><i></i><i></i><i></i></span></span></div>
+      <div id="now"><div><h2 id="now-name"></h2><button id="all" type="button" hidden>Full mix <kbd>Esc</kbd></button></div><p id="now-text"></p></div>
+    </header>
+    <div id="map">
+      <div id="labels"></div>
+      <canvas id="wave" tabindex="0" role="slider" aria-label="Position in the song" aria-valuemin="0"></canvas>
+      <i id="played"></i><i id="spot"></i><span id="tip" hidden></span>
     </div>
-    <aside id="masthead-specs" class="masthead-specs">
-      <div class="masthead-tools">
-        <a id="estimates-link" class="ghost-link" target="_blank" rel="noopener" hidden></a>
-        <button id="theme-btn" class="ghost-link" type="button" title="Toggle dark / light mode (Key: T)" aria-label="Toggle color theme">Light</button>
-      </div>
-      <ul id="meta" class="meta-strip" hidden></ul>
-      <div id="brief" class="brief-ledger" hidden>
-        <p id="verdict" class="verdict" hidden></p>
-        <p id="question" class="question" hidden></p>
-      </div>
-    </aside>
-  </header>
-
-  <div id="visual-stage" class="visual-stage" hidden aria-label="Audio-reactive visual stage">
-    <canvas id="webgl-stage" class="webgl-stage-canvas"></canvas>
-    <div id="stage-caption" class="stage-caption" aria-hidden="true"></div>
-    <button id="stage-toggle-btn" class="stage-toggle-btn" type="button" title="Expand or collapse visual stage">Expand</button>
-  </div>
-
-  <section id="transport-deck" class="transport-deck" aria-label="Playback controls">
-    <div class="transport-row">
-      <div class="transport-primary">
-        <button id="play-btn" class="play-btn" type="button" aria-label="Play">
-          <svg id="icon-play" width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2.5 1.7L10.3 6L2.5 10.3V1.7Z"/></svg>
-          <svg id="icon-pause" width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" hidden><rect x="2.2" y="1.8" width="2.7" height="8.4" rx="0.6"/><rect x="7.1" y="1.8" width="2.7" height="8.4" rx="0.6"/></svg>
-          <span id="play-label">Play</span>
-        </button>
-        <div class="time-block">
-          <span id="clock" class="clock">00:00.0</span>
-          <span id="total-clock" class="total-clock">/ 0:00</span>
-          <span id="bar-beat" class="bar-beat" hidden></span>
-          <span id="hover-clock" class="hover-clock" hidden></span>
-          <span id="chapter" class="chapter" hidden></span>
-        </div>
-        <button id="active-solo-chip" class="active-solo-chip" type="button" title="Return to Full mix (Key: M)" hidden></button>
-      </div>
-      <div class="transport-actions">
-        <div id="editions" class="segmented-editions" role="group" aria-label="Editions" hidden></div>
-        <button id="loop-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" title="Loop current passage (Key: L)" hidden>Loop</button>
-        <button id="pin-btn" class="pill-btn pill-compact" type="button" aria-expanded="false" title="Timestamped listening notes (Key: N)">Note <span id="pin-count" class="pin-count" hidden>0</span></button>
-        <button id="tools-btn" class="pill-btn pill-compact" type="button" aria-expanded="false" title="Studio tools: A/B, Zoom, Speed, Blind, Color, Volume">Tools <span id="tools-dot" class="tools-dot" hidden></span></button>
-      </div>
-    </div>
-
-    <div id="tools-drawer" class="tools-drawer" hidden aria-label="Studio tools">
-      <div class="tools-group">
-        <button id="ab-btn" class="pill-btn pill-compact" type="button" title="Flip between editions (Key: A)" hidden>A/B</button>
-        <button id="zoom-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" title="Zoom timeline to active passage or loop (Key: Z)" hidden>Zoom</button>
-        <button id="rate-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" title="Toggle 0.75× slow inspection speed (Key: R)">1.0×</button>
-        <button id="blind-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" title="Blind A/B mode — hide edition identity (Key: B)" hidden>Blind</button>
-        <button id="wave-color-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" title="Toggle monochrome vs spectral waveform color">Mono</button>
-        <button id="visual-btn" class="pill-btn pill-compact" type="button" aria-pressed="true" title="Show or hide WebGL audio-reactive stage">Visual</button>
-      </div>
-      <div class="tools-group">
-        <label class="volume-control"><span>Vol</span><input id="volume" class="studio-fader" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"></label>
-        <button id="shortcuts-btn" class="inline-meta-btn" type="button" aria-expanded="false">Keys</button>
-        <details class="native-audio"><summary>Audio</summary><!-- AUDITION_AUDIO --></details>
-      </div>
-    </div>
-
-    <div id="waveform-wrap" class="waveform-wrap" hidden>
-      <canvas id="waveform" aria-label="Master timeline"></canvas>
-      <button id="zoom-badge" class="zoom-badge" type="button" hidden></button>
-    </div>
-    <input id="seek" class="seek-bar" type="range" min="0" max="1" step="0.05" value="0" aria-label="Seek position">
-
-    <div id="lyric-bar" class="lyric-bar" hidden aria-label="Synchronized lyrics">
-      <button id="lyric-prev" class="lyric-step" type="button" aria-label="Previous vocal phrase">‹</button>
-      <span id="lyric-meta" class="lyric-meta"></span>
-      <div id="lyric-words" class="lyric-words"></div>
-      <button id="lyric-next" class="lyric-step" type="button" aria-label="Next vocal phrase">›</button>
-    </div>
-
-    <div id="pin-drawer" class="pin-drawer" hidden aria-label="Timestamped listening notes">
-      <form id="pin-form" class="pin-form">
-        <span id="pin-stamp" class="pin-stamp">00:00.0</span>
-        <input id="pin-input" class="pin-input" type="text" placeholder="Note what you hear at this moment… (Enter to save)">
-        <button class="pill-btn pill-compact pin-save-btn" type="submit">Save</button>
-        <button id="pin-copy-btn" class="pill-btn pill-compact" type="button" hidden>Copy MD</button>
-        <button id="pin-clear-btn" class="pill-btn pill-compact" type="button" hidden>Clear</button>
-      </form>
-      <ul id="pin-list" class="pin-list"></ul>
-    </div>
-
-    <div id="shortcuts-popover" class="shortcuts-popover" hidden></div>
-    <p id="status" class="status-line" role="status" hidden>Paused. Playback starts with Play.</p>
+    <div id="strips"><i id="line"></i><div id="spans" role="group" aria-label="Zoom"><button id="out" type="button" aria-label="Zoom out">−</button><span id="span"></span><button id="in" type="button" aria-label="Zoom in">+</button></div></div>
   </section>
 
-  <section id="passages-section" class="panel-section" hidden aria-label="Musical passages">
-    <div class="section-head">
-      <div class="section-head-left">
-        <h2 class="section-title">Passages</h2>
-        <div id="passage-sections" class="section-tabs" role="tablist" aria-label="Song sections" hidden></div>
+  <section id="plate" aria-label="Decks and mixer">
+    <div id="deck-a" class="deck"></div>
+    <div id="mixer">
+      <div id="cues" role="group" aria-label="Passages"><div id="banks"></div><div id="pads"></div></div>
+      <div id="run">
+        <div id="looper" role="group" aria-label="Loop"><button id="shorter" type="button" aria-label="Halve the loop">½</button><button id="loop" type="button" aria-pressed="false"></button><button id="longer" type="button" aria-label="Double the loop">2×</button></div>
+        <div id="travel">
+          <button id="prev" type="button" aria-label="Previous passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5H8.4V19H6ZM19 5V19L9.4 12Z"/></svg></button>
+          <button id="play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="play-shape" d=""/></svg></button>
+          <button id="next" type="button" aria-label="Next passage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.6 5H18V19H15.6ZM5 5L14.6 12L5 19Z"/></svg></button>
+        </div>
+        <label id="tempo"><span>Tempo</span><output id="tempo-name"></output><input id="rate" type="range" min="50" max="100" step="5" value="100"></label>
       </div>
-      <p id="passage-focus" class="passage-focus"></p>
+      <div id="fader"><div id="editions" role="group" aria-label="Version"></div><button id="slot" type="button" aria-label="Crossfader"><i></i></button></div>
     </div>
-    <div id="passages" class="passages-strip"></div>
+    <div id="deck-b" class="deck"></div>
   </section>
 
-  <section id="matrix-section" class="panel-section" hidden aria-label="Stems timeline">
-    <div class="console-bar">
-      <div class="console-left">
-        <h2 id="console-heading" class="section-title">Stems</h2>
-        <button id="full-mix-btn" class="pill-btn pill-compact" type="button" aria-pressed="true" hidden>Full mix</button>
-      </div>
-      <div class="console-right">
-        <div id="stem-filters" class="stem-filters" hidden>
-          <input id="stem-search" class="stem-search" type="search" placeholder="Filter stems…" aria-label="Filter stems">
-          <div id="stem-filter-pills" class="filter-pills" role="group" aria-label="Stem visibility filters"></div>
-        </div>
-        <div id="spectral-legend" class="spectral-legend" hidden aria-label="Spectral frequency bands">
-          <span><i class="swatch swatch-low"></i>Low</span>
-          <span><i class="swatch swatch-mid"></i>Mid</span>
-          <span><i class="swatch swatch-high"></i>High</span>
-        </div>
-      </div>
-    </div>
-    <p id="stem-context" class="stem-context"></p>
-    <div id="blind-console-shield" class="blind-shield" hidden></div>
-    <div id="stems-ruler-top" class="stems-ruler stems-ruler-top" aria-hidden="true"></div>
-    <div id="stems-console" class="stems-console" role="group" aria-label="Stem lanes"></div>
-    <div id="unavailable-banner" class="unavailable-banner" hidden></div>
-    <div id="stems-ruler" class="stems-ruler" aria-hidden="true"></div>
-  </section>
-
-  <div id="options" class="options-bar" aria-label="Listening views"></div>
-
-  <details id="score-panel" class="score-panel" hidden>
-    <summary class="score-summary">
-      <span class="score-summary-title"><i class="disclosure-chevron" aria-hidden="true"></i>MIDI Score · <strong id="score-part-title"></strong></span>
-      <span class="summary-hint">Decoupled from audio selection</span>
-    </summary>
-    <div class="score-toolbar">
-      <label>Part <select id="score-part" aria-label="Inspected MIDI part"></select></label>
-      <label>Window <select id="score-zoom" aria-label="Time window"><option value="8">8 s</option><option value="16" selected>16 s</option><option value="32">32 s</option></select></label>
-    </div>
-    <p id="score-guide" class="score-guide" hidden></p>
-    <div class="roll-wrap"><canvas id="piano-roll" aria-label="MIDI piano roll and velocity"></canvas></div>
-    <p id="note-detail" class="note-detail">Click a note capsule to inspect pitch, timing and velocity.</p>
-  </details>
-
-  <footer id="downloads-section" class="downloads-footer" hidden>
-    <div class="footer-row">
-      <div id="downloads" class="downloads-list"></div>
-      <p id="shortcuts" class="shortcuts"></p>
-    </div>
-    <p id="footnote" class="footnote" hidden></p>
-  </footer>
+  <section id="parts" aria-label="Parts" hidden><div id="names"></div></section>
 </main>
-
-<nav id="mobile-dock" class="mobile-dock" aria-label="Mobile playback controls">
-  <div id="mobile-solo-bar" class="mobile-solo-bar" hidden>
-    <button id="m-solo-chip" class="active-solo-chip m-solo-chip" type="button" hidden></button>
-  </div>
-  <div class="mobile-dock-inner">
-    <button id="m-play-btn" class="play-btn m-play-btn" type="button" aria-label="Play">
-      <svg id="m-icon-play" width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true"><path d="M2.5 1.7L10.3 6L2.5 10.3V1.7Z"/></svg>
-      <svg id="m-icon-pause" width="10" height="10" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true" hidden><rect x="2.2" y="1.8" width="2.7" height="8.4" rx="0.6"/><rect x="7.1" y="1.8" width="2.7" height="8.4" rx="0.6"/></svg>
-      <span id="m-play-label">Play</span>
-    </button>
-    <div id="m-editions" class="segmented-editions m-editions" role="group" aria-label="Editions" hidden></div>
-    <div class="mobile-dock-utils">
-      <button id="m-loop-btn" class="pill-btn pill-compact" type="button" aria-pressed="false" hidden>Loop</button>
-      <button id="m-pin-btn" class="pill-btn pill-compact" type="button">Note</button>
-    </div>
-  </div>
-</nav>
-<!-- AUDITION_PLAYER --></body></html>
+<footer id="foot">
+  <nav id="links"></nav>
+  <p id="keys"></p>
+  <p id="footnote"></p>
+  <p id="facts"></p>
+</footer>
+<p id="status" role="status"></p>
+<div hidden><!-- AUDITION_AUDIO --></div>
+<!-- AUDITION_PLAYER -->
+</body>
+</html>
