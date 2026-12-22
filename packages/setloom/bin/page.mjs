@@ -9,12 +9,13 @@ import {changes, draftRecipe, looks, makeScore, palette, palettes, readMidi} fro
 
 const {positionals, values} = parseArgs({allowPositionals: true, options: {
   midi: {type: 'string'}, stems: {type: 'string'}, out: {type: 'string'}, title: {type: 'string'},
-  look: {type: 'string'}, palette: {type: 'string'}, layout: {type: 'string', default: 'aperture'},
+  look: {type: 'string'}, palette: {type: 'string'}, layout: {type: 'string', default: 'aperture'}, shuffle: {type: 'string'},
 }});
 if (positionals.length !== 1 || !values.out) throw new Error('Say which recording and where to: page MIX --out NEW_FOLDER [--midi FILE_OR_FOLDER] [--stems FOLDER] [--title TITLE]');
 if (!['aperture', 'folio'].includes(values.layout)) throw new Error('--layout is aperture or folio.');
 if (values.look && values.look !== 'cloth' && !looks[values.look]) throw new Error(`Unknown look "${values.look}". There are: cloth, ${Object.keys(looks).join(', ')}`);
 if (values.palette && !palette(values.palette)) throw new Error(`Unknown palette "${values.palette}". There are: ${Object.keys(palettes).join(', ')}, mix-<number>`);
+if (values.shuffle && !/^\d{1,9}$/.test(values.shuffle)) throw new Error('--shuffle is a whole number, such as 7. Every number gives other scenes.');
 const input = resolve(positionals[0]), out = resolve(values.out);
 if (!statSync(input, {throwIfNoEntry: false})?.isFile()) throw new Error(`There is no recording at ${input}`);
 // A page that this command made can be made again in its place. What someone wrote in its song.js stays, down to this line.
@@ -22,6 +23,7 @@ const MEASURED = '// Everything below is measured from the song.', written = exi
 const before = written.includes(MEASURED) ? written.slice(0, written.indexOf(MEASURED)) : null;
 if (existsSync(out) && before === null) throw new Error(`${out} is there already. Choose a new folder, so nothing of yours is overwritten.`);
 if (before !== null && !/^.*\nconst score = .*\nconst waveform = .*\nreturn \{score, waveform, recipe: SetloomVisuals\.addSong\(.*, recipe\)\};\n\}\)\(\);\s*$/.test(written.slice(before.length))) throw new Error(`Someone changed the measured half of ${join(out, 'song.js')}, which would be lost. Move those changes above the line "${MEASURED}" and run this again.`);
+if (before !== null && values.shuffle) throw new Error(`The recipe in ${out} stays as it is, so there is nothing to shuffle. Choose a new folder for --shuffle.`);
 if (before !== null && !values.midi && !values.stems) throw new Error(`${out} shows a picture, so say again where its --midi or --stems are.`);
 
 const read = file => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
@@ -65,7 +67,10 @@ function partsOf() {
     bpm = kept.reduce((most, song) => song.parts.length > most.parts.length ? song : most).bpm;
     // Beside other files each file is one part, also when its only track uses several channels.
     for (const song of kept) if (kept.length > 1 && song.parts.length > 1 && song.parts.every(p => /(^| )Channel \d+$/.test(p.name))) song.parts = [{...song.parts[0], notes: song.parts.flatMap(p => p.notes).sort((a, b) => a[0] - b[0])}];
-    for (const {file, parts: tracks} of kept) for (const {name, group, notes} of tracks) parts.push({name: tracks.length > 1 || kept.length < 2 ? name : named(file), group, notes});
+    for (const {file, parts: tracks} of kept) for (const track of tracks) {
+      const {name, notes} = track, whole = kept.length < 2 || !notes.length || tracks.filter(p => p.notes.length).length > 1;
+      parts.push({...track, name: whole ? name : named(file)});
+    }
   }
   if (values.stems) for (const file of inside(values.stems, /\.(wav|wave|flac|aiff?|caf|mp3|m4a|aac|ogg|opus)$/i)) {
     const row = levels(file, 768), loud = [...row].sort((a, b) => a - b)[Math.floor(row.length * 0.98)];   // 768 samples are 1/31.25 s, the pace of a score.
@@ -188,7 +193,8 @@ const recipe = {
     voice: ${show(recipe.groups.voice)},   // Who carries the tune.
     ${recipe.groups.air ? `air: ${show(recipe.groups.air)},     // What hangs in the background, such as pads. Mist and glow follow it.` : '// air: {parts: []},   What hangs in the background, such as pads. Mist and glow follow it, or the voice while it is left out.'}
   },
-  // What is on screen from which second. One form turns into the next.
+  // What is on screen from which second. One form turns into the next, or the picture cuts with \`over: 0\`.
+  // A scene may bring a \`look\` and a \`palette\` of its own, which stay until another scene brings one.
   forms: ${list(recipe.forms)},
   // When the colours move on, and how many seconds they take.
   chapters: ${list(recipe.chapters)},
@@ -216,9 +222,9 @@ try {
   if (!bins.length) throw new Error('FFmpeg returned no waveform values');
   const say = [`${join(out, 'index.html')}\n  Open it from disk. Space plays.${values.midi || values.stems ? ' With ?t=60 behind the name it opens at that second.' : ''}`];
   if (values.midi || values.stems) {
-    const score = makeScore({title, duration, ...partsOf()}), drafted = draftRecipe(score);
-    if (values.look) drafted.look = values.look;
-    if (values.palette) drafted.palette = values.palette;
+    const score = makeScore({title, duration, ...partsOf()}), drafted = draftRecipe(score, values.shuffle && {shuffle: Number(values.shuffle)});
+    // What someone asks for by name holds for every scene, also when the rest is dealt by chance.
+    for (const key of ['look', 'palette']) if (values[key]) { drafted[key] = values[key]; for (const scene of drafted.forms) delete scene[key]; }
     writeFileSync(join(temp, 'song.js'), songScript(score, drafted, envelope, before));
     writeFileSync(join(temp, 'index.html'), picture());
     const live = pathToFileURL(fileURLToPath(new URL('../examples/visuals/live.html', import.meta.url))), song = join(out, 'song.js');

@@ -33,14 +33,40 @@
     return notes;
   }
 
+  // The moves of one controller as a line through few points, [second, value, second, value, ...]. A value holds until the next
+  // one, but moves that follow each other closely are one turn of the hand and glide. What a straight line says already, give or take one step of 127, is left out.
+  function lineOf(moves) {
+    const all = [], out = [];
+    for (const [t, v] of [...moves].sort((a, b) => a[0] - b[0])) {
+      const last = all.at(-1);
+      if (last && t <= last[0]) { last[1] = v; continue; }
+      if (last && t - last[0] > 0.25 && v !== last[1]) all.push([t - 0.03, last[1]]);
+      all.push([t, v]);
+    }
+    let from = all[0], low = -Infinity, high = Infinity;
+    all.forEach(([t, v], i) => {
+      if (i) {
+        const slope = (v - from[1]) / (t - from[0]);
+        if (slope < low || slope > high) { from = all[i - 1]; out.push(from); low = -Infinity; high = Infinity; }
+        low = Math.max(low, (v - 1 - from[1]) / (t - from[0])); high = Math.min(high, (v + 1 - from[1]) / (t - from[0]));
+      } else out.push(from);
+    });
+    if (all.length > 1) out.push(all.at(-1));
+    return out.flatMap(([t, v]) => [Math.round(t * 100) / 100, v]);
+  }
+
   // `notes` are [start in seconds, length in seconds, MIDI pitch, velocity 1-127]. `levels` are 0-1, `rate` of them a
   // second, measured from the part's own recording. They show how it was played, so give them when there are stems.
-  // Either one is enough, and the other is then guessed from it.
-  Loom.makeScore = function ({title = '', bpm, duration, rate = RATE, parts}) {
+  // Either one is enough, and the other is then guessed from it. `controls` are the moves of its MIDI controllers by number,
+  // each [second, 0-127], and `words` what it sings, each [second, text]. A part with only these is heard in the others, as a
+  // hand on the whole desk is. It is no part of the picture, but `sound.control` and `sound.words` know it.
+  Loom.makeScore = function ({title = '', bpm, duration, rate = RATE, parts: given}) {
     if (!(bpm > 0)) throw new Error('A score needs `bpm`, the tempo in quarter notes a minute.');
-    if (!Array.isArray(parts) || !parts.length) throw new Error('A score needs `parts`, a list of {id, name, notes}.');
-    const ids = parts.map((p, i) => p.id ?? i + 1), named = i => `Part "${parts[i].name ?? ids[i]}"`;
-    ids.forEach((id, i) => { if (ids.indexOf(id) !== i) throw new Error(`Two parts have the id ${JSON.stringify(id)}.`); });
+    if (!Array.isArray(given) || !given.length) throw new Error('A score needs `parts`, a list of {id, name, notes}.');
+    const known = given.map((p, i) => ({...p, id: p.id ?? i + 1})), parts = known.filter(p => p.notes?.length || p.levels || !(p.controls || p.words));
+    if (!parts.length) throw new Error('A score needs at least one part with `notes` or `levels`.');
+    const ids = parts.map(p => p.id), named = i => `Part "${parts[i].name ?? ids[i]}"`;
+    known.forEach(({id}, i) => { if (known.findIndex(p => p.id === id) !== i) throw new Error(`Two parts have the id ${JSON.stringify(id)}.`); });
     parts.forEach(({notes = [], levels}, i) => {
       if (!notes.length && !levels) throw new Error(`${named(i)} has neither \`notes\` nor \`levels\`.`);
       const bad = notes.find(note => !(Array.isArray(note) && note.length >= 4 && note.slice(0, 4).every(Number.isFinite) && note[0] >= 0 && note[1] >= 0));
@@ -60,6 +86,8 @@
       title, bpm, rate, duration: long, frames, energy: btoa(energy),
       parts: parts.map(({name, group = '', role = ''}, i) => ({id: ids[i], name: name ?? String(ids[i]), group, role})),
       notes: played.flatMap((notes, i) => notes.map(([a, b, c, d]) => [a, b, c, d, i])).sort((a, b) => a[0] - b[0]),
+      ...(known.some(p => p.controls) && {controls: Object.fromEntries(known.filter(p => p.controls).map(p => [p.id, Object.fromEntries(Object.entries(p.controls).filter(([, moves]) => moves.length).map(([number, moves]) => [number, lineOf(moves)]))]))}),
+      ...(known.some(p => p.words) && {words: known.flatMap(p => (p.words || []).map(([t, word]) => [t, word, p.id])).sort((a, b) => a[0] - b[0])}),
     };
   };
 

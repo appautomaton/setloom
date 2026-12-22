@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What there is to build a picture from, read from the code itself. `bin/setloom.mjs` explains the options.
 import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {dirname, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {runInThisContext} from 'node:vm';
 import * as visuals from '../dist/esm/visuals.js';
 
 const {changes, createSound, draftRecipe, forms, ingredients, lines, looks, motion: motionOf, painted, palette, palettes, roles, scenes, study} = visuals;
@@ -33,7 +34,10 @@ function check(songs) {
       if (cue.at >= score.duration) say(here, `${key}[${i}] is at ${cue.at} s, after the song has ended`);
     });
     if (recipe.look && recipe.look !== 'cloth' && !looks[recipe.look]) say(here, `unknown look "${recipe.look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
-    for (const {form, behind} of recipe.forms || []) {
+    for (const {form, behind, look, palette: worn, over = 0} of recipe.forms || []) {
+      if (look && look !== 'cloth' && !looks[look]) say(here, `unknown look "${look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
+      if (worn && worn !== 'song' && !palette(worn)) say(here, `unknown palette "${worn}". ${oneOf(['song', ...Object.keys(palettes)])}`);
+      if (!(over >= 0)) say(here, `\`over\` is the seconds a change takes, and ${over} is none`);
       if (!forms[form]) say(here, `unknown form "${form}". ${oneOf(Object.keys(forms))}`);
       if (behind && !forms[behind]?.far && !scenes[behind]) say(here, `"${behind}" cannot stand behind. ${oneOf(Object.keys(catalog().behind))}`);
     }
@@ -65,14 +69,18 @@ function map(score, recipe) {
     const pitches = sound.notes[i].map(n => n[2]).filter(p => p), sounds = Array.from({length: 40}, (_, k) => +([1, 3, 5, 7].reduce((sum, q) => sum + sound.measured(i, (k + q / 8) * step), 0) / 4).toFixed(2));
     return {id, name, group, role, in: ['low', 'voice', 'air'].filter(g => recipe.groups[g]?.parts.includes(id) && !(g === 'air' && recipe.groups.air.parts === recipe.groups.voice.parts)), notes: pitches.length, lowest: pitches.length ? Math.min(...pitches) : null, highest: pitches.length ? Math.max(...pitches) : null, sounds};
   };
-  return {parts: score.parts.map(part), changes: all.filter(c => c.bar === 1 || strong.includes(c)).map(c => ({...c, clock: clock(c.at)}))};
+  return {parts: score.parts.map(part), controls: Object.fromEntries(Object.entries(score.controls || {}).map(([id, lines]) => [id, Object.keys(lines).map(Number)])), words: (score.words || []).length, changes: all.filter(c => c.bar === 1 || strong.includes(c)).map(c => ({...c, clock: clock(c.at)}))};
 }
 
 // A song is a score saved as JSON, a module that exports `score` and `recipe`, or the script that `page` writes, which sets `SONG`.
 async function open(file) {
   if (file.endsWith('.json')) return {score: JSON.parse(readFileSync(file, 'utf8'))};
-  globalThis.SetloomVisuals = visuals;
-  const module = await import(pathToFileURL(resolve(file)).href), song = module.score ? module : globalThis.SONG;
+  // The script runs as it does in a page, and so do the files it includes, which see each other's names.
+  const text = readFileSync(file, 'utf8'), others = [], run = path => runInThisContext(readFileSync(path, 'utf8'), {filename: path});
+  globalThis.SetloomVisuals = {...visuals, include: (...files) => others.push(...files)};
+  const module = /^\s*(export|import)\b/m.test(text) ? await import(pathToFileURL(resolve(file)).href) : run(resolve(file));
+  for (const other of others) run(resolve(dirname(file), other));
+  const song = module?.score ? module : globalThis.SONG;
   if (!song?.score) throw new Error(`${file} neither exports \`score\` nor sets \`SONG = {score, recipe}\`.`);
   return song;
 }
@@ -93,11 +101,13 @@ if (args.includes('--check')) {
     console.log('\nfilled: a shape in colour or tone. line: a stroke along the path. bare: cut out of what lies behind it and left as paper. -: not drawn.');
   }
 } else if (song) {
-  const {parts, changes} = map(song.score, song.recipe || draftRecipe(song.score)), wide = Math.max(...parts.map(p => String(p.id).length)), range = p => p.notes ? p.lowest === p.highest ? `${p.lowest}` : `${p.lowest}-${p.highest}` : '';
-  if (json) console.log(JSON.stringify({parts, changes}, null, 2));
+  const {parts, controls, words, changes} = map(song.score, song.recipe || draftRecipe(song.score)), wide = Math.max(...parts.map(p => String(p.id).length)), range = p => p.notes ? p.lowest === p.highest ? `${p.lowest}` : `${p.lowest}-${p.highest}` : '';
+  if (json) console.log(JSON.stringify({parts, controls, words, changes}, null, 2));
   else {
     console.log(`${'PARTS'.padEnd(wide + 4)}notes  pitch    ${'from the beginning of the song to its end'.padEnd(42)}${song.recipe ? 'in the recipe' : 'a first guess'}`);
     for (const p of parts) console.log(`  ${String(p.id).padEnd(wide)}  ${String(p.notes || '-').padEnd(6)} ${range(p).padEnd(8)} ${p.sounds.map(v => ' ▁▃▅▇'[v < 0.03 ? 0 : Math.min(4, 1 + Math.floor(v * 5))]).join('')}  ${[p.in.join(', '), p.name === String(p.id) ? '' : p.name, p.group, p.role].filter(Boolean).join(' · ')}`.trimEnd());
+    if (Object.keys(controls).length) { console.log('\nCONTROLLERS THAT MOVE, for sound.control(part, number, t)'); for (const [id, numbers] of Object.entries(controls)) console.log(`  ${id.padEnd(wide)}  ${numbers.join(', ')}`); }
+    if (words) console.log(`\nWORDS\n  ${words} syllables, in sound.words`);
     console.log('\nWHERE THE MUSIC CHANGES MOST'); for (const c of changes) console.log(`  ${c.clock}  at: ${String(c.at).padEnd(7)} bar ${String(c.bar).padEnd(4)}${c.enter.length ? '  enter: ' + c.enter.join(', ') : ''}${c.leave.length ? '  leave: ' + c.leave.join(', ') : ''}`);
   }
 } else if (json) console.log(JSON.stringify(catalog(), null, 2));

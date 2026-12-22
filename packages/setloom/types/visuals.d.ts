@@ -14,6 +14,10 @@ export interface PartInput {
   notes?: readonly Note[];
   /** How loud the part is, 0-1, `rate` values a second. Guessed from the notes when left out. */
   levels?: ArrayLike<number>;
+  /** The moves of its MIDI controllers, by number. 74 is usually the filter, 1 the wheel and 11 the expression. */
+  controls?: Record<number, readonly (readonly [second: number, value: number])[]>;
+  /** What it sings, syllable by syllable. */
+  words?: readonly (readonly [second: number, text: string])[];
 }
 
 /** What the pictures know about a song. It is plain JSON, so it can be made once and stored. */
@@ -26,6 +30,9 @@ export interface Score {
   energy: string;
   parts: { id: PartId; name: string; group: string; role: string }[];
   notes: [start: number, length: number, pitch: number, velocity: number, part: number][];
+  /** By the id of the part and the number of the controller, as second, value, second, value. Read it with `sound.control`. */
+  controls?: Record<string, Record<string, number[]>>;
+  words?: [second: number, text: string, part: PartId][];
 }
 
 export function makeScore(song: {
@@ -39,12 +46,24 @@ export function makeScore(song: {
   parts: readonly PartInput[];
 }): Score;
 
-/** The notes of a MIDI file, ready for `makeScore`. One part for each track and channel that plays. */
-export function readMidi(data: ArrayBuffer | Uint8Array): { title: string; bpm: number; parts: { name: string; group: string; notes: Note[] }[] };
+/**
+ * A MIDI file, ready for `makeScore`. One part for each track that plays, or for each channel when there is only one track.
+ * A track with controllers or words and no notes comes last, with an empty list of notes.
+ */
+export function readMidi(data: ArrayBuffer | Uint8Array): {
+  title: string;
+  bpm: number;
+  parts: { name: string; group: string; notes: Note[]; controls?: Record<string, [second: number, value: number][]>; words?: [second: number, text: string][] }[];
+};
+/** For a `song.js` in several files: runs these right after it. The addresses count from that script. Not for modules. */
+export function include(...files: string[]): void;
 /** Where the music changes, by comparing the four bars on either side of every fourth bar line. */
 export function changes(score: Score): { bar: number; at: number; enter: string[]; leave: string[]; size: number }[];
-/** A first recipe for `addSong`, guessed from the parts and from where the music changes. */
-export function draftRecipe(score: Score): RecipeInput;
+/**
+ * A first recipe for `addSong`, guessed from the parts and from where the music changes. With `shuffle` every scene gets
+ * another figure, look and palette by chance, and the same number always gives the same ones.
+ */
+export function draftRecipe(score: Score, options?: { shuffle?: number }): RecipeInput;
 
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
 export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'tree' | 'whale' | (string & {});
@@ -68,6 +87,18 @@ export interface StateCue {
   over?: number;
   with?: Record<string, number | readonly number[]>;
 }
+export interface SceneCue {
+  /** Seconds. */
+  at: number;
+  form: FormName;
+  behind?: BackdropName;
+  /** The look from here on, until another scene brings one. It changes at once. */
+  look?: LookName;
+  /** The colours from here on, until another scene brings some. `song` is the recipe's own. */
+  palette?: PaletteName;
+  /** Seconds the change takes, 1.6 by default. 0 is a cut. */
+  over?: number;
+}
 export interface RecipeInput {
   /** The name of the song this recipe is for, when that is not its own. */
   score?: string;
@@ -83,7 +114,7 @@ export interface RecipeInput {
   /** What a stage starts with. `cloth` when left out. */
   look?: LookName;
   /** Which scene comes when. Every look except `cloth` needs it. */
-  forms?: readonly { at: number; form: FormName; behind?: BackdropName }[];
+  forms?: readonly SceneCue[];
   palette?: PaletteName;
   /** Six hex colours for each chapter: shadow, body and sky, sheen, key light, fill light, lamps and sun. */
   colors?: readonly (readonly string[])[];
@@ -101,7 +132,8 @@ export function addSong(name: string, recipe: RecipeInput): Recipe;
 export function study(): { score: Score; recipe: Recipe };
 
 export interface Scene {
-  look?: LookName;
+  /** `null` hands the look back to the recipe. */
+  look?: LookName | null;
   /** `null` hands the figures back to the recipe. */
   form?: FormName | null;
   /** `null` clears the backdrop. */
@@ -126,8 +158,9 @@ export interface Stage {
   /** The forms that can stand behind another. */
   readonly distances: string[];
   /** Changes are animated unless `instant` is true. Returns what is now on the stage. */
-  set(next: Scene, instant?: boolean): Scene & { song: boolean };
-  scene(): Scene & { song: boolean };
+  set(next: Scene, instant?: boolean): Scene & { song: boolean; songLook: boolean };
+  /** What is on the stage. `song` and `songLook` say whether the recipe chooses the figure and the look. */
+  scene(): Scene & { song: boolean; songLook: boolean };
   /** Draw the song at a moment, in seconds. */
   draw(seconds: number, options?: DrawOptions): Tone;
   /** Keep up with a player. Returns a function that stops it. */
@@ -168,6 +201,10 @@ export interface Sound {
   group(ids: readonly PartId[], seconds: number, window: number): number;
   after(notes: readonly (readonly number[])[], seconds: number): number;
   place(part: number, note: readonly number[]): number | null;
+  /** Where a MIDI controller of a part stands, 0 to 1, or null when it never moves. */
+  control(id: PartId, number: number, seconds: number): number | null;
+  /** All the words of the song in order, each with the id of the part that sings it. */
+  words: [second: number, text: string, part: PartId][];
   touch(part: number, seconds: number): { strike: number; pitch: number };
   nextSound(part: number, seconds: number): number | null;
   /** Where the song is as a whole. `Motion` carries the same three numbers. */
@@ -275,6 +312,8 @@ export function createLoom(canvas: HTMLCanvasElement, score: Score): {
   gl: WebGL2RenderingContext;
   sound: Sound;
   use(recipe: object): void;
+  /** Has the shaders for a recipe compiled while the picture goes on. */
+  prepare(recipe: object, numbers: Record<string, unknown>): void;
   draw(seconds: number, width?: number, height?: number, extra?: Record<string, unknown>): void;
 };
 export function createFigureLayer(svg: SVGSVGElement): {

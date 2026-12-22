@@ -44,7 +44,7 @@ const VISUALS = [
 const VISUALS_OPEN = 'const Loom = (() => {';
 const VISUALS_CLOSE = '\nreturn Loom;\n})();\n';
 const VISUALS_EXPORTS = [
-  'createStage', 'addSong', 'makeScore', 'readMidi', 'changes', 'draftRecipe', 'study', 'forms', 'scenes', 'looks', 'palettes', 'palette', 'recipes', 'people', 'roles', 'painted', 'ingredients',
+  'createStage', 'addSong', 'makeScore', 'readMidi', 'include', 'changes', 'draftRecipe', 'study', 'forms', 'scenes', 'looks', 'palettes', 'palette', 'recipes', 'people', 'roles', 'painted', 'ingredients',
   'createSound', 'motion', 'createLoom', 'createFigureLayer', 'recipeFor', 'resolve', 'tone', 'mixTone', 'color', 'figures', 'lines', 'pen',
 ];
 

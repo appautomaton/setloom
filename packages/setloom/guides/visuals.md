@@ -47,7 +47,8 @@ returns. It runs after `visuals.js`, so `SetloomVisuals` is there. `live.html` a
 
 A score is what the pictures know about a song. `makeScore` builds one from notes, and the result is plain JSON, so you
 can make it once and store it. `Score` in `dist/types/visuals.d.ts` says what is in it. `readMidi` takes the notes, the
-tempo and the names of the parts from a MIDI file: `makeScore(readMidi(data))`. You can also write them down yourself.
+tempo and the names of the parts from a MIDI file: `makeScore(readMidi(data))`. It also takes the controllers that move,
+such as a filter that opens before a drop, and the words that are sung. You can also write all of it down yourself.
 
 ```js
 import { makeScore, addSong, createStage } from '@appautomaton/setloom/visuals';
@@ -85,7 +86,9 @@ const recipe = addSong('nocturne', {
 
   `catalog song.js` shows how many notes each part has, how high they lie and when it plays, which usually settles this.
 - **`forms`** is needed for every look except `cloth`, which shows no figure. `at` is in seconds, and one form turns
-  into the next over 1.6 seconds. `catalog song.js` prints good moments for a change.
+  into the next over 1.6 seconds. `over` sets another time, and `over: 0` is a cut, which suits a drop. `catalog song.js`
+  prints good moments for a change. A scene may also bring a `look` and a `palette`, which stay until another one does:
+  `{ at: 126, form: 'whale', behind: 'stars', look: 'neon', palette: 'prism', over: 0 }`.
 - **`chapters`** is when the colours move on, and `over` is how many seconds they take. Without it a palette stays where
   it starts for the whole song.
 - **`palette`** is any name from the catalogue. You can give `colors` instead, with one set of six for each chapter, in
@@ -94,7 +97,11 @@ const recipe = addSong('nocturne', {
 - `timeline` and `strings` move the open cloth through the states in the catalogue.
 
 `draftRecipe(score)` returns a first version of all this to start from, and `changes(score)` the bars where parts enter
-and leave.
+and leave. `draftRecipe(score, { shuffle: 7 })`, or `page --shuffle 7`, deals another figure, look and palette to every
+scene by chance and cuts at the drops. Every number deals differently, so try a few and keep what suits the song.
+
+**A song that looks pale usually has six colours.** A palette with `colors`, or a plain one, gives the whole frame one hue
+at a time. The brilliant ones and `mix-<number>` carry eight, and each part of the song keeps its own.
 
 ## Put it in a page
 
@@ -131,7 +138,13 @@ player.
 
 **Start from `examples/visuals/own-form.html`.** It is a whole page with a lighthouse in about forty lines, and it says
 what each number means. For a song you made with `page`, put the same code into its `song.js`, above the recipe, and
-name your form in `forms`. The page, `live.html`, `sheet.html` and `catalog song.js --check` then all know it.
+name your form in `forms`. The page, `live.html`, `sheet.html` and `catalog song.js --check` then all know it. When it
+grows long, put it in files beside `song.js` and name them in its first line. They run right after `song.js`, in this
+order, and nothing has to be built:
+
+```js
+SetloomVisuals.include('room.js', 'film.js');
+```
 
 To read how the package's own pieces are made, open `dist/esm/visuals.js`. It is the plain source of all of them, one
 after the other, and each begins with its name, so search for `// ---- forms/coupe.js`. In a Setloom checkout they are
@@ -163,6 +176,11 @@ has helpers that make paths.
 | `grown`, `full`, `ebb`, 0 to 1 | How much of the song has been played, how much of it sounds now, and how far it has died away since its last full moment. |
 | `aspect` | Width over height of the picture. |
 | `sound` | Everything else: `sound.notes[part]`, `sound.level(part, t)` and `sound.touch(part, t)`. |
+
+A picture that follows a hand on the desk rises and falls exactly where the sound does. `sound.control('Bass', 74, t)` is
+where controller 74 of that part stands, from 0 to 1, or `null` when it never moves. `catalog song.js` lists the
+controllers your song has. `sound.words` holds the sung syllables as `[second, text, part]`. No picture shows them
+unless you draw them.
 
 `forms/coupe.js` is a good one to read first. `forms/whale.js` follows single parts of the song, `forms/piano.js` single
 notes, and `forms/tree.js` changes over the whole song. A form that also has `far(motion)` can stand behind the others,
@@ -210,5 +228,7 @@ as `city` and `palms` do.
   of the 33 milliseconds in a frame of 2374 by 1614.
 - **It says how big things are.** Put something very small beside something very large, as the rowing boat under the
   whale does.
+- **People stay small, or stay out.** A silhouette in a lit window reads as life. A person or a face that fills the frame
+  looks like a mannequin and unsettles whoever watches, so let water, light and rooms carry a close shot.
 - **It has to look finished at full size.** Small stills hide gaps, stray lines and hard edges, so open the new piece on
   `sheet.html` with `cols=1&w=2400` before you call it done.

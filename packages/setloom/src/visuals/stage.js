@@ -9,6 +9,7 @@
   const TURN = 1.4, TINT = 0.9, FADE = 0.7;   // Seconds a figure, a palette and a material take to change over.
   const NS = 'http://www.w3.org/2000/svg';
   const known = (kind, name, names) => { if (!names.includes(name)) throw new Error(`Unknown ${kind} "${name}". There are: ${names.join(', ')}`); };
+  const wearable = name => { if (name !== 'song' && !Loom.palette(name)) known('palette', name, ['song', ...Object.keys(Loom.palettes), 'mix-<number>']); };
   const smooth = k => k * k * (3 - 2 * k);
 
   Loom.createStage = function (box, score, recipe) {
@@ -21,14 +22,18 @@
     const {sound} = loom, figures = Loom.createFigureLayer(front), strings = Loom.ingredients.strings.mount(over, sound, recipe);
     const forms = Object.keys(Loom.forms), distances = [...forms.filter(f => Loom.forms[f].far), ...Object.keys(Loom.scenes)], looks = recipe.forms ? ['cloth', ...Object.keys(Loom.materials)] : ['cloth'];
 
-    let look, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
+    for (const cue of recipe.forms || []) {
+      if (cue.look) known('look', cue.look, looks);
+      if (cue.palette) wearable(cue.palette);
+    }
+    let look, pinned = null, ahead = null, picked = null, palette = 'song', turn = null, tint = null, onScreen = null, last = 0, moving = false, drawn = false, stale = false, shape = 16 / 9;
     view.addEventListener('webglcontextrestored', () => { stale = true; });
 
-    function dress(next) {
+    function dress(next, gently) {
       if (!recipe.forms && Loom.materials[next]) throw new Error(`The look "${next}" shows figures, and this recipe has no \`forms\`.`);
       known('look', next, looks);
       if (next === look) return;
-      if (drawn) dissolve();
+      if (drawn && gently) dissolve();
       look = next;
       const material = Loom.materials[look], needs = material ? Loom.recipeFor(recipe, look) : recipe;
       if (needs) loom.use(needs);
@@ -70,15 +75,25 @@
       return Loom.mixTone(Loom.tone(recipe, tint.from, t), now, smooth(k));
     }
 
-    const scene = () => ({look, palette, song: !picked, ...(recipe.forms && (picked || {form: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].form, behind: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].behind}))});
-    // Any of: look, form, behind, palette. `form: null` hands the figures back to the song, `behind: null` clears the backdrop.
+    // What the next scene of the song needs is made ready while this one plays.
+    function prepare(t) {
+      const next = !picked && recipe.forms?.[t < recipe.forms[0].at ? 0 : Loom.figures.cueAt(recipe.forms, t) + 1];
+      if (!next || next === ahead) return;
+      ahead = next;
+      const key = pinned ?? Loom.figures.lookAt(recipe, next.at), needs = Loom.materials[key] ? Loom.recipeFor(recipe, key) : recipe;
+      if (needs) loom.prepare(needs, Loom.scenery.amounts(Loom.scenes[next.behind] ? [{scene: next.behind}] : [], {flow: 0}));
+    }
+
+    const scene = () => ({look, palette, song: !picked, songLook: !pinned, ...(recipe.forms && (picked || {form: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].form, behind: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].behind}))});
+    // Any of: look, form, behind, palette. `form: null` hands the figures back to the song, `look: null` the look and
+    // `palette: 'song'` the colours, and `behind: null` clears the backdrop.
     // Every change is animated unless `instant` is true.
     function set(next, instant = false) {
       stale = true;
       if (instant) drawn = false;
-      if ('look' in next) dress(next.look);
+      if ('look' in next) { dress(next.look ?? Loom.figures.lookAt(recipe, last), true); pinned = next.look ?? null; ahead = null; }
       if ('palette' in next && next.palette !== palette) {
-        if (next.palette !== 'song' && !Loom.palette(next.palette)) known('palette', next.palette, ['song', ...Object.keys(Loom.palettes), 'mix-<number>']);
+        wearable(next.palette);
         tint = instant ? null : {from: palette, began: performance.now()};
         palette = next.palette;
       }
@@ -95,6 +110,7 @@
     // Draw the song at `t` seconds and return the tone it was drawn in. `ratio` is pixels per CSS pixel, by default what the
     // screen has, up to 2560 across. `playing` lets a change aim ahead. `held` (Map of part id to 0-1), `focus` and `focusAt` light single strings on the open cloth.
     function draw(t, {width = box.clientWidth, height = box.clientHeight, ratio = Math.min(devicePixelRatio || 1, 2560 / width), playing = false, held, focus = 0, focusAt = 0} = {}) {
+      if (!pinned) dress(Loom.figures.lookAt(recipe, t));
       last = t; moving = playing; drawn = true; stale = false; shape = width / height;
       const w = Math.round(width * ratio), h = Math.round(height * ratio), tone = toneAt(t), material = Loom.materials[look];
       if (material) {
@@ -105,6 +121,7 @@
         loom.draw(t, w, h, {tone, uFocus: focus, uFocusAt: focusAt});
         strings.draw(t, width, height, stringsAt(t), tone, held);
       }
+      prepare(t);
       return tone;
     }
     // Keep up with a player: anything whose `state()` returns {position, playing}, such as this package's Transport.
@@ -153,7 +170,7 @@
     }
     const stringsAt = t => Loom.resolve(Loom.ingredients.strings.states, recipe.strings, t);
 
-    set({look: recipe.look ?? 'cloth'}, true);
+    dress(Loom.figures.lookAt(recipe, 0));
     const stage = {
       sound, view, looks, forms, distances, set, draw, follow, solo, destroy, scene,
       changing: () => stale || !!(turn || tint),   // True while a paused page still has to draw.
