@@ -66,8 +66,8 @@ export function changes(score: Score): { bar: number; at: number; enter: string[
 export function draftRecipe(score: Score, options?: { shuffle?: number }): RecipeInput;
 
 export type LookName = 'cloth' | 'silk' | 'neon' | 'block' | 'ink' | 'sketch' | (string & {});
-export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'tree' | 'whale' | (string & {});
-export type BackdropName = 'mountains' | 'sea' | 'stars' | 'city' | 'palms' | (string & {});
+export type FormName = 'city' | 'coupe' | 'flamingo' | 'hotel' | 'jellyfish' | 'palms' | 'piano' | 'rooms' | 'salon' | 'tree' | 'whale' | (string & {});
+export type BackdropName = 'mountains' | 'sea' | 'stars' | 'street' | 'city' | 'palms' | (string & {});
 /** `song` is what the recipe gives. `mix-<number>` is an invented palette, always the same one for the same number. */
 export type PaletteName =
   | 'song' | 'dark' | 'neon' | 'pastel' | 'cyber'
@@ -87,11 +87,22 @@ export interface StateCue {
   over?: number;
   with?: Record<string, number | readonly number[]>;
 }
+/** How a scene is framed. A form brings three of its own in `forms.<name>.shots`: as it was drawn, close, and small under a large sun. */
+export interface Shot {
+  /** 1 is as large as the form was drawn. Two sizes travel from one to the other while the scene lasts. */
+  size?: number | readonly [from: number, to: number];
+  /** Its place across the frame, 0 at the left edge and 1 at the right. Two places travel as well. */
+  x?: number | readonly [from: number, to: number];
+  /** The sun, or the moon in a night scene: its place across the frame, its size with 1 as usual, and how high it hangs above its usual place, as a share of the frame. */
+  sun?: { at?: number; size?: number; high?: number };
+}
 export interface SceneCue {
   /** Seconds. */
   at: number;
   form: FormName;
   behind?: BackdropName;
+  /** How it is framed, as the form was drawn when left out. */
+  shot?: Shot;
   /** The look from here on, until another scene brings one. It changes at once. */
   look?: LookName;
   /** The colours from here on, until another scene brings some. `song` is the recipe's own. */
@@ -138,6 +149,8 @@ export interface Scene {
   form?: FormName | null;
   /** `null` clears the backdrop. */
   behind?: BackdropName | null;
+  /** Stays as long as the form does. */
+  shot?: Shot;
   palette?: PaletteName;
 }
 export interface DrawOptions {
@@ -216,6 +229,10 @@ export interface Motion {
   t: number;
   /** Width over height. */
   aspect: number;
+  /** Where the sun stands above the middle of the horizon and its radius, in half frame heights. */
+  sun: [x: number, y: number, radius: number];
+  /** How the shot frames the form at this moment. Only `draw` and `far` get it. */
+  frame?: { size: number; x?: number };
   /** Bars since the song began. */
   bars: number;
   /** Twice `bars`. */
@@ -273,7 +290,12 @@ export interface Form {
   at: number;
   /** The y of the ground, normally 0. */
   ground: number;
+  /** Its parts hang on the body instead of standing on the ground. */
   floats?: boolean;
+  /** For a form that hovers: the height of its middle, which stays where it is when a shot comes closer. */
+  middle?: number;
+  /** The ways it can be framed: as it was drawn, close, and small under a large sun. */
+  shots?: readonly Shot[];
   draw(motion: Motion): FormPath[];
   far?(motion: Motion): FormPath[];
 }

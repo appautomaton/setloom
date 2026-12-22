@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One finished song in, one page out that opens from disk. It needs Node, FFmpeg and ffprobe, and the listener only a browser.
 import {execFile, execFileSync} from 'node:child_process';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync} from 'node:fs';
 import {availableParallelism} from 'node:os';
 import {basename, dirname, extname, join, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -31,7 +31,7 @@ if (before !== null && !values.midi && !values.stems) throw new Error(`${out} sh
 // The tracks a page was given before, so that one which is gone from the song leaves the folder too.
 const had = JSON.parse(/^const tracks = (.*);$/m.exec(before !== null ? written.slice(before.length) : '')?.[1] ?? '[]');
 const read = file => readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8');
-const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
+const escaped = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'), json = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 const called = before !== null && /addSong\(("(?:[^"\\]|\\.)*"), recipe\)/.exec(written)?.[1];
 const title = values.title?.trim() || (called ? JSON.parse(called) : basename(input, extname(input)));
 const run = (tool, args) => {
@@ -272,6 +272,7 @@ try {
   else {
     for (const {path} of had) if (/^tracks\/[\w-]+\.mp3$/.test(path)) rmSync(join(out, path), {force: true});
     if (existsSync(join(temp, 'tracks'))) { mkdirSync(join(out, 'tracks'), {recursive: true}); for (const file of readdirSync(join(temp, 'tracks'))) renameSync(join(temp, 'tracks', file), join(out, 'tracks', file)); rmSync(join(temp, 'tracks'), {recursive: true}); }
+    else if (had.length && !readdirSync(join(out, 'tracks')).length) rmdirSync(join(out, 'tracks'));
     for (const file of readdirSync(temp)) renameSync(join(temp, file), join(out, file));
   }
   console.log(say.join('\n\n'));

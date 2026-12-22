@@ -19,9 +19,20 @@ const catalog = () => ({
   'string state': ingredients.strings.about,
 });
 
+// What is wrong with a shot, in words.
+function framing({size = 1, x = 0.5, sun = {}, ...other}, say) {
+  const {at = 0, size: large = 1, high = 0, ...more} = sun, span = v => [v].flat(), number = v => Number.isFinite(v);
+  for (const [of, names, extra] of [['a shot', 'size, x, sun', other], ['the sun of a shot', 'at, size, high', more]]) for (const key of Object.keys(extra)) say(`${of} has no "${key}". There are: ${names}`);
+  for (const [key, value] of Object.entries({size, x})) if (![1, 2].includes(span(value).length) || !span(value).every(number)) say(`the \`${key}\` of a shot is one number, or two to travel between, and not ${JSON.stringify(value)}`);
+  if (span(size).some(v => v <= 0) || large <= 0) say('a size in a shot is larger than 0, and 1 is as the form was drawn');
+  if (![at, large, high].every(number)) say(`the sun of a shot takes numbers, and not ${JSON.stringify(sun)}`);
+}
+
 function check(songs) {
   const wrong = [], say = (where, what) => wrong.push(`${where}: ${what}`), oneOf = names => `There are: ${names.join(', ')}`;
   for (const [kind, of] of Object.entries({form: forms, scene: scenes, look: looks, palette: palettes})) for (const [k, v] of Object.entries(of)) if (!v.about) say(`${kind} ${k}`, 'has no `about` line');
+
+  for (const [k, {shots = []}] of Object.entries(forms)) for (const shot of shots) framing(shot, what => say(`form ${k}`, what));
 
   for (const {score, recipe} of songs) {
     const name = score.title || recipe.score, ids = score.parts.map(p => p.id), here = `song ${name}`;
@@ -34,7 +45,8 @@ function check(songs) {
       if (cue.at >= score.duration) say(here, `${key}[${i}] is at ${cue.at} s, after the song has ended`);
     });
     if (recipe.look && recipe.look !== 'cloth' && !looks[recipe.look]) say(here, `unknown look "${recipe.look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
-    for (const {form, behind, look, palette: worn, over = 0} of recipe.forms || []) {
+    for (const {form, behind, look, palette: worn, over = 0, shot} of recipe.forms || []) {
+      if (shot) framing(shot, what => say(here, what));
       if (look && look !== 'cloth' && !looks[look]) say(here, `unknown look "${look}". ${oneOf(['cloth', ...Object.keys(looks)])}`);
       if (worn && worn !== 'song' && !palette(worn)) say(here, `unknown palette "${worn}". ${oneOf(['song', ...Object.keys(palettes)])}`);
       if (!(over >= 0)) say(here, `\`over\` is the seconds a change takes, and ${over} is none`);
@@ -118,5 +130,5 @@ else {
     for (const [name, about] of Object.entries(pieces)) console.log(`  ${name.padEnd(wide)}  ${about}`);
   }
   const page = name => pathToFileURL(fileURLToPath(new URL(`../examples/visuals/${name}`, import.meta.url)));
-  console.log(`\nLook at a combination, in a browser from disk:\n  ${page('live.html')}?look=sketch&form=whale&behind=city&palette=tropic\n  ${page('sheet.html')}?forms=whale:city,coupe&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2`);
+  console.log(`\nLook at a combination, in a browser from disk:\n  ${page('live.html')}?look=sketch&form=whale&behind=city&palette=tropic\n  ${page('sheet.html')}?forms=whale:city,coupe::2&looks=sketch,neon&palettes=tropic,mix-4821&t=40&cols=2`);
 }

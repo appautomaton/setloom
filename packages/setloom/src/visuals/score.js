@@ -116,13 +116,13 @@
     part('Voice', 'Lead', [[16, 24], [28, 36]], sing(7, 88));
     part('Clarinet', 'Lead', [[10, 14], [24, 28]], sing(12, 74));
     part('Cello', 'Lead', [[0, 4], [22, 30], [36, 40]], (bar, c) => [[0, 3.8, c[0], 80]]);
-    const scene = (bar, form, behind) => ({at: bar * 4 * beat, form, behind}), id = name => parts.findIndex(p => p.name === name) + 1;
+    const scene = (bar, form, behind, way = 1) => ({at: bar * 4 * beat, form, behind, shot: Loom.forms[form].shots[way - 1]}), id = name => parts.findIndex(p => p.name === name) + 1;
     return {
       score: Loom.makeScore({title: 'Study', bpm: BPM, duration: BARS * 4 * beat + 2, parts}),
       recipe: Loom.addSong('study', {
         groups: {low: {parts: ['Kick', 'Bass', 'Sub'].map(id)}, voice: {parts: ['Horn', 'Viola', 'Voice', 'Clarinet'].map(id)}, air: {parts: ['Pad', 'Bells'].map(id), window: 0.4}},
         palette: 'tropic', chapters: [0, 12, 24, 32].map(bar => ({at: bar * 4 * beat, over: 4})),
-        forms: [scene(0, 'palms'), scene(4, 'coupe', 'palms'), scene(8, 'hotel'), scene(12, 'city'), scene(16, 'rooms'), scene(20, 'flamingo', 'palms'), scene(24, 'jellyfish'), scene(28, 'piano', 'stars'), scene(32, 'whale', 'city'), scene(36, 'tree', 'mountains')],
+        forms: [scene(0, 'palms', undefined, 3), scene(4, 'coupe', 'street'), scene(8, 'hotel', undefined, 2), scene(12, 'city'), scene(16, 'rooms', 'stars', 3), scene(20, 'flamingo', 'palms', 2), scene(24, 'jellyfish'), scene(28, 'piano', 'stars', 2), scene(32, 'whale', 'city'), scene(36, 'tree', 'mountains', 3)],
       }),
     };
   };

@@ -84,8 +84,11 @@
       if (needs) loom.prepare(needs, Loom.scenery.amounts(Loom.scenes[next.behind] ? [{scene: next.behind}] : [], {flow: 0}));
     }
 
-    const scene = () => ({look, palette, song: !picked, songLook: !pinned, ...(recipe.forms && (picked || {form: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].form, behind: recipe.forms[Loom.figures.cueAt(recipe.forms, last)].behind}))});
-    // Any of: look, form, behind, shot, palette. `shot` is how the figure is framed, as in a recipe. `form: null` hands the figures back to the song, `look: null` the look and
+    function scene() {
+      const {form, behind, shot} = picked || recipe.forms?.[Loom.figures.cueAt(recipe.forms, last)] || {};
+      return {look, palette, song: !picked, songLook: !pinned, ...(form && {form, behind}), ...(shot && {shot})};
+    }
+    // Any of: look, form, behind, shot, palette. `shot` is how the figure is framed, as in a recipe, and stays as long as the form does. `form: null` hands the figures back to the song, `look: null` the look and
     // `palette: 'song'` the colours, and `behind: null` clears the backdrop.
     // Every change is animated unless `instant` is true.
     function set(next, instant = false) {
@@ -98,7 +101,7 @@
         palette = next.palette;
       }
       if ('form' in next || 'behind' in next || 'shot' in next) {
-        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : 'form' in next ? picked?.behind : now.behind, shot = 'shot' in next ? next.shot : form === picked?.form ? picked.shot : undefined;
+        const now = scene(), form = next.form === undefined ? now.form : next.form, behind = 'behind' in next ? next.behind : 'form' in next ? picked?.behind : now.behind, shot = 'shot' in next ? next.shot : form === now.form ? now.shot : undefined;
         if (form) known('form', form, forms);
         if (behind) known('backdrop', behind, distances);
         picked = form ? {form, behind: behind && behind !== form ? behind : undefined, ...(shot && {shot})} : null;
