@@ -125,11 +125,10 @@ def test_ensure_surge_sandbox_isolates_environment_paths(tmp_path: Path, monkeyp
     not (surge_vst3_path().exists() and (surge_data_dir() / "patches_factory/Templates/Init Saw.fxp").exists()),
     reason="Local Surge XT VST3 asset not installed in models/plugins/surge-xt",
 )
-def test_local_surge_self_heals_osc_param_map_and_renders_segments():
-    # Load a 3rd-party Modern-osc patch first (if present), then verify Classic Init Saw osc_1_shape self-heals.
-    modern = surge_data_dir() / "patches_3rdparty/Vincent Zauhar/Plucks/Anjunabeats 2007.fxp"
-    if modern.exists():
-        load_surge_patch(modern, bypass_time_fx=True)
+def test_installed_surge_xt_self_heals_osc_param_map_and_renders_segments():
+    # A Modern-osc patch has no osc_1_shape; Classic Init Saw must then recover that parameter.
+    modern, _ = load_surge_patch("patches_factory/Templates/Init Modern.fxp")
+    assert "a_osc_1_shape" not in modern.parameters
 
     synth, info = load_surge_patch(
         "patches_factory/Templates/Init Saw.fxp",
@@ -163,6 +162,8 @@ def test_local_surge_self_heals_osc_param_map_and_renders_segments():
     # Middle gap [2.0s .. 5.5s] stayed completely silent without rendering empty bars.
     assert float(np.max(np.abs(audio[2 * 48_000 : 5 * 48_000]))) == 0.0
     assert float(np.sqrt(np.mean(audio[: 1 * 48_000] ** 2))) > 1e-3
+    second_onset = 5.0 + np.argmax(np.abs(audio[5 * 48_000 :]).max(axis=1) > 0.01) / 48_000
+    assert second_onset == pytest.approx(6.0, abs=0.02)
 
 
 def test_compact_units_default_sr_and_zero_drift_block_rendering(monkeypatch: pytest.MonkeyPatch):

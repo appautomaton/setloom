@@ -203,6 +203,12 @@ def test_incremental_vocal_renderer_handles_large_arrays_prefix_isolation_and_pr
             render_fn=_fn,
         )
 
+    def _timeline(*phrases: tuple[float, float]) -> np.ndarray:
+        out = np.zeros((sr, 2), dtype=np.float32)
+        for start_s, value in phrases:
+            out[round(start_s * sr) : round(start_s * sr) + round(0.2 * sr)] = value
+        return out
+
     base_curve = np.full(3000, 0.25, dtype=np.float64)
     curve_b = np.full(3000, 0.40, dtype=np.float64)
 
@@ -217,14 +223,16 @@ def test_incremental_vocal_renderer_handles_large_arrays_prefix_isolation_and_pr
         channels=2,
     )
     assert stats1 == {"rendered": ["verse/01", "verse_01", "verse--harmony"], "cached": []}
-    assert tl1.shape == (sr, 2) and v1.shape == (sr,)
+    expected = _timeline((0.1, 0.25), (0.35, 0.40), (0.6, 0.40))
+    np.testing.assert_allclose(tl1, expected, atol=1e-6)
+    np.testing.assert_array_equal(v1, expected[:, 0] > 0)
     assert len(list(cache_dir.glob("*.npz"))) == 3
 
     # Mutate ONLY interior index 1500 of the 3000-element array (past NumPy's 1000-element str() print threshold!).
     edited_curve = base_curve.copy()
     edited_curve[1500] = 0.85
     calls.clear()
-    _, _, stats2 = renderer.assemble_timeline(
+    tl2, v2, stats2 = renderer.assemble_timeline(
         [
             _make_spec("verse/01", 0.1, edited_curve),
             _make_spec("verse_01", 0.35, curve_b),
@@ -235,6 +243,9 @@ def test_incremental_vocal_renderer_handles_large_arrays_prefix_isolation_and_pr
     )
     assert stats2 == {"rendered": ["verse/01"], "cached": ["verse_01", "verse--harmony"]}
     assert calls == ["verse/01"]
+    expected = _timeline((0.1, float(np.mean(edited_curve))), (0.35, 0.40), (0.6, 0.40))
+    np.testing.assert_allclose(tl2, expected, atol=1e-6)
+    np.testing.assert_array_equal(v2, v1)
     assert len(list(cache_dir.glob("*.npz"))) == 3
 
     # Duplicate phrase_id in a single timeline assembly raises immediately.

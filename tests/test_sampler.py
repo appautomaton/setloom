@@ -31,6 +31,11 @@ def _write_sine(path: Path, freq_hz: float, dur_s: float = 0.5, sr: int = 44_100
     sf.write(path, np.column_stack([y, y]), sr, subtype="PCM_16")
 
 
+def _peak_hz(x: np.ndarray, sr: int = 44_100) -> float:
+    spectrum = np.abs(np.fft.rfft(x[:, 0] * np.hanning(len(x)), n=1 << 18))
+    return float(np.argmax(spectrum)) * sr / (1 << 18)
+
+
 def test_hermite_repitch_and_curve_looping() -> None:
     sr = 44_100
     t = np.arange(sr // 2, dtype=np.float32) / sr
@@ -196,8 +201,8 @@ def test_cached_voices_match_direct_renders(tmp_path: Path) -> None:
         b = direct.voice(key, vel, dur)
         assert a.shape == b.shape
         assert np.array_equal(a, b)
-    # The release chain sounds, so the release-trigger span is present.
-    assert cached.voice(60, 90, 0.1).shape[0] > int(0.1 * 44_100) + int(0.3 * 44_100)
+    # The 220 Hz sample has root key 60, so key 67 must sound a fifth higher.
+    assert abs(_peak_hz(cached.voice(67, 90, 0.2)[:8820]) - 220.0 * 2 ** (7 / 12)) < 1.0
 
 
 def test_missing_sample_end_plays_to_end_of_file(tmp_path: Path) -> None:
@@ -206,8 +211,11 @@ def test_missing_sample_end_plays_to_end_of_file(tmp_path: Path) -> None:
     preset = load_ableton_preset(adg, packs_root=packs)
     release_zone = next(c for c in preset.chains if c.release).zones[0]
     assert release_zone.end is None
-    tail = MultiSampler(preset, packs_root=packs).voice(60, 100, 0.01)
-    assert float(np.max(np.abs(tail))) > 0.01
+    note = MultiSampler(preset, packs_root=packs).voice(60, 100, 0.01)
+    # The 900 Hz release sample lasts 0.3 s from note-off; the 220 Hz body has faded by its end.
+    end = note[int(0.21 * 44_100) : int(0.31 * 44_100)]
+    assert abs(_peak_hz(end) - 900.0) < 1.0
+    assert float(np.max(np.abs(end))) > 0.05
 
 
 def test_drum_hits_are_independent_buffers(tmp_path: Path) -> None:

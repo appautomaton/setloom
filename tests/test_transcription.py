@@ -53,14 +53,19 @@ def test_transcription_writers_emit_midi_and_json(tmp_path) -> None:
     events_path = write_note_events_json(notes, tmp_path / "notes.json")
 
     midi = mido.MidiFile(midi_path)
-    note_ons = [
-        message
-        for message in midi.tracks[0]
-        if message.type == "note_on" and message.velocity > 0
-    ]
+    now, played = 0.0, []
+    for message in midi:  # iterating a MidiFile yields delta times in seconds
+        now += message.time
+        if message.type in ("note_on", "note_off"):
+            played.append((message.note, message.type, round(now, 2)))
     events = json.loads(events_path.read_text(encoding="utf-8"))
 
-    assert [message.note for message in note_ons] == [60, 64]
+    assert played == [
+        (60, "note_on", 0.0),
+        (64, "note_on", 0.25),
+        (60, "note_off", 0.5),
+        (64, "note_off", 0.75),
+    ]
     assert events[0]["pitch"] == 60
     assert events[1]["velocity"] == 88
 

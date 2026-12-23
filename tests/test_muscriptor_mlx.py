@@ -10,6 +10,7 @@ import mido
 import numpy as np
 import pytest
 import soundfile as sf
+from gpu_probe import needs_gpu
 
 from setloom.cli import main as cli_main
 from setloom.transcription.muscriptor_mlx import (
@@ -129,15 +130,24 @@ def test_midi_and_json_writers(tmp_path: Path) -> None:
     mid = mido.MidiFile(str(midi_path))
     assert mid.type == 1
     assert len(mid.tracks) == 3  # meta + bass + drums
+    now, played = 0.0, []
+    for message in mid:  # iterating a MidiFile yields delta times in seconds
+        now += message.time
+        if message.type in ("note_on", "note_off"):
+            played.append((message.type, message.channel, message.note, round(now, 2)))
+    assert sorted(played) == [
+        ("note_off", 0, 36, 1.0),
+        ("note_off", 9, 36, 0.51),
+        ("note_on", 0, 36, 0.5),
+        ("note_on", 9, 36, 0.5),
+    ]
     data = json.loads(json_path.read_text())
     assert len(data) == 2
     assert {d["instrument"] for d in data} == {"electric_bass", "drums"}
 
 
+@needs_gpu
 def test_mlx_runner_and_cli_with_synthetic_checkpoint(tmp_path: Path) -> None:
-    mx = pytest.importorskip("mlx.core")
-    if not mx.metal.is_available():
-        pytest.skip("Metal GPU required")
     from safetensors.numpy import save_file
 
     dim, heads, layers, card = 64, 4, 2, 1395

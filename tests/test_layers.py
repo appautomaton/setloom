@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Hermetic tests for the MLX BS-RoFormer core and the layer-lens logic.
 
-No model weights, no network, no audio files: a tiny randomly initialized MLX
-model proves the architecture and the chunked separate() path, the torch->MLX
+No model weights, no network, no audio files: a stand-in model proves that chunked
+separate() is transparent, a tiny randomly initialized MLX model proves the
+architecture and the public load-and-separate path, the torch->MLX
 key rename is checked against the known module tree, and load_weights is proven
 to leave the model in eval mode (dropout off) so inference is deterministic.
 """
@@ -10,11 +11,11 @@ to leave the model in eval mode (dropout off) so inference is deterministic.
 import numpy as np
 import pytest
 import yaml
+from gpu_probe import NO_GPU_REASON, needs_gpu
 
 mx = pytest.importorskip("mlx.core", reason="requires the optional anatomy group")
-if not mx.metal.is_available():
-    pytest.skip("MLX separation tests require an accessible Metal device", allow_module_level=True)
-pytest.importorskip("mlx_spectro", reason="requires the optional anatomy group")
+if NO_GPU_REASON is None:
+    pytest.importorskip("mlx_spectro", reason="requires the optional anatomy group")
 
 from mlx.utils import tree_flatten  # noqa: E402 -- load only after the optional backend checks
 
@@ -113,26 +114,19 @@ TINY = dict(
 )
 
 
-@pytest.fixture(scope="module")
-def tiny_model():
-    return separation.build_model({"model": TINY})
+@needs_gpu
+def test_separate_adds_no_level_change_or_seams_of_its_own() -> None:
+    class Echo:
+        num_stems = 2
 
+        def __call__(self, audio):
+            return mx.stack([audio, -0.5 * audio], axis=1)
 
-def test_tiny_model_forward_shape(tiny_model) -> None:
-    audio = mx.array(np.random.default_rng(0).standard_normal((1, 2, 8000)).astype(np.float32))
-    out = np.array(tiny_model(audio))
-    assert out.shape == (1, 2, 2, 8000)
-    assert np.isfinite(out).all()
-
-
-def test_separate_preserves_length_and_names(tiny_model) -> None:
-    rng = np.random.default_rng(0)
-    mix = rng.standard_normal((2, 12000)).astype(np.float32) * 0.1
-    stems = separation.separate(tiny_model, mix, ["a", "b"], chunk_size=4096, num_overlap=2)
-    assert sorted(stems) == ["a", "b"]
-    for stem in stems.values():
-        assert stem.shape == (2, 12000)
-        assert np.isfinite(stem).all()
+    mix = np.random.default_rng(0).standard_normal((2, 12000)).astype(np.float32) * 0.1
+    stems = separation.separate(Echo(), mix, ["a", "b"], chunk_size=4096, num_overlap=2)
+    assert list(stems) == ["a", "b"]
+    np.testing.assert_allclose(stems["a"], mix, atol=1e-6)
+    np.testing.assert_allclose(stems["b"], -0.5 * mix, atol=1e-6)
 
 
 def test_config_loader_accepts_python_tuple(tmp_path) -> None:
@@ -254,6 +248,7 @@ def test_read_torch_state_dict_unwraps_nested(tmp_path, monkeypatch) -> None:
     assert np.allclose(got["b"], [1.0, 2.0, 3.0])
 
 
+@needs_gpu
 def test_load_weights_sets_eval_mode_so_dropout_is_disabled(tmp_path) -> None:
     # Regression: MLX modules default to training mode; the architecture's dropout
     # would then randomly perturb inference. load_weights must switch to eval.
@@ -268,6 +263,7 @@ def test_load_weights_sets_eval_mode_so_dropout_is_disabled(tmp_path) -> None:
     assert np.array_equal(first, second)  # deterministic only if dropout is off
 
 
+@needs_gpu
 def test_ff_mult_is_fixed_not_tied_to_mlp_expansion_factor() -> None:
     # Regression: the transformer FF expansion is a fixed 4; mlp_expansion_factor
     # sizes only the mask MLP. Conflating them broke the 53-stem checkpoint.
@@ -286,6 +282,7 @@ def test_chunk_size_prefers_inference_over_audio() -> None:
     assert separation.chunk_size({"audio": {"chunk_size": 588800}}) == 588800  # fall back
 
 
+@needs_gpu
 def test_load_model_and_separate_track_roundtrip(tmp_path) -> None:
     # The two-call public API: load_model resolves the sibling .yaml + bf16 weights,
     # and separate_track derives names + chunk settings from the config. bf16 weights

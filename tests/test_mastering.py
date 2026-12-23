@@ -102,6 +102,10 @@ def test_write_master_checks_the_actual_output_without_chasing_target(
     )
     assert report["within_target_tolerance"] is expected
     assert report["within_peak_ceiling"]
-    assert report["measured"]["integrated_lufs"] == pytest.approx(-20 + drive, abs=0.2)
+    written = measure_loudness(path)
+    assert written["integrated_lufs"] == pytest.approx(-20 + drive, abs=0.2)
+    assert report["measured"]["integrated_lufs"] == pytest.approx(
+        written["integrated_lufs"], abs=0.02
+    )
     assert sf.info(path).subtype == "PCM_24"
     np.testing.assert_array_equal(audio, before)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import numpy as np
+from gpu_probe import needs_gpu
 
 from setloom.anatomy.triage import spectral_residual_audit, triage_stems, triage_summary_dict
 
@@ -182,8 +183,7 @@ def test_spectral_residual_audit_catches_dropped_midband_layer() -> None:
     assert float(holes[0]["missing_db"]) > 15.0
 
 
-def test_selective_roformer_stems_and_parallel_cpu_bounds() -> None:
-    from setloom.anatomy.roformer import separate as rf
+def test_parallel_part_renders_stay_within_cpu_bounds() -> None:
     from setloom.sampler import MAX_CPU_WORKERS, bounded_cpu_workers, render_parts_parallel
 
     assert 1 <= bounded_cpu_workers(99) <= MAX_CPU_WORKERS == 6
@@ -195,6 +195,11 @@ def test_selective_roformer_stems_and_parallel_cpu_bounds() -> None:
         max_workers=4,
     )
     assert set(parts) == {"a", "b"}
+
+
+@needs_gpu
+def test_selective_roformer_stems_match_the_full_separation() -> None:
+    from setloom.anatomy.roformer import separate as rf
 
     model = rf.build_model(
         {

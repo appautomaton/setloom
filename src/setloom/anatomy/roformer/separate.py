@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 os.environ.setdefault("MLX_ENABLE_TF32", "0")
 
@@ -32,9 +33,11 @@ import mlx.core as mx
 import numpy as np
 import yaml
 
-from setloom.anatomy.roformer.model import BSRoformer
 from setloom.anatomy.roformer.weights import convert, load_weights  # noqa: F401  (re-exported)
 from setloom.gpu import uses_gpu
+
+if TYPE_CHECKING:
+    from setloom.anatomy.roformer.model import BSRoformer
 
 
 class _ConfigLoader(yaml.SafeLoader):
@@ -53,6 +56,9 @@ def load_config(path: Path | str) -> dict:
 
 
 def build_model(config: dict) -> BSRoformer:
+    # Importing the network needs a GPU; loading configs and exporting stems does not.
+    from setloom.anatomy.roformer.model import BSRoformer
+
     return BSRoformer(**dict(config["model"]))
 
 

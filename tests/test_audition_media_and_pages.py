@@ -147,11 +147,11 @@ def test_pages_staging_blocks_lossless_and_secret_leaks_and_redacts_logs(tmp_pat
     raw_wav = root / "render/mix.wav"
     raw_wav.parent.mkdir(parents=True)
     sf.write(raw_wav, _sine_stereo(0.2, duration_s=0.5), 44_100)
-    encode_aac_preview(raw_wav, root / "audio/mix.m4a")
-    build_page(root, Session("Song", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"))
+    encode_mp3_preview(raw_wav, root / "audio/mix.mp3")
+    build_page(root, Session("Song", (AudioOption("mix", "Mix", "audio/mix.mp3"),), "mix"))
 
     fake_secret = "cf_secret_token_9876543210"
-    env_file = tmp_path / ".env.test"
+    env_file = tmp_path / "cloudflare.env"
     env_file.write_text(
         f"CLOUDFLARE_API_TOKEN={fake_secret}\nCLOUDFLARE_ACCOUNT_ID=acct_1234567890\n",
         encoding="utf-8",
@@ -162,17 +162,17 @@ def test_pages_staging_blocks_lossless_and_secret_leaks_and_redacts_logs(tmp_pat
         root, out_dir, project="setloom", branch="song-preview", env_file=env_file
     )
     assert receipt["file_count"] == 2
-    assert sorted(r["path"] for r in receipt["assets"]) == ["audio/mix.m4a", "index.html"]
+    assert sorted(r["path"] for r in receipt["assets"]) == ["audio/mix.mp3", "index.html"]
     assert not (out_dir / "source").exists()
 
     # Injecting a credential into HTML must abort staging without leaking the secret.
     leaked_root = tmp_path / "leaked"
-    shutil_audio = leaked_root / "audio/mix.m4a"
+    shutil_audio = leaked_root / "audio/mix.mp3"
     shutil_audio.parent.mkdir(parents=True)
-    shutil_audio.write_bytes((root / "audio/mix.m4a").read_bytes())
+    shutil_audio.write_bytes((root / "audio/mix.mp3").read_bytes())
     build_page(
         leaked_root,
-        Session("Leaked", (AudioOption("mix", "Mix", "audio/mix.m4a"),), "mix"),
+        Session("Leaked", (AudioOption("mix", "Mix", "audio/mix.mp3"),), "mix"),
         presentation={"note": fake_secret},
     )
     with pytest.raises(ValueError, match="Credential value detected") as exc_info:
@@ -193,6 +193,17 @@ def test_pages_staging_blocks_lossless_and_secret_leaks_and_redacts_logs(tmp_pat
         encoding="utf-8",
     )
     fake_wrangler.chmod(0o755)
+    # Staged media are hard links, so a later edit of the song reaches the staged copy too.
+    staged_page = out_dir / "index.html"
+    approved = staged_page.read_bytes()
+    staged_page.write_bytes(approved + b"<!-- edited after staging -->")
+    with pytest.raises(ValueError, match="changed since staging: index.html"):
+        pub.deploy_bundle(
+            out_dir, env_file=env_file, wrangler_bin=fake_wrangler, commit_message="Test deploy"
+        )
+    assert not (out_dir.parent / "deploy-output.txt").exists()  # Wrangler never ran
+    staged_page.write_bytes(approved)
+
     deployed = pub.deploy_bundle(
         out_dir,
         env_file=env_file,
@@ -203,6 +214,34 @@ def test_pages_staging_blocks_lossless_and_secret_leaks_and_redacts_logs(tmp_pat
     assert deployed["deployment_url"] == "https://abc123.setloom.pages.dev/"
     logged = (out_dir.parent / "deploy-output.txt").read_text(encoding="utf-8")
     assert fake_secret not in logged and "[redacted]" in logged
+
+
+def test_pages_staging_never_deletes_the_song_or_follows_links_out_of_it(tmp_path: Path) -> None:
+    pub = _load_publish_module()
+    library = tmp_path / "library"  # the folder around the song may be deleted if a guard fails
+    root = library / "song"
+    (root / "source").mkdir(parents=True)
+    (root / "source/take.json").write_text("{}", encoding="utf-8")
+    (root / "index.html").write_text('<a href="source/take.json">Take</a>', encoding="utf-8")
+
+    def files() -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in library.rglob("*") if p.is_file()}
+
+    before = files()
+    for out_dir in (root, root / "source", library):
+        with pytest.raises(ValueError, match="separate from the audition root"):
+            pub.stage_bundle(root, out_dir, project="setloom", branch="x", overwrite=True)
+        assert files() == before
+
+    # The private page links to nothing, so only the check on the page itself can refuse it.
+    private = tmp_path / "private.html"
+    private.write_text("<p>Private notes</p>", encoding="utf-8")
+    for name in ("source/take.json", "index.html"):
+        (root / name).unlink()
+        (root / name).symlink_to(private)
+        with pytest.raises(ValueError, match="out-of-root|inside audition root"):
+            pub.stage_bundle(root, tmp_path / "publish/public", project="setloom", branch="x")
+        assert not (tmp_path / "publish").exists()
 
 
 def test_waveform_summary_and_midi_notes_projection(tmp_path: Path) -> None:

@@ -117,8 +117,14 @@ def test_predict_activations_reuses_model_and_exact_frame_time_mapping(
     np.testing.assert_array_equal(activations.note, output["note"])
     np.testing.assert_array_equal(activations.onset, output["onset"])
     np.testing.assert_array_equal(activations.contour, output["contour"])
-    np.testing.assert_array_equal(activations.frame_times, basic_pitch._frame_times(3))
+    np.testing.assert_allclose(activations.frame_times, np.arange(3) * 256 / 22_050)
     assert activations.frame_times_s is activations.frame_times
+
+    # Each two-second window keeps 142 of its 172 frames but advances only 36,164 samples,
+    # 188 fewer than 142 hops, so plain hop counting runs 1.6 s late after five minutes.
+    window, frame = np.divmod(np.arange(26_000), 142)
+    expected = (window * 36_164 + frame * 256) / 22_050
+    np.testing.assert_allclose(basic_pitch._frame_times(26_000), expected, atol=256 / 22_050)
 
 
 def test_public_model_is_native_mlx_and_defaults_to_converted_directory():
