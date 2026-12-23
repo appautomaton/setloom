@@ -314,3 +314,32 @@ def test_comb_profile_antiphase_stereo_square_and_causal_predrop_silence():
     noise = np.random.default_rng(3).normal(0.0, 0.05, (low_sr * 2, 2)).astype(np.float32)
     ms_res = micro_slice_audit(noise, noise, low_sr)
     assert ms_res["texture_diffuseness"]["band_hz"][1] < low_sr / 2
+
+
+def test_mid_side_balance_sees_opposite_positions_with_identical_width():
+    sr = 24000
+    t = np.arange(sr // 4) / sr
+    low = 0.2 * np.sin(2 * np.pi * 250 * t)
+    high = 0.2 * np.sin(2 * np.pi * 3500 * t)
+    ref = np.column_stack([low + 0.5 * high, 0.5 * low + high])
+    report = mid_side_balance(ref, ref[:, ::-1] * 0.5, sr, match_loudness=False)
+    assert report["loudness_offset_lu"] == 0
+    offset = report["mid_replay_dbfs"] - report["mid_ref_dbfs"]
+    assert offset == pytest.approx(-6.02, abs=0.01)
+    assert report["right_minus_left_diff_db"] == 0
+    for name, direction in (("chest", -1), ("presence", 1)):
+        band = report["bands"][name]
+        assert band["side_to_mid_diff_db"] == 0
+        assert band["right_minus_left_ref_db"] == pytest.approx(direction * 6.02, abs=0.15)
+        assert band["right_minus_left_replay_db"] == -band["right_minus_left_ref_db"]
+        assert band["right_minus_left_diff_db"] == pytest.approx(-direction * 12.04, abs=0.3)
+
+
+def test_mid_side_balance_silent_and_one_sided():
+    ref = np.zeros((64, 2))
+    right = ref.copy()
+    right[10, 1] = 0.5
+    report = mid_side_balance(ref, right, 44100, match_loudness=False)
+    assert report["right_minus_left_ref_db"] == 0
+    assert 0 < report["right_minus_left_replay_db"] < 160
+    assert np.isfinite(report["bands"]["box"]["right_minus_left_diff_db"])

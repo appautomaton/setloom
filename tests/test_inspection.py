@@ -182,3 +182,37 @@ def test_bar_window_requires_tempo_and_input_cannot_be_overwritten(tmp_path):
     with pytest.raises(SystemExit, match="input paths"):
         main(["inspect", str(path), "--out", str(path)])
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("layout", [None, "stack", "side", "diff"])
+def test_linear_spectrogram_axis_and_bin_spacing(tmp_path, monkeypatch, layout):
+    source = tmp_path / "partials.wav"
+    t = np.arange(4096) / 8192
+    sf.write(source, 0.2 * np.sin(2 * np.pi * 512 * t), 8192)
+    args = ["inspect", str(source), "--view", "spectrogram", "--spectrogram-scale", "linear",
+            "--min-freq", "0", "--max-freq", "2048", "--out", str(tmp_path / "plot.png")]
+    if layout:
+        args.extend(["--compare", str(source), "--compare-layout", layout])
+
+    def check_axes(fig, out, dpi, *, announce):
+        try:
+            assert len(fig.axes) == (2 if layout in ("stack", "side") else 1)
+            for ax in fig.axes:
+                assert ax.get_yscale() == "linear"
+                assert ax.get_ylim()[0] == 0
+                points = ax.transData.transform([(0, 512), (0, 1024), (0, 1536)])
+                assert np.diff(points[:, 1], n=2)[0] == pytest.approx(0)
+        finally:
+            inspection.plt.close(fig)
+        return out
+
+    monkeypatch.setattr(inspection, "save", check_axes)
+    assert main(args) == 0
+
+
+def test_zero_frequency_requires_linear_hz_axis(tmp_path):
+    source = tmp_path / "tone.wav"
+    sf.write(source, np.zeros(2048), 8000)
+    for kwargs in ({}, {"spectrogram_scale": "linear", "pitch_labels": True}):
+        with pytest.raises(SystemExit, match="min-freq"):
+            inspection.render_audio_inspection(source, view="spectrogram", min_freq=0, **kwargs)

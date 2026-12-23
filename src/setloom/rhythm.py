@@ -16,6 +16,8 @@ import soundfile as sf
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, find_peaks, sosfilt
 
+from setloom.channels import SIGNALS, InspectionSignal, analysis_signal
+
 
 @dataclass(frozen=True)
 class FrequencyBand:
@@ -82,10 +84,13 @@ def analyze_rhythm(
     envelope_ms: float = 8,
     hop_ms: float = 2,
     peak_distance_ms: float = 30,
+    signal: InspectionSignal | None = None,
+    channel: int | None = None,
 ) -> dict:
     """Return JSON-ready measurements with absolute file times and PCM provenance.
 
-    Channels are averaged in *power*, preserving anti-phase energy. A causal
+    By default, averaging channel power preserves anti-phase energy. Select
+    a signal or channel to follow its envelope before and after a hit. A causal
     order-3 Butterworth bandpass precedes a centered RMS envelope. Bounded
     pre-roll warms the filters; their frequency-dependent delay is not corrected.
     Maxima are therefore acoustic landmarks, not exact onsets. Grid timing is
@@ -94,6 +99,14 @@ def analyze_rhythm(
     path = Path(audio)
     info = sf.info(path)
     sr = info.samplerate
+    if signal is not None and signal not in SIGNALS:
+        raise ValueError(f"unknown analysis signal: {signal!r}")
+    if channel is not None:
+        if signal not in (None, "channel"):
+            raise ValueError("use a channel index only with the channel signal")
+        if not isinstance(channel, int) or not 0 <= channel < info.channels:
+            raise ValueError(f"channel must be between 0 and {info.channels - 1}")
+        signal = "channel"
     end = info.frames / sr if end is None else end
     if not all(np.isfinite(v) for v in (start, end)) or start < 0 or end <= start:
         raise ValueError("require finite window bounds with 0 <= start < end")
@@ -129,6 +142,14 @@ def analyze_rhythm(
     pcm, _ = sf.read(path, start=read_start, stop=read_end, dtype="float32", always_2d=True)
     if not np.isfinite(pcm).all():
         raise ValueError("audio contains non-finite samples")
+    # Keep the source fingerprint independent of the chosen projection.
+    fingerprint = hashlib.sha256(pcm.astype("<f4").tobytes()).hexdigest()
+    selected = "power"
+    reduction = "mean power across file channels, not mono fold-down"
+    if signal is not None:
+        samples, selected = analysis_signal(pcm, signal, channel or 0)
+        pcm = samples[:, None]
+        reduction = f"power of {selected}"
     left = start_frame - read_start
     right = end_frame - read_start
     # Anchor envelope sampling to file zero so adjacent inspections use the same
@@ -147,12 +168,13 @@ def analyze_rhythm(
             "total_frames": info.frames,
             "analysis_frames": [start_frame, end_frame],
             "read_frames": [read_start, read_end],
-            "decoded_read_sha256": hashlib.sha256(pcm.astype("<f4").tobytes()).hexdigest(),
+            "decoded_read_sha256": fingerprint,
         },
         "window_seconds": [start, end],
         "method": {
             "filter": "causal Butterworth bandpass, order 3; delay is not corrected",
-            "channel_reduction": "mean power across file channels, not mono fold-down",
+            "signal": selected,
+            "channel_reduction": reduction,
             "level_unit": "RMS dBFS, floor -200 dBFS; no gain normalization",
             "envelope_frames": envelope_frames, "hop_frames": hop_frames,
             "requested_envelope_ms": envelope_ms, "requested_hop_ms": hop_ms,
@@ -251,6 +273,9 @@ def compare_rhythm_grid(
         raise ValueError("use the same tempo, origin and subdivision grid")
     if reference["method"]["grid_windows_ms"] != replay["method"]["grid_windows_ms"]:
         raise ValueError("use matching grid windows")
+    # Reports written before signal selection always used mean channel power.
+    if reference["method"].get("signal", "power") != replay["method"].get("signal", "power"):
+        raise ValueError("use matching analysis signals")
 
     def bands(report):
         return {

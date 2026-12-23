@@ -59,6 +59,13 @@ time (`probe_surge_patch`), distinguishes `bypass_time_fx` from `bypass_all_fx`
 gap-segmented MIDI with block-rate parameter automation and 14-bit pitch bend
 (`render_surge_window`, `render_surge_segments`).
 
+Pedalboard holds one value per controller in each block. Pass `buffer_size=64` when
+you send CC or pitch bend straight to the plug-in. At the default of 8,192 samples,
+a filter sweep or glide moves in steps of about 0.2 s. `render_surge_window` updates
+its automation every 15 ms, and a smaller `block_s` follows faster moves. Surge starts
+notes on 32-sample boundaries, so a hit can land up to 0.7 ms late. When a kick has to
+line up with a recording's waveform, render one hit and place it at the exact sample.
+
 `setloom.surge_patch.SurgePatch` writes your own `.fxp` presets with modulation. Set
 oscillators, filters and envelopes by host name with `from_params`, route velocity,
 envelopes, LFOs, the wheel or expression with `modulate`, draw a one-shot curve such as a
@@ -137,11 +144,15 @@ unchanged backing assets via hardlinks, and remove superseded reproducible scrat
 ### Short listening clips
 
 Use `setloom audition clip input.flac --start 42 --duration 2 --mono --out tmp/study/check.mp3`
-to inspect one gesture (`--sample-rate 48000 --bitrate 128k` without `--mono` for
-stereo full-air checks up to 5 s, or `ffmpeg -ss <start> -t <secs> -i <src> -ac 2 -ar 48000 -b:a 128k`
-for longer excerpts inside a disposable `audio-inspect` subagent). By default the command
-writes a 24 kHz MP3 or M4A to disk, defaults to three seconds, and limits each file
-proportionally from the 64 KiB (96 kb/s) baseline.
+to hear one gesture. For stereo and high frequencies, drop `--mono` and use
+`--sample-rate 48000 --bitrate 128k`. The command writes up to five seconds of
+MP3 or M4A. The defaults are three seconds and 24 kHz. The size limit starts at
+64 KiB and scales up for bitrates above 96 kb/s.
+
+For MP3 below 32 kHz, Setloom uses the `lame` executable when available.
+Some FFmpeg builds leave 529 extra samples at the front of a 24 kHz clip,
+shifting the attack by 22 ms. If FFmpeg is the only encoder available and
+the decoded MP3 length is wrong, use 44.1 or 48 kHz.
 
 Keep decoded audio and full renders local. Send one short compressed excerpt at
 a time through an audio-capable tool. Audio input limits can apply across clips,
@@ -183,6 +194,12 @@ uv run --no-sync setloom inspect synth.wav --start 200 --end 204 \
   --min-freq 100 --max-freq 5000 --fft-size 8192 --hop-size 256 \
   --pitch-labels --out tmp/inspection/synth-partials.png
 ```
+
+The spectrogram defaults to a logarithmic frequency axis. Use
+`--spectrogram-scale linear` for equal spacing in Hz when following harmonic
+ladders. The single and comparison views use the same FFT bins. To include
+DC, use `--min-freq 0` on a linear spectrogram or waveform/spectrogram pair
+without pitch labels. The separate spectrum panel uses a log axis.
 
 Use a longer FFT window to distinguish nearby partials, and a shorter one
 (for example 1024 samples at 44.1 kHz) to inspect fast attacks. A small hop gives
@@ -231,8 +248,15 @@ align cropped excerpts to their source timeline before comparing. The command
 does not align, loudness-match, export, or play audio. Labels include filenames.
 `--grid off` hides lines only; a supplied BPM still enables JSON grid sampling.
 
+When two attacks match but one rings longer, use the spectrogram to find the
+band that lingers. Run the same rhythm comparison with `--signal mid` and
+`--signal side` in that band. The plot and JSON identify the signal. Compare
+the fall from each attack to its tail. If the strokes fall off the grid or
+the next one lands inside the tail window, read the envelope at the actual
+stroke times.
+
 The Python API is `setloom.rhythm.analyze_rhythm(path, start=..., end=...,
-bpm=..., grid_origin=..., bands=(FrequencyBand("high", 6500, 14000),))`.
+bpm=..., grid_origin=..., signal="side", bands=(FrequencyBand("high", 6500, 14000),))`.
 Both `analyze_rhythm` and `FrequencyBand` are imported from `setloom.rhythm`.
 It returns a JSON-ready dictionary without creating files or loading ML models.
 Use this API in per-track scripts instead of copying DSP from scratch reports.
@@ -243,8 +267,12 @@ Interpretation limits:
   (6500–14000). They are observation ranges, not instrument identities. Defaults
   truncate/omit bands above 95% of Nyquist; reports record the actual bounds.
   Repeat `--band NAME:LOW:HIGH` to specify other ranges explicitly.
-- Channels are averaged in power, preserving energy that could cancel in a mono
-  fold-down. Levels are **RMS dBFS**, not spectrogram bin amplitude or LUFS. A
+- By default, rhythm analysis averages channel power, preserving energy that
+  could cancel in a mono fold-down. Use `--channel N` for one file channel or
+  `--signal left|right|mid|side|mono` to select a signal before filtering.
+  Mid is (L + R) / 2, Side is (L − R) / 2 and mono averages all channels.
+  A mono file supplies the same samples to L and R, so its Side is silent.
+  Levels are **RMS dBFS**, not spectrogram bin amplitude or LUFS. A
   peak-0.1 sine in a flat passband has approximately -23.01 dBFS RMS.
 - The order-3 causal bandpass has frequency-dependent delay. Its maxima are
   acoustic landmarks, not exact onsets. The centered envelope defaults to 8 ms
@@ -265,13 +293,21 @@ Interpretation limits:
   slot) to diagnose off-beat pocket deficits, sub decay spilling into rest slots
   and dry mid-high gaps.
 - **`setloom.anatomy.comparison.mid_side_balance(reference, replay, sample_rate)`**:
-  loudness-matches aligned stereo arrays and reports Mid/Side band levels,
-  Side-to-Mid width differences and Mid crest factor across `low`, `chest`, `box`,
-  `presence` and `air`.
-- **`setloom.rhythm.compare_rhythm_grid(reference, replay, *, cycle_steps=16, field="attack_rms_dbfs")`**:
-  compares paired `analyze_rhythm` JSON evidence (`attack_rms_dbfs` or
-  `tail_rms_dbfs` across `16` or `32` steps), returning median differences and the
-  timestamp of the largest signed discrepancy (positive = louder in replay).
+  loudness-matches aligned stereo arrays by default. Use `match_loudness=False`
+  to preserve a fixed comparison gain across successive windows. The report
+  includes Mid crest factor, Mid/Side levels and Side-to-Mid width. Overall
+  and per-band `right_minus_left_ref_db` and `right_minus_left_replay_db`
+  give right minus left RMS in dB. Positive values indicate more right-channel
+  energy. `right_minus_left_diff_db` is replay minus reference. A channel swap
+  reverses balance while preserving width. Check audibility before interpreting
+  ratios near the measurement floor. Pass `bands` as a sequence of
+  `setloom.rhythm.FrequencyBand` objects to isolate a register.
+- **`setloom.rhythm.compare_rhythm_grid(reference, replay, *, cycle_steps, field="attack_rms_dbfs")`**
+  pairs measurements at the same grid positions and groups them by slot in
+  the cycle you specify. Use matching signals, bands, grids and windows.
+  Choose `tail_vs_attack_db` to compare decay. A positive delta means the
+  replay retains more level relative to its attack. Each slot includes the
+  median delta and the signed difference and time of the largest deviation.
 - **`setloom.anatomy.triage.spectral_residual_audit(reference, replay, sample_rate)`**:
   flags time windows where the replay lacks broadband or band energy (channel-power
   averaged; inspect shorter windows for transient fills and check Mid/Side width
@@ -341,7 +377,8 @@ uv run --no-sync setloom separate reference.mp3 --stems bass,kick --out tmp/trac
   (converting an `.mp3` source or neural estimate to `.wav` recovers no extra
   signal precision and inflates storage roughly 80x), and inspect sub-millisecond
   beater transients directly on the original full mix rather than separated drum
-  stems. Reserve `--format flac` or `--format wav` on `--stems` for lossless
+  stems. A separated kick can lose 30 to 50 dB of its click above 1 kHz, so
+  matching a sample to the stem picks a dull drum. Reserve `--format flac` or `--format wav` on `--stems` for lossless
   inputs requiring unscaled float analysis.
 
 The separation model reuses converted MLX weights. The legacy diagnostic

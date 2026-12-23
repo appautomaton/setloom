@@ -51,13 +51,14 @@ def encode_listening_clip(
     if sample_rate <= 0:
         raise ValueError("sample_rate must be positive")
     eff_bitrate = bitrate if bitrate is not None else ("64k" if mono else "96k")
-    kbps_num = 96.0
-    if eff_bitrate.lower().endswith("k"):
-        try:
-            kbps_num = max(96.0, float(eff_bitrate[:-1]))
-        except ValueError as exc:
-            raise ValueError(f"Invalid bitrate {eff_bitrate!r}; expected e.g. '96k' or '128k'") from exc
-    max_bytes = int(math.ceil(MAX_CLIP_BYTES * (kbps_num / 96.0)))
+    try:
+        kbps = (float(eff_bitrate[:-1]) if eff_bitrate.lower().endswith("k")
+                else float(eff_bitrate) / 1000)
+    except ValueError as exc:
+        raise ValueError(f"Invalid bitrate {eff_bitrate!r}; expected e.g. '96k' or '128k'") from exc
+    if not math.isfinite(kbps) or kbps <= 0:
+        raise ValueError("bitrate must be finite and positive")
+    max_bytes = math.ceil(MAX_CLIP_BYTES * max(1.0, kbps / 96.0))
     src = Path(source).resolve(strict=True)
     dst = Path(target)
     suffix = dst.suffix.lower()
@@ -72,39 +73,27 @@ def encode_listening_clip(
     seek = max(0.0, start - 1.0)
     with tempfile.TemporaryDirectory(dir=dst.parent, prefix=".clip-") as tmp:
         pending = Path(tmp) / f"excerpt{suffix}"
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-v",
-                "error",
-                "-ss",
-                f"{seek:.9f}",
-                "-i",
-                str(src),
-                "-ss",
-                f"{start - seek:.9f}",
-                "-t",
-                f"{duration:.9f}",
-                "-map",
-                "0:a:0",
-                "-map_metadata",
-                "-1",
-                "-map_chapters",
-                "-1",
-                "-vn",
-                "-ar",
-                str(int(sample_rate)),
-                "-ac",
-                "1" if mono else "2",
-                "-c:a",
-                "libmp3lame" if suffix == ".mp3" else "aac",
-                "-b:a",
-                eff_bitrate,
-                str(pending),
-            ],
-            check=True,
-        )
+        cut = [
+            "ffmpeg", "-nostdin", "-v", "error",
+            "-ss", f"{seek:.9f}", "-i", str(src),
+            "-ss", f"{start - seek:.9f}", "-t", f"{duration:.9f}",
+            "-map", "0:a:0", "-map_metadata", "-1", "-map_chapters", "-1", "-vn",
+            "-ar", str(sample_rate), "-ac", "1" if mono else "2",
+        ]
+        # FFmpeg 9.1 can leave 529 samples of encoder delay on low-rate MP3s.
+        # Let LAME write its own gapless header on a seekable file. Only the
+        # requested few seconds of decoded audio pass through memory.
+        lame = shutil.which("lame") if suffix == ".mp3" and sample_rate < 32_000 else None
+        if lame:
+            pcm = subprocess.check_output([*cut, "-c:a", "pcm_s24le", "-f", "wav", "-"])
+            subprocess.run(
+                [lame, "--silent", "--resample", str(sample_rate), "-b", f"{kbps:g}",
+                 "-", str(pending)],
+                input=pcm, check=True,
+            )
+        else:
+            codec = "libmp3lame" if suffix == ".mp3" else "aac"
+            subprocess.run([*cut, "-c:a", codec, "-b:a", eff_bitrate, str(pending)], check=True)
         # A seek past EOF can exit successfully with a header-only container.
         if not 0 < pending.stat().st_size <= max_bytes:
             raise ValueError("Empty or oversized listening clip")
@@ -128,8 +117,14 @@ def encode_listening_clip(
         # Count decoded samples so MP3 encoder delay cannot hide a short read.
         # The last AAC frame can contain up to 1023 samples of padding.
         samples = sum(int(line) for line in probe.stdout.splitlines() if line.strip())
-        if not samples or samples + 1 < duration * 24_000:
+        expected = round(duration * sample_rate)
+        if not samples or samples + 1 < expected:
             raise ValueError("Requested window extends beyond the audio")
+        if suffix == ".mp3" and samples > expected + 1:
+            raise ValueError(
+                f"MP3 decoded to {samples} samples, expected {expected}. "
+                "Use a 44100 or 48000 Hz clip for precise timing."
+            )
         pending.replace(dst)
     return dst
 

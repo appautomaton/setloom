@@ -334,7 +334,11 @@ def mid_side_balance(
     bands: Sequence | None = None,
     match_loudness: bool = True,
 ) -> dict[str, object]:
-    """Compare stereo Mid/Side energy across bands and Mid crest factor against a full mix.
+    """Compare Mid/Side energy, right-minus-left balance and Mid crest factor.
+
+    Positive right_minus_left values mean more energy on the right. Relative
+    levels alone cannot locate an instrument in a mix. Set match_loudness=False
+    when checking successive events at a shared gain.
 
     Use this on the full original mix rather than a de-reverbed vocal stem, because
     source separators strip diffuse stereo reverb air into accompaniment tracks.
@@ -403,6 +407,21 @@ def mid_side_balance(
         p99 = max(float(np.percentile(np.abs(x), 99.0)), 1e-8)
         return float(20.0 * np.log10(p99 / rms))
 
+    def _balance(ref_db: float, rep_db: float) -> dict[str, float]:
+        return {
+            "right_minus_left_ref_db": round(ref_db, 2),
+            "right_minus_left_replay_db": round(rep_db, 2),
+            "right_minus_left_diff_db": round(rep_db - ref_db, 2),
+        }
+
+    def _band_levels(
+        mid: np.ndarray, side: np.ndarray, sos: np.ndarray
+    ) -> tuple[float, float, float]:
+        # Recover L/R from the same filtered signals used for width.
+        flt = signal.sosfiltfilt if len(mid) > 3 * (2 * sos.shape[0] + 1) else signal.sosfilt
+        m, s = flt(sos, mid), flt(sos, side)
+        return _rms_db(m), _rms_db(s), _rms_db(m - s) - _rms_db(m + s)
+
     mid_ref_db = _rms_db(ref_mid)
     mid_rep_db = _rms_db(rep_mid)
     side_ref_db = _rms_db(ref_side)
@@ -419,13 +438,8 @@ def mid_side_balance(
         sos = signal.butter(
             4, [band.low_hz, band.high_hz], btype="bandpass", fs=sample_rate, output="sos"
         )
-        use_filtfilt = len(ref_mid) > 3 * (2 * sos.shape[0] + 1)
-        flt = signal.sosfiltfilt if use_filtfilt else signal.sosfilt
-
-        bm_ref = _rms_db(flt(sos, ref_mid))
-        bm_rep = _rms_db(flt(sos, rep_mid))
-        bs_ref = _rms_db(flt(sos, ref_side))
-        bs_rep = _rms_db(flt(sos, rep_side))
+        bm_ref, bs_ref, lr_ref = _band_levels(ref_mid, ref_side, sos)
+        bm_rep, bs_rep, lr_rep = _band_levels(rep_mid, rep_side, sos)
         bs2m_ref = bs_ref - bm_ref
         bs2m_rep = bs_rep - bm_rep
         band_reports[band.name] = {
@@ -440,6 +454,7 @@ def mid_side_balance(
             "side_to_mid_ref_db": round(bs2m_ref, 2),
             "side_to_mid_replay_db": round(bs2m_rep, 2),
             "side_to_mid_diff_db": round(bs2m_rep - bs2m_ref, 2),
+            **_balance(lr_ref, lr_rep),
         }
 
     return {
@@ -451,6 +466,10 @@ def mid_side_balance(
         "side_to_mid_ref_db": round(s2m_ref, 2),
         "side_to_mid_replay_db": round(s2m_rep, 2),
         "side_to_mid_diff_db": round(s2m_rep - s2m_ref, 2),
+        **_balance(
+            _rms_db(ref_a[:, 1]) - _rms_db(ref_a[:, 0]),
+            _rms_db(rep_a[:, 1]) - _rms_db(rep_a[:, 0]),
+        ),
         "mid_crest_ref_db": round(crest_ref, 2),
         "mid_crest_replay_db": round(crest_rep, 2),
         "mid_crest_diff_db": round(crest_rep - crest_ref, 2),

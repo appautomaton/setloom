@@ -32,6 +32,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
+from setloom.channels import SIGNALS, InspectionSignal, analysis_signal
 from setloom.rhythm import FrequencyBand, analyze_rhythm, grid_positions
 
 BG = "#05070a"
@@ -57,7 +58,6 @@ LEGEND_SIZE = 15
 
 CompareLayout = Literal["overlay", "stack", "side", "diff"]
 GridMode = Literal["off", "beats", "bars", "subdivisions"]
-InspectionSignal = Literal["channel", "left", "right", "mid", "side", "mono"]
 InspectionView = Literal["both", "wave", "spectrogram", "spectrum", "stereo", "all", "rhythm"]
 
 
@@ -72,8 +72,8 @@ class AudioInspectionRequest:
     compare_label_b: str = "B"
     compare_layout: CompareLayout = "overlay"
     bpm: float | None = None
-    channel: int = 0
-    signal: InspectionSignal = "channel"
+    channel: int | None = None
+    signal: InspectionSignal | None = None
     start: float = 0.0
     end: float | None = None
     bar_start: float | None = None
@@ -95,6 +95,7 @@ class AudioInspectionRequest:
     dpi: int = 160
     width_px: int = DEFAULT_WIDTH_PX
     height_px: int | None = None
+    spectrogram_scale: Literal["log", "linear"] = "log"
 
     def to_namespace(self) -> argparse.Namespace:
         values = {field.name: getattr(self, field.name) for field in fields(self)}
@@ -148,12 +149,12 @@ def configure_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser
         help="comparison layout; heatmap overlay is disallowed for spectrograms; use side, stack, or diff",
     )
     parser.add_argument("--bpm", type=float, help="known tempo for grid/bar coordinates; no tempo is assumed")
-    parser.add_argument("--channel", type=int, default=0, help="real file channel index used when --signal channel")
+    parser.add_argument("--channel", type=int, help="select a file channel by zero-based index")
     parser.add_argument(
         "--signal",
-        choices=["channel", "left", "right", "mid", "side", "mono"],
-        default="channel",
-        help="analysis signal for waveform/spectrogram/spectrum; mid/side/mono are derived from L/R",
+        choices=SIGNALS,
+        help="signal for wave, spectrogram, spectrum or rhythm "
+             "(default: mean channel power for rhythm, channel 0 otherwise)",
     )
     parser.add_argument("--start", type=float, default=0.0, help="window start in seconds")
     parser.add_argument("--end", type=float, help="window end in seconds")
@@ -177,6 +178,10 @@ def configure_parser(parser: argparse.ArgumentParser) -> argparse.ArgumentParser
     parser.add_argument("--max-freq", type=float, default=12000.0)
     parser.add_argument("--fft-size", type=int, default=2048, help="spectrogram window in samples; longer windows resolve pitch more finely but smear attacks")
     parser.add_argument("--hop-size", type=int, default=512, help="spectrogram step in samples; a smaller step does not improve the window's time resolution")
+    parser.add_argument(
+        "--spectrogram-scale", choices=("log", "linear"), default="log",
+        help="frequency axis for spectrograms (linear shows equal harmonic spacing)",
+    )
     parser.add_argument("--pitch-labels", action="store_true", help="label spectrogram frequencies as equal-tempered notes (A4=440 Hz); harmonics are not necessarily played notes")
     parser.add_argument("--dpi", type=int, default=160)
     parser.add_argument("--width-px", type=int, default=DEFAULT_WIDTH_PX, help="target output width in pixels")
@@ -322,6 +327,7 @@ def draw_spectrogram(
     cmap: str = CMAP,
     *,
     pitch_labels: bool = False,
+    spectrogram_scale: str = "log",
     time_step_s: float | None = None,
     difference: bool = False,
 ) -> None:
@@ -344,8 +350,9 @@ def draw_spectrogram(
         cmap=cmap,
         rasterized=True,
     )
-    ax.set_yscale("log")
-    ax.set_ylim(max(freq_edges[0], 1e-6), freq_edges[-1])
+    ax.set_yscale(spectrogram_scale)
+    floor = 0.0 if spectrogram_scale == "linear" else 1e-6
+    ax.set_ylim(max(freq_edges[0], floor), freq_edges[-1])
     if pitch_labels:
         lo, hi = 69 + 12 * np.log2(np.array([freqs[0], freqs[-1]]) / 440.0)
         step = 1 if hi - lo <= 16 else 3 if hi - lo <= 48 else 12
@@ -353,7 +360,7 @@ def draw_spectrogram(
         names = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
         ax.set_yticks(440 * 2.0 ** ((pitches - 69) / 12))
         ax.set_yticklabels([f"{names[p % 12]}{p // 12 - 1}" for p in pitches])
-    else:
+    elif spectrogram_scale == "log":
         ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0, numticks=5))
     ax.yaxis.set_minor_locator(ticker.NullLocator())
     ax.set_ylabel("pitch reference (A4=440 Hz)" if pitch_labels else "Hz")
@@ -369,6 +376,7 @@ def plot_spectrogram(
     ax: plt.Axes, x: np.ndarray, sr: int, start_s: float, max_freq: float,
     *, min_freq: float = 20.0, fft_size: int = 2048, hop_size: int = 512,
     pitch_labels: bool = False,
+    spectrogram_scale: str = "log",
 ) -> None:
     freqs, times, spec_db = spectrogram_db(
         x, sr, max_freq, min_freq=min_freq, fft_size=fft_size, hop_size=hop_size,
@@ -376,7 +384,8 @@ def plot_spectrogram(
     lo, hi = np.quantile(spec_db, [0.05, 0.997])
     draw_spectrogram(
         ax, freqs, times, spec_db, start_s, lo, max(hi, lo + 1.0),
-        pitch_labels=pitch_labels, time_step_s=min(hop_size, len(x)) / sr,
+        spectrogram_scale=spectrogram_scale, pitch_labels=pitch_labels,
+        time_step_s=min(hop_size, len(x)) / sr,
     )
 
 
@@ -498,23 +507,6 @@ def inspection_output_path(audio: Path, kind: str, explicit: str | Path | None) 
 def channel_data(y: np.ndarray, channel: int) -> np.ndarray:
     ch = min(max(channel, 0), y.shape[1] - 1)
     return y[:, ch]
-
-
-def analysis_signal(y: np.ndarray, mode: str, channel: int) -> tuple[np.ndarray, str]:
-    left = y[:, 0]
-    right = y[:, min(1, y.shape[1] - 1)]
-    if mode == "channel":
-        ch = min(max(channel, 0), y.shape[1] - 1)
-        return y[:, ch], f"ch {ch}"
-    if mode == "left":
-        return left, "left"
-    if mode == "right":
-        return right, "right"
-    if mode == "mid":
-        return (left + right) * 0.5, "mid"
-    if mode == "side":
-        return (left - right) * 0.5, "side"
-    return np.mean(y, axis=1), "mono"
 
 
 def signal_title(mode: str, channel: int) -> str:
@@ -676,7 +668,10 @@ def render_compare(
         return save(fig, out, args.dpi, announce=announce)
 
     spec_options = dict(min_freq=args.min_freq, fft_size=args.fft_size, hop_size=args.hop_size)
-    draw_options = dict(pitch_labels=args.pitch_labels, time_step_s=min(args.hop_size, n) / sr)
+    draw_options = dict(
+        spectrogram_scale=args.spectrogram_scale, pitch_labels=args.pitch_labels,
+        time_step_s=min(args.hop_size, n) / sr,
+    )
     freqs_a, times_a, spec_a = spectrogram_db(x_a, sr, args.max_freq, **spec_options)
     freqs_b, times_b, spec_b = spectrogram_db(x_b, sr, args.max_freq, **spec_options)
     rows = min(spec_a.shape[0], spec_b.shape[0])
@@ -719,8 +714,6 @@ def render_rhythm(
     args: argparse.Namespace, paths: list[Path], start_s: float, end_s: float,
     *, announce: bool,
 ) -> Path:
-    if args.signal != "channel" or args.channel != 0:
-        raise SystemExit("rhythm measures mean channel power; --signal/--channel do not apply")
     if len(paths) > 1 and args.compare_layout not in ("overlay", "stack"):
         raise SystemExit("rhythm comparison supports --compare-layout overlay or stack")
     out = inspection_output_path(paths[0], "rhythm", args.out)
@@ -731,6 +724,7 @@ def render_rhythm(
             path, start=start_s, end=end_s, bpm=args.bpm, grid_origin=args.grid_origin,
             subdivisions=args.subdivisions, bands=args.band, envelope_ms=args.envelope_ms,
             hop_ms=args.envelope_hop_ms, peak_distance_ms=args.peak_distance_ms,
+            signal=args.signal, channel=args.channel,
         ) for path in paths]
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
@@ -741,9 +735,11 @@ def render_rhythm(
     stacked = len(paths) > 1 and args.compare_layout == "stack"
     rows = band_count * (len(paths) if stacked else 1)
     fig, axes = make_grid(rows, 1, args.width_px, args.height_px or 500 + 440 * rows, args.dpi)
+    mode = reports[0]["method"]["signal"]
+    source = "Mean channel power" if mode == "power" else f"Signal {mode}"
     set_figure_title(fig, (
         f"Rhythm evidence | {start_s:.3f}-{end_s:.3f}s | {args.envelope_ms:g} ms RMS\n"
-        "Mean channel power; dots = envelope maxima, not note onsets; no gain normalization"
+        f"{source} | Dots mark envelope peaks | No gain normalization"
     ))
     for i, band in enumerate(reports[0]["bands"]):
         values = []
@@ -802,15 +798,27 @@ def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Pat
         if compare_sr != sr:
             raise SystemExit(f"sample-rate mismatch: {sr} vs {compare_sr}")
         duration_s = min(duration_s, compare_info.frames / sr)
+    if args.spectrogram_scale not in {"log", "linear"}:
+        raise ValueError("spectrogram_scale must be log or linear")
+    linear = args.spectrogram_scale == "linear"
+    if linear and args.view not in {"spectrogram", "both", "all"}:
+        raise SystemExit("--spectrogram-scale linear requires a spectrogram panel")
+    allow_dc = linear and not args.pitch_labels and args.view != "all"
     if not (np.isfinite(args.min_freq) and np.isfinite(args.max_freq)
-            and 0 < args.min_freq < min(args.max_freq, sr / 2)):
-        raise SystemExit("require 0 < min-freq < max-freq, with min-freq below Nyquist")
+            and (args.min_freq > 0 or (allow_dc and args.min_freq == 0))
+            and args.min_freq < min(args.max_freq, sr / 2)):
+        bound = "<=" if allow_dc else "<"
+        raise SystemExit(f"require 0 {bound} min-freq < max-freq, with min-freq below Nyquist")
     if args.fft_size < 4 or not 1 <= args.hop_size <= args.fft_size:
         raise SystemExit("require fft-size >= 4 and 1 <= hop-size <= fft-size")
     start_s, end_s = window_seconds(args, duration_s)
     start_s, end_s = round(start_s * sr) / sr, round(end_s * sr) / sr
     if args.view == "rhythm":
         return render_rhythm(args, paths, start_s, end_s, announce=announce)
+    if args.signal is None:
+        args.signal = "channel"
+    if args.channel is None:
+        args.channel = 0
     y, _ = read_audio(path, start_s=start_s, end_s=end_s)
     y_compare = None
     if compare_path is not None:
@@ -838,7 +846,7 @@ def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Pat
     title = title_for(path, start_s, end_s, args)
     spec_options = dict(
         min_freq=args.min_freq, fft_size=args.fft_size, hop_size=args.hop_size,
-        pitch_labels=args.pitch_labels,
+        pitch_labels=args.pitch_labels, spectrogram_scale=args.spectrogram_scale,
     )
 
     if args.view == "wave":

@@ -7,7 +7,7 @@ import pytest
 import soundfile as sf
 
 from setloom.cli import main
-from setloom.rhythm import FrequencyBand, analyze_rhythm, grid_positions
+from setloom.rhythm import FrequencyBand, analyze_rhythm, compare_rhythm_grid, grid_positions
 
 BAND = (FrequencyBand("test", 250, 1800),)
 
@@ -50,6 +50,57 @@ def test_rms_calibration_and_antiphase_stereo_do_not_cancel(tmp_path):
     assert levels[0] == pytest.approx(-23.0103, abs=0.08)
     assert levels[1] == pytest.approx(levels[0], abs=1e-9)
     assert all(r["grid"] is None for r in results)
+
+
+def test_rhythm_signal_projects_before_measuring_power(tmp_path):
+    sr = 8000
+    tone = 0.1 * np.sin(2 * np.pi * 700 * np.arange(sr) / sr)
+    path = tmp_path / "stereo.wav"
+    sf.write(path, np.column_stack([tone, -tone / 2]), sr, subtype="FLOAT")
+
+    def inspect(**kwargs):
+        return analyze_rhythm(path, start=0.5, end=0.8, bands=BAND, bpm=120, **kwargs)
+
+    default = inspect()
+    assert default["method"]["signal"] == "power"
+    for mode, amplitude in [
+        ("left", 1), ("right", 0.5), ("mid", 0.25), ("side", 0.75), ("mono", 0.25),
+    ]:
+        report = inspect(signal=mode)
+        assert report["source"] == default["source"]
+        assert report["method"]["signal"] == mode
+        assert report["bands"][0]["rms_dbfs"] == pytest.approx(
+            20 * np.log10(0.1 * amplitude / np.sqrt(2)), abs=0.08
+        )
+    assert inspect(channel=0)["bands"] == inspect(signal="left")["bands"]
+    assert inspect(signal="channel", channel=1)["bands"] == inspect(signal="right")["bands"]
+    with pytest.raises(ValueError, match="matching analysis signals"):
+        compare_rhythm_grid(inspect(signal="side"), inspect(signal="mid"), cycle_steps=4)
+    legacy = inspect()
+    del legacy["method"]["signal"]
+    assert compare_rhythm_grid(legacy, default, cycle_steps=4)
+
+
+def test_cli_side_shows_a_longer_tail_under_the_same_center(tmp_path):
+    sr = 8000
+    t = np.arange(sr) / sr
+    mid = 0.45 * np.sin(2 * np.pi * 700 * t)
+    paths = [tmp_path / "short.wav", tmp_path / "long.wav"]
+    for path, tail in zip(paths, (0.01, 0.04)):
+        side = np.sin(2 * np.pi * 900 * t) * np.where(t % 0.125 < 0.04, 0.1, tail)
+        sf.write(path, np.column_stack([mid + side, mid - side]), sr, subtype="FLOAT")
+    report_path = tmp_path / "evidence.json"
+    assert main([
+        "inspect", str(paths[0]), "--compare", str(paths[1]), "--view", "rhythm",
+        "--signal", "side", "--bpm", "120", "--band", "ring:250:1800",
+        "--report", str(report_path), "--out", str(tmp_path / "side.png"),
+    ]) == 0
+    reports = [s["evidence"] for s in json.loads(report_path.read_text())["sources"]]
+    assert all(r["method"]["signal"] == "side" for r in reports)
+    attack = compare_rhythm_grid(*reports, cycle_steps=4)
+    decay = compare_rhythm_grid(*reports, cycle_steps=4, field="tail_vs_attack_db")
+    assert all(abs(row["median_delta_db"]) < 0.2 for row in attack)
+    assert len(decay) == 4 and all(row["median_delta_db"] > 9 for row in decay)
 
 
 def test_complete_window_measurements_distinguish_short_attack_from_long_tail(tmp_path):
@@ -120,6 +171,7 @@ def test_closeup_reads_bounded_context_and_keeps_file_time_grid(tmp_path, monkey
 
 @pytest.mark.parametrize("options", [
     {"bands": (FrequencyBand("bad", 800, 4000),)},
+    {"channel": 1}, {"channel": -1}, {"signal": "mid", "channel": 0}, {"signal": "unknown"},
     {"envelope_ms": 0}, {"bpm": float("nan")}, {"start": -1},
     {"subdivisions": 0}, {"end": 0.00001},
 ])
@@ -159,12 +211,11 @@ def test_cli_rhythm_writes_labelled_comparison_and_finite_json(tmp_path, layout)
         "Original: reference.wav", "Rebuilt: reference.wav",
     ]
     assert report["sources"][0]["evidence"]["grid"]["origin_seconds"] == 0.034
+    assert report["sources"][0]["evidence"]["method"]["signal"] == "power"
     assert out.stat().st_size > 0
 
 
 def test_compare_rhythm_grid_pairs_absolute_times_and_keeps_a_single_fill(tmp_path):
-    from setloom.rhythm import compare_rhythm_grid
-
     sr = 8000
     t = np.arange(sr * 5) / sr
     x = 0.1 * np.sin(2 * np.pi * 700 * t)

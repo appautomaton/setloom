@@ -448,18 +448,27 @@ def test_listening_clip_is_bounded_and_seeks(tmp_path: Path, capsys, suffix, mon
     assert dst.read_bytes() == before and not list(dst.parent.glob(".clip-*"))
 
 
-def test_listening_clip_seeks_inside_aac_before_the_requested_attack(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sample_rate", [24_000, 48_000])
+def test_listening_clip_seeks_inside_aac_before_the_requested_attack(
+    tmp_path: Path, sample_rate: int,
+) -> None:
     src = tmp_path / "synth.flac"
     samples = _sine_stereo(0.3, duration_s=8)
     samples[: round(4.35 * 44100)] = 0
     sf.write(src, samples, 44100)
     preview = tmp_path / "synth.m4a"
     encode_aac_preview(src, preview)
-    clip = encode_listening_clip(preview, tmp_path / "trial.mp3", start=4.25, duration=2.8)
+    clip = encode_listening_clip(
+        preview, tmp_path / "trial.mp3", start=4.25, duration=2.8, sample_rate=sample_rate,
+    )
     decoded, rate = sf.read(clip)
+    assert rate == sample_rate
     assert len(decoded) == round(2.8 * rate)
     assert decoded[: round(0.08 * rate)].std() < 0.01
     assert decoded[round(0.11 * rate) : round(0.14 * rate)].std() > 0.1
+    # Two seconds remain. At 48 kHz a fixed 24 kHz length check would accept them.
+    with pytest.raises(ValueError, match="beyond"):
+        encode_listening_clip(preview, clip, start=6, duration=3, sample_rate=sample_rate)
 
 
 def test_listening_clip_rejects_unsafe_requests(tmp_path: Path) -> None:
@@ -717,9 +726,10 @@ def test_a_group_is_compared_with_one_stem_and_mixed_from_its_parts(tmp_path, ca
     }
     again = build([])
     assert {p["id"]: p["number"] for p in again["presentation"]["parts"]}["pluck"] == 2
+    escape = f"{tmp_path.name}-out"
     with pytest.raises(ValueError, match="file name"):
-        build([GroupSpec("x/../../../out", "Out", ["lead", "pluck"])])
-    assert not list(tmp_path.parent.glob("out*"))
+        build([GroupSpec(f"x/../../../{escape}", "Out", ["lead", "pluck"])])
+    assert not list(tmp_path.parent.glob(f"{escape}*"))
     with pytest.raises(ValueError, match="id of its own"):
         build([], also="lead")
     for wrong in (["lead", "nobody"], ["lead", "lead"]):
