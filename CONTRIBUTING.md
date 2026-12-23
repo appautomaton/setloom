@@ -41,7 +41,8 @@ uv run --group dev ruff check src  # lint
 - Clear, high-signal English in docs and prompts.
 - Behavior covered by a test, or a note on why it cannot be.
 - Keep recordings, audio renders, artwork images, proprietary samples and model
-  weights out of Git. Submit original production source only when it is suitable
+  weights out of Git. The README's own pictures in `docs/images/` are the only
+  exception. Submit original production source only when it is suitable
   for public distribution. Keep third-party transcriptions and arrangements in
   the private [working stages](docs/workflow.md#working-stages), including their
   MIDI and control data. Use synthetic examples for public regression tests.

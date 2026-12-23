@@ -1,96 +1,78 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 
-# Setloom
+<h1>
+  <a href="https://appautomaton.com/setloom/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/images/setloom-dark.svg">
+      <img src="docs/images/setloom-light.svg" width="100%" alt="Setloom: make music by ear">
+    </picture>
+  </a>
+</h1>
 
-Setloom, by AppAutomaton, is an open-source collection of music-production tools
-and agent guidance. The agent is responsible for musical taste, creative
-judgment and production quality. The human gives direction, hears the result
-and decides whether it succeeds. Rejected work needs substantive revision.
+Setloom is an open-source music studio for agents such as Claude Code and Codex. Tell the agent what you want to hear. It writes the score, performs it on synthesizers and sampled instruments, and gives you a recording. You listen and say what to change.
 
-**[Listen to ALTUM](https://altum.setloom.pages.dev/)** · [Explore the score and sound design](music/altum/)
+**[Listen to ALTUM](https://altum.setloom.pages.dev/)**, a song made this way. The [Setloom website](https://appautomaton.com/setloom/) shows the same song as a cloth that you can play.
 
-## Working with music
+## Set it up
 
-Start with the intended effect and the actual recording or performance. Inspect
-complete phrases, identify the relevant notes, articulation, modulation and
-sound, then implement and evaluate a musical decision. Continue patiently across
-the commissioned scope. Code makes understood operations repeatable; it does
-not remove this work or turn a successful render into a successful song.
+You need a Mac with Apple silicon, Python 3.11 or newer with [uv](https://docs.astral.sh/uv/), and a coding agent.
 
-Keep musical decisions and editable performance data with each track. Shared
-code supplies analysis, MIDI, DSP and rendering primitives. There is no required
-sequence of CLI commands and no fixed arrangement template to complete first.
-
-## Tools
-
-Run `uv sync` for the core tools. On Apple Silicon, add native MLX separation and
-transcription with `uv sync --group anatomy --group transcription`. See
-[Tooling](docs/tooling.md) for model setup, dependencies and license terms.
-
-| Operation | Available path |
-| --- | --- |
-| Inspect a passage | `setloom inspect`: waveform, spectra, rhythm, stereo and aligned comparisons. |
-| Play speech as an instrument | [`setloom voicebox`](docs/tooling.md#voice-box) renders a vocal score and aligned stems from dry takes. |
-| Query pitch and onset evidence | `setloom transcribe` uses Basic Pitch for pitch contours or `--engine muscriptor` for instrument-specific notes. |
-| Separate reference audio | [`setloom separate`](docs/tooling.md#separation-and-transcription) writes MP3 by default. Use `--stems` for specific parts, `--triage` to screen estimates before export or `--format wav` for float32 audio. |
-| Edit and perform music | Editable MIDI, [headless Surge XT](docs/tooling.md#the-stack), SuperCollider and DAW instruments. |
-| Review a song | Setloom Booth, built with [`setloom audition`](docs/audition.md), is a page laid out like a DJ controller, with a pad for every part. It plays your own song, or compares a reconstruction with its reference, stem by stem. |
-| Publish a song | Setloom Show, the [`page` command](packages/setloom/README.md#make-a-page-for-a-song) of the npm package, makes a web page whose picture moves with the song's own notes. |
-| Play a requested file | `setloom play`; honor the user's playback preference. |
-
-For example, when a particular passage needs inspection:
-
-```bash
-uv run --no-sync setloom inspect reference.wav --start 60 --end 68 \
-  --view spectrogram --fft-size 8192 --hop-size 256 --grid off \
-  --out tmp/study/partials.png
+```sh
+git clone https://github.com/appautomaton/setloom.git
+cd setloom
+uv sync --group anatomy --group transcription
 ```
 
-When note candidates will help answer a pitch or timing question:
+Then open the folder in your agent and tell it what you'd like to hear. You could start with:
 
-```bash
-MLX_ENABLE_TF32=0 uv run --no-sync setloom transcribe reference.wav \
-  --out tmp/study/note-proposals.mid --events tmp/study/note-proposals.json
-```
+> Write me a two-minute house track with a warm bass line.
 
-These operations do not determine which detections are independent voices,
-harmonics, effects, retriggers or continuing modulation. That interpretation
-belongs to the musical work. See [tooling](docs/tooling.md) for units, runtimes
-and limits, and the [reference reconstruction skill](.agents/skills/setloom-reference-reconstruction/SKILL.md) for transcription and replay work.
+Surge XT and SuperCollider are free, and you add them when a song needs them. [Tooling](docs/tooling.md) explains how to set up the instruments and the models. The two groups in the last command need Apple silicon, so leave them out on other systems.
 
-## Files and stages
+## Songs made with Setloom
 
-| Location | Purpose |
+<a href="https://appautomaton.com/setloom/#songs"><img src="docs/images/songs.webp" width="100%" alt="Six pieces of woven cloth hang from three threads. Each pattern is drawn from the notes of one song."></a>
+
+- **[ALTUM](https://altum.setloom.pages.dev/)** is melodic techno. A horn answers the bell at 1:48. [Source](music/altum/)
+- **[EURYDICE](https://eurydice.setloom.pages.dev/)** has a singer who starts far away and comes closer as the song goes on. [Source](music/eurydice/)
+- **[Aubade](https://aubade.setloom.pages.dev/)** is melodic techno with a singer.
+- **[Potential Well](music/potential-well/)** takes its melody from physics: the energy of two atoms at seven distances.
+- **[Umklapp](https://umklapp.setloom.pages.dev/)** is techno with no samples. Code makes every sound in it. [Source](music/umklapp/)
+- **[Palimpsest](https://appautomaton.bandcamp.com/track/palimpsest)** is written in one file that you can read. [Source](music/palimpsest/)
+
+## What you can ask for
+
+| You say | What the agent does |
 | --- | --- |
-| `tmp/<track>/` | New source, MIDI, separated estimates, studies, renders and auditions. |
-| `music/` | Editable original productions selected for public source distribution. |
-| `local/` | Private recordings, studies, artwork, candidates and release assets. |
-| `local/productions/` | Editable private productions, including arrangements based on other artists' work. |
-| `local/reconstructions/` | Approved reconstruction notes/MIDI, patches, performances and supporting references. |
-| `models/` | Gitignored model weights. |
-| `src/setloom/` | Reusable audio, MIDI, analysis and runtime code. |
-| `docs/` and project skills | Concise context and guidance for using the tools. |
+| "Write me a song." | Writes the score and plays it on Surge XT, SuperCollider and sampled instruments, or works in [Ableton Live](docs/daw-control.md) |
+| "Take this song apart." | Splits the recording into as many as 53 tracks, called stems, with [`setloom separate`](docs/tooling.md#separation-and-transcription) |
+| "What's the bass playing?" | Listens to one stem and writes its notes down as MIDI, with [`setloom transcribe`](docs/tooling.md#separation-and-transcription) |
+| "Why does ours sound smaller?" | Draws the waveform, spectrum, stereo and rhythm of both recordings side by side, with [`setloom inspect`](docs/tooling.md#visual-audio-inspection) |
+| "Can this voice sing the melody?" | Puts a spoken or sung recording on the song's melody, with [`setloom voicebox`](docs/tooling.md#voice-box) |
+| "Play me each part." | Builds the Booth, which is shown below, with [`setloom audition`](docs/audition.md) |
+| "Make a web page for it." | Makes a Show, a page whose picture moves with the song's own notes, with [`npx @appautomaton/setloom page`](packages/setloom/README.md#make-a-page-for-a-song) |
 
-Keep transcriptions of other artists' performances and arrangements based on
-them private, including MIDI, scores and measured controls. Publishing a mix
-does not authorize sharing its source. Supplied originals already in
-`local/corpus/` keep their existing location. New derivatives begin in `tmp/`.
-See [working stages](docs/workflow.md#working-stages).
+`uv run setloom --help` lists the commands, so you can also run them yourself.
 
-## Existing productions
+## Listen in the Booth
 
-- [Potential Well](music/potential-well/) turns seven molecular energies into a melody and the electron cloud into a playable Surge XT wavetable.
-- [ALTUM](music/altum/) pairs 32 editable MIDI parts and 16 Surge XT instruments with a [neon performance](https://altum.setloom.pages.dev/) and six spatial returns.
-- [Umklapp](music/umklapp/): an original techno piece, synthesized entirely from its own source.
-- [Palimpsest](music/palimpsest/): an original piece composed as one score file and rendered in two stages.
+<a href="docs/audition.md"><img src="docs/images/booth.webp" width="100%" alt="The Booth with the song EURYDICE: the waveform on top, and below it 46 numbered pads in seven colours, some of them lit."></a>
 
-## License and credits
+The Booth is a page on your own disk. Every part of the song has a pad. Press one to hear that part alone, or tell the agent "15 is too loud". When the agent rebuilds a recording, the Booth puts the original beside the new version and switches between them without losing your place in the song.
 
-- Code, prompts, schemas and harness logic: AGPL-3.0-only.
-- Documentation: CC BY-SA 4.0 unless marked otherwise.
-- Music outputs belong to you, subject to the third-party samples, models and inputs used.
-- Third-party software attribution: [NOTICE](LICENSES/NOTICE).
+## In this repository
 
-See [LICENSE](LICENSE), [CONTRIBUTING.md](CONTRIBUTING.md),
-[license texts](LICENSES/) and [trademarks](LICENSES/TRADEMARKS.md).
-Audio, artwork images, model weights and proprietary samples remain outside Git.
+| Folder | What it holds |
+| --- | --- |
+| [`music/`](music/) | Songs with their source: MIDI, instruments, and the code that plays and mixes them. |
+| [`src/setloom/`](src/setloom/) | The tools, written in Python. |
+| [`packages/setloom/`](packages/setloom/) | The npm package that makes Shows and plays a song in the browser. |
+| [`docs/`](docs/) | How the tools work, with their units and limits. |
+| [`.agents/skills/`](.agents/skills/) | What the agent reads before it arranges, transcribes, reviews or publishes a song. |
+| `tmp/`, `local/`, `models/` | Your work in progress, your private songs and the model weights. Git ignores all three. |
+
+Agents start with [AGENTS.md](AGENTS.md), and [Workflow](docs/workflow.md) says where a song belongs at each stage.
+
+## License
+
+The code is [AGPL-3.0](LICENSE), and the documentation is CC BY-SA 4.0 unless it says otherwise. The music you make belongs to you, subject to the terms of the samples, models and recordings you bring. [NOTICE](LICENSES/NOTICE) credits the software we build on, [TRADEMARKS](LICENSES/TRADEMARKS.md) covers the name, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to help.
