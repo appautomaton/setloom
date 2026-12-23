@@ -1,26 +1,22 @@
 ---
 name: setloom-reference-reconstruction
-description: Transcribe a recording (扒谱) into an editable score and perform it with instruments. Use for audio-to-MIDI work, full arrangements, missing parts, instrument changes and differences between a recording and a replay.
+description: Transcribe a recording (扒谱) into editable parts, perform the score, or diagnose differences between a reference and its replay.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
-# Setloom Reference Reconstruction
+# Setloom reference reconstruction
 
-Transcribe a recording into playable multi-track MIDI, expressive controls, and real instrument performances that sum back to the original mix. The **original full mix** is our sole authority for balance, transients, high frequencies, harmonic density, and stereo space. Separated estimates help isolate buried notes when voices collide, while automation gathers evidence and runs repeatable renders.
+For a revision, find the passage in the take the user heard. Trace the difference in both directions and check where the phrase returns. Preserve what still works.
 
-## Core principles
+Judge timing, balance and space against the original mix. Stems and decoded notes are estimates. The replay must run from editable MIDI, instruments and controls without reading the reference or its analysis.
 
-- **Map the whole track, the `53stem` residual, and the true macro loudness curve first**: fit exact `BPM` and `grid_origin_s` across early and late kicks, run `53stem` separation (`--review`), record the original mix's true section-by-section RMS/LUFS and `Mid`/`Side` profile, and compare `sum(kept_stems)` against the original full mix across bands in every section. Broadband electronic layers (atmospheric pads, wind or splash FX, top-end air, kick click) often fall outside every `53stem` head, so auditing the residual before writing code keeps them from vanishing. Decompose every real instrument outward to **one editable MIDI track and one soloable stem per physical sound source**, never bundling unrelated FX or drum voices into omnibus tracks and never splitting one unified analog synth into mismatched toy presets.
-- **Use zoomed `1 to 2 bar` (`2 to 4 s`) visual inspection as your primary microscope**: compressed multimodal audio input blurs fine timbre nuances, harmonic gaps, filter sweep shape, and voicing errors inside a dense mix, while stuffing dozens of MP3 clips into context creates false confidence. Zoom `setloom inspect` (and custom linear/pitch-grid comparison plots) down to **`1 to 2 bars`** at `MediaResolution=high` with labeled semitone pitch grids (`--pitch-labels`), linear `0 to 6/12 kHz` harmonic ladders, `Mid`/`Side` stacks, and `0 to 500 ms` transient waveforms. Read every missing note, wrong octave, harmonic comb hole, stiff envelope cutoff, and dead reverb gap directly with your own eyes. Use sparse, un-normalized `5 to 10 s` same-file `[Orig + 0.25s + Replay]` or **solo-stem** audio checks strictly as a lean secondary sanity check after the zoomed visual plots already match.
-- **Design real sound timbres intentionally and verify every core voice SOLO**: pair cleaned MIDI from `MuScriptor`, `Basic Pitch`, and zoomed semitone pitch-grid inspection with real programmable instruments (`Surge XT`, `SuperCollider`, studio one-shots, convolution IRs) section by section starting at `0:00`. Before trusting any synth or drum voice inside a mix, inspect that stem **SOLO** on a zoomed `1 to 2 bar` linear harmonic and pitch-grid plot against the isolated original stem or exposed frequency band, ensuring its harmonic ladder, filter-sweep decay, transient shape, and stereo width match physically. When a passage or stem is rejected, re-transcribe and redesign it cleanly from zero rather than copying broken MIDI or factory preset stacks forward.
-- **Never cheat loudness or confuse coarse band numbers with musical fidelity**: never auto-normalize individual 5-second A/B clips (which hides massive `-10 dB` macro level errors between Intro, Breakdown, and Drop), and never declare fidelity from 5 scalar band RMS numbers or zoomed-out `15 s` spectrograms. Lock true relative section loudness across the full arrangement, verify every distinct section on zoomed `1 to 2 bar` visual stacks, and use `bar_step_dynamics`, `micro_slice_audit`, and `mid_side_balance` strictly as targeted polish aids after the microscope already matches. When you tune parameters against the recording, score them on phrases they were not tuned on. Never splice recording audio or separated stems into the replay.
-- **Expand bar by bar and keep disk MP3-only**: after every core section passes zoomed `1 to 2 bar` visual checks and solo-stem verification, expand cleaned bar-by-bar MIDI from `raw/` across the full timeline (keeping fills, dropouts, turnarounds, and macro arcs intact), render through `setloom.surge.render_surge_segments` / `setloom.sc_nrt`, and verify the actual served audition files on `1 to 2 bar` zoomed stacks. Keep separated estimates in default `.mp3`, slice stems in memory, stream mixes and audition stems directly from RAM via `encode_preview_array` with zero `.wav` or default `.flac` dumps, and wrap any transient file probe in `tempfile.TemporaryDirectory()`.
+Check [stereo placement](references/placement.md) as you shape each core sound. Match the position, width and depth of its attack and tail, then check what changes when the arrangement fills out.
 
-## Read only what your current phase needs
+## Read only what the task needs
 
-- [Phase 1: Clock, `53stem` residual inventory, and raw decoding](references/gate0-score-and-layers.md): long-span clock fitting, residual spectral coverage check, outward Sound Inventory, acoustic-head bleed screening, and dual-model raw MIDI decoding (`MuScriptor` plus `Basic Pitch`).
-- [Phase 2 and delivery: Vertical section lock, real instruments, and verification](references/gate1-instruments-and-audit.md): building `0:00` and core sections vertically with real `Surge XT` patches, studio kits, and convolution space, avoiding stem-comb traps, checking attacks and fitted numbers, expanding to the full arrangement, and verifying the served audition room.
-- [Vocal reconstruction](../setloom-vocal-reconstruction/SKILL.md): sung phrasing, diction, formant fidelity, and vocal space.
-- [The Booth](../setloom-booth/SKILL.md): the page for comparing the replay with its reference. While transcribing, write down which stem each part came from, because the Booth compares them by that.
-- [DAW control](../../../docs/daw-control.md): current Live/Logic bridge capabilities and offline export paths.
+- [Transcription](references/gate0-score-and-layers.md) for timing, missing notes and deciding which sounds belong together.
+- [Performance](references/gate1-instruments-and-audit.md) for voicing, articulation, instrument design and checking the exported replay.
+- [Vocal reconstruction](../setloom-vocal-reconstruction/SKILL.md) for sung parts.
+- [The Booth](../setloom-booth/SKILL.md) for comparing the replay with its reference. While transcribing, write down which stem each part came from, because the Booth compares them by that.
+- [DAW control](../../../docs/daw-control.md) when working in a workstation session.
