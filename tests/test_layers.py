@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Hermetic tests for the MLX BS-RoFormer core and the layer-lens logic.
+"""Hermetic tests for the MLX BS-RoFormer core and stem export.
 
 No model weights, no network, no audio files: a stand-in model proves that chunked
 separate() is transparent, a tiny randomly initialized MLX model proves the
@@ -308,60 +308,6 @@ def test_load_model_and_separate_track_roundtrip(tmp_path) -> None:
     assert sorted(stems) == ["a", "b"]
     assert stems["a"].shape == (2, 12000)
     assert np.isfinite(stems["a"]).all()
-
-
-# --- layer pass (slice 2) ---
-
-
-def _sine(freq, dur, sr, amp=0.3):
-    t = np.arange(int(dur * sr)) / sr
-    return (amp * np.sin(2 * np.pi * freq * t)).astype(np.float32)
-
-
-def test_keep_threshold_on_stats() -> None:
-    sr = 22050
-    loud = _sine(220, 2.0, sr)  # ~ -13 dBFS
-    quiet = _sine(220, 2.0, sr, amp=0.001)  # ~ -63 dBFS
-    loud_db, loud_active = ll._stem_stats(np.stack([loud, loud]), sr)
-    quiet_db, _ = ll._stem_stats(np.stack([quiet, quiet]), sr)
-    assert ll._keep(loud_db) and loud_active == 1.0
-    assert not ll._keep(quiet_db)
-
-
-def test_layer_pass_writes_keeps_and_caches(tmp_path, monkeypatch) -> None:
-    # layer_pass is separation-only now: kept stems + manifest + kept-layers dossier.
-    # Note extraction runs via `setloom transcribe` directly per part.
-    sr = 44100
-    synth = np.stack([_sine(440, 3.0, sr), _sine(440, 3.0, sr)])
-    keys = np.stack([_sine(660, 3.0, sr), _sine(660, 3.0, sr)])
-    bleed = np.stack([_sine(500, 3.0, sr, amp=0.002)] * 2)
-    monkeypatch.setattr(
-        ll, "_extract_stems", lambda *_a, **_k: {"synth": synth, "keys": keys, "clarinet": bleed}
-    )
-
-    out_dir = tmp_path / "dossiers"
-    out_dir.mkdir()
-    audio = tmp_path / "fake.mp3"
-    audio.touch()
-
-    status = ll.layer_pass(audio, "fake", out_dir, tmp_path / "stems53", tmp_path / "models")
-    assert status == ["layers:analyzed"]
-    layer_dir = tmp_path / "stems53" / "fake"
-    assert (layer_dir / "synth.mp3").is_file() and (layer_dir / "keys.mp3").is_file()
-    assert not (layer_dir / "clarinet.mp3").exists()  # below the keep threshold
-    assert not list(layer_dir.glob("*.wav"))
-
-    manifest = yaml.safe_load((layer_dir / "manifest.yml").read_text(encoding="utf-8"))
-    flags = {e["layer"]: e["kept"] for e in manifest["stems"]}
-    assert flags == {"synth": True, "keys": True, "clarinet": False}
-    dossier = yaml.safe_load((out_dir / "fake.layers.yml").read_text(encoding="utf-8"))
-    assert dossier["kept_layers"] == ["synth", "keys"]
-    assert "melodic" not in dossier  # transcription moved to the --transcribe pass
-
-    before = {p: p.stat().st_mtime for p in layer_dir.iterdir()}
-    status2 = ll.layer_pass(audio, "fake", out_dir, tmp_path / "stems53", tmp_path / "models")
-    assert status2 == ["layers:cached"]
-    assert {p: p.stat().st_mtime for p in layer_dir.iterdir()} == before
 
 
 def test_review_saves_excerpts_and_builds_index_from_one_pass(tmp_path, monkeypatch):

@@ -218,12 +218,6 @@ def window_seconds(args: argparse.Namespace, duration_s: float) -> tuple[float, 
     return start, end
 
 
-def slice_audio(y: np.ndarray, sr: int, start_s: float, end_s: float) -> np.ndarray:
-    i0 = int(round(start_s * sr))
-    i1 = int(round(end_s * sr))
-    return y[i0:i1]
-
-
 def apply_style(ax: plt.Axes) -> None:
     ax.set_facecolor(PANEL)
     for spine in ax.spines.values():
@@ -502,11 +496,6 @@ def read_audio(path: Path, *, start_s: float = 0.0, end_s: float | None = None) 
 def inspection_output_path(audio: Path, kind: str, explicit: str | Path | None) -> Path:
     """Keep generated inspection images out of the source recording's directory."""
     return Path(explicit) if explicit else Path("tmp/inspection") / f"{audio.stem}.{kind}.png"
-
-
-def channel_data(y: np.ndarray, channel: int) -> np.ndarray:
-    ch = min(max(channel, 0), y.shape[1] - 1)
-    return y[:, ch]
 
 
 def signal_title(mode: str, channel: int) -> str:

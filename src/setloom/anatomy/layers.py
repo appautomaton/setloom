@@ -2,9 +2,7 @@
 """Native MLX 53-stem reference separation and audio export.
 
 ``write_separated_estimates`` is the direct CLI/Python entry point: it can
-filter estimates in memory and export MP3 or float WAV. ``extract_layers``
-and ``layer_pass`` serve the legacy diagnostic pipeline; their energy cutoff
-does not establish which instruments are present. Note extraction is separate.
+filter estimates in memory and export MP3 or float WAV. Note extraction is separate.
 
 Model weights download on demand to a gitignored cache; the upstream checkpoint
 license is unstated, so the weights are for local analysis only, never redistributed,
@@ -23,14 +21,12 @@ import numpy as np
 import soundfile as sf
 
 from setloom import paths as _paths
-from setloom.anatomy import write_yaml_if_changed
 from setloom.anatomy.comparison import stem_overlaps
 from setloom.anatomy.roformer import separate as separation
 from setloom.anatomy.triage import DEFAULT_LOCAL_DBFS, triage_stems, triage_summary_dict
 from setloom.audio import write_audio
 from setloom.gpu import uses_gpu
 
-MODEL_NAME = "mvsep_mega_bs_roformer_53_stems_v1"
 MODEL_STEM = "bs-roformer-53stem-mlx-bf16"  # flat file stem under models/roformer
 MODEL_STEM_6 = "bs-roformer-6stem-mlx-bf16"
 MODEL_PRESETS = {
@@ -42,10 +38,6 @@ CONFIG_URL = f"{_RELEASE}/mvsep_mega_model_bs_roformer_53_stems.yaml"
 CKPT_URL = f"{_RELEASE}/mvsep_mega_model_bs_roformer_53_stems_v1.ckpt"
 
 DEFAULT_MODELS = _paths.models_dir("roformer")
-DEFAULT_LAYER_STEMS = Path("tmp/anatomy/reference-stems")
-
-KEEP_RMS_DBFS = -40.0  # Legacy diagnostic cutoff, not proof of an instrument's presence or absence.
-ACTIVE_RMS = 1e-3  # 1 s windows above -60 dBFS count as active
 
 
 def _download(url: str, path: Path) -> None:
@@ -97,32 +89,6 @@ def _model_bundle(models_dir: Path, model_preset: str = "53stem") -> tuple:
                 raise FileNotFoundError(f"RoFormer model not found: {weights_path}")
         _BUNDLES[key] = separation.load_model(weights_path, config_path)
     return _BUNDLES[key]
-
-
-def _stem_stats(x: np.ndarray, sr: int) -> tuple[float, float]:
-    """(rms_dbfs, active_fraction) for a mono or stereo stem array."""
-    mono = x.mean(axis=0) if x.ndim > 1 else x
-    rms = float(np.sqrt(np.mean(mono**2)))
-    rms_db = float(20 * np.log10(max(rms, 1e-12)))
-    win = sr
-    n = len(mono) // win
-    active = (
-        float(
-            np.mean(
-                [
-                    np.sqrt(np.mean(mono[i * win : (i + 1) * win] ** 2)) > ACTIVE_RMS
-                    for i in range(n)
-                ]
-            )
-        )
-        if n
-        else 0.0
-    )
-    return round(rms_db, 1), round(active, 2)
-
-
-def _keep(rms_db: float) -> bool:
-    return rms_db > KEEP_RMS_DBFS
 
 
 def _load_stereo_44k(path: Path) -> tuple[np.ndarray, int]:
@@ -293,87 +259,3 @@ def _write_mp3_stream(
     ) as stream:
         for start in range(0, len(audio), 65536):
             stream.write(audio[start : start + 65536] * scale)
-
-
-def extract_layers(
-    audio_path: Path,
-    layer_dir: Path,
-    models_dir: Path = DEFAULT_MODELS,
-    *,
-    output_format: str = "mp3",
-) -> dict:
-    """Separate, write kept stems (VBR MP3 by default) + manifest. Cached when manifest exists."""
-    if output_format not in ("mp3", "flac", "wav"):
-        raise ValueError("Choose mp3, flac or wav for extracted layers")
-    manifest_path = layer_dir / "manifest.yml"
-    if manifest_path.is_file():
-        import yaml
-
-        cached = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
-        if isinstance(cached, dict) and cached.get("format", "wav") == output_format:
-            return cached
-
-    stems = _extract_stems(audio_path, models_dir)
-    layer_dir.mkdir(parents=True, exist_ok=True)
-    sr_model = 44100
-    entries = []
-    kept_names: list[str] = []
-    for name, x in stems.items():
-        rms_db, active = _stem_stats(x, sr_model)
-        kept = _keep(rms_db)
-        entries.append({"layer": name, "rms_dbfs": rms_db, "active": active, "kept": kept})
-        if kept:
-            kept_names.append(name)
-    ceiling = 10 ** (-1 / 20)
-    scale = 1.0
-    if output_format in ("mp3", "flac") and kept_names:
-        peak = max(float(np.max(np.abs(stems[name]))) for name in kept_names)
-        if peak > ceiling:
-            scale = ceiling / peak
-    for name in kept_names:
-        out_path = layer_dir / f"{name}.{output_format}"
-        audio = stems[name].T
-        if output_format == "wav":
-            write_audio(out_path, audio, sample_rate=sr_model, subtype="FLOAT")
-        elif output_format == "flac":
-            write_audio(out_path, audio * scale, sample_rate=sr_model, subtype="PCM_24")
-        else:
-            _write_mp3_stream(out_path, audio, sample_rate=sr_model, scale=scale)
-    manifest = {
-        "model": MODEL_NAME,
-        "keep_rms_dbfs": KEEP_RMS_DBFS,
-        "format": output_format,
-        "stems": sorted(entries, key=lambda e: -e["rms_dbfs"]),
-    }
-    write_yaml_if_changed(manifest_path, manifest)
-    return manifest
-
-
-def layer_pass(
-    audio_path: Path,
-    track: str,
-    out_dir: Path,
-    layer_stems_dir: Path = DEFAULT_LAYER_STEMS,
-    models_dir: Path = DEFAULT_MODELS,
-) -> list[str]:
-    """Separate a track, write kept stems + manifest + a kept-layers dossier.
-
-    Returns status tokens for the CLI report. Note extraction uses
-    ``setloom transcribe`` directly per part.
-    """
-    layer_dir = layer_stems_dir / track
-    layers_yml = out_dir / f"{track}.layers.yml"
-    if (layer_dir / "manifest.yml").is_file() and layers_yml.is_file():
-        return ["layers:cached"]
-
-    manifest = extract_layers(audio_path, layer_dir, models_dir)
-    kept = [e["layer"] for e in manifest["stems"] if e["kept"]]
-    dossier = {
-        "track": track,
-        "model": MODEL_NAME,
-        "note": "layers are overlapping extractions, not a partition; "
-        "do not use layer stems for energy accounting",
-        "kept_layers": kept,
-    }
-    write_yaml_if_changed(layers_yml, dossier)
-    return ["layers:analyzed"]

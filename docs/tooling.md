@@ -381,8 +381,7 @@ uv run --no-sync setloom separate reference.mp3 --stems bass,kick --out tmp/trac
   matching a sample to the stem picks a dull drum. Reserve `--format flac` or `--format wav` on `--stems` for lossless
   inputs requiring unscaled float analysis.
 
-The separation model reuses converted MLX weights. The legacy diagnostic
-pipeline caches some results separately. Use the CLI for production work.
+The separation model reuses converted MLX weights.
 
 ### Review separated parts
 
