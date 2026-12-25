@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -169,6 +170,30 @@ def _pending_sibling(dst: Path, default_suffix: str) -> Path:
 def _preview_cache_file(fingerprint: str, suffix: str) -> Path:
     token = fingerprint.removeprefix("setloom-preview:")
     return cache_dir() / "previews" / f"{token}{suffix}"
+
+
+def unused_previews(*, min_age_s: float = 3600) -> list[tuple[Path, int]]:
+    """List cached previews that no Booth links to, with the bytes each one occupies.
+
+    A Booth holds a hard link to its preview, or a copy of its own on another volume, so removing
+    these files never affects a page. The next build encodes them again if it needs them. Files
+    younger than ``min_age_s`` are left out, because a running build may be about to link them.
+    """
+    newest = time.time() - min_age_s
+    found = []
+    try:
+        entries = list(os.scandir(cache_dir() / "previews"))
+    except FileNotFoundError:
+        return []
+    for entry in entries:
+        try:
+            info = entry.stat(follow_symlinks=False)
+            regular = entry.is_file(follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if regular and info.st_nlink == 1 and info.st_mtime < newest:
+            found.append((Path(entry.path), info.st_blocks * 512))
+    return sorted(found)
 
 
 def _materialize_from_cache(dst: Path, fingerprint: str, suffix: str) -> bool:

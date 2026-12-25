@@ -6,7 +6,9 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -941,3 +943,59 @@ def test_build_studio_page_merges_dual_polarity_token_dicts(tmp_path: Path) -> N
     assert "--audition-accent: #7fd8f5;" in html_text
     assert "--audition-paper: #f9fafa;" in html_text
     assert "--audition-accent: #1d6f93;" in html_text
+
+
+@pytest.mark.parametrize("suffix", [".json", ".npy"])
+def test_an_interrupted_projection_write_leaves_nothing(tmp_path, monkeypatch, suffix) -> None:
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    sf.write(tmp_path / "mix.wav", _sine_stereo(0.25, duration_s=0.6), 44_100)
+    encode_mp3_preview(tmp_path / "mix.wav", tmp_path / "room/mix.mp3")
+    replace = Path.replace
+
+    def interrupted(self, target):
+        if Path(target).suffix == suffix and Path(target).parent.name == "projections":
+            assert self.stat().st_size
+            raise KeyboardInterrupt
+        return replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        build_studio_page(
+            tmp_path / "room", title="Room", editions=[EditionSpec("a", "A", "mix.mp3")]
+        )
+    left = list((tmp_path / "cache/projections").iterdir())
+    assert not [p for p in left if p.suffix == suffix or p.name.startswith(".")]
+
+
+def test_prune_cache_counts_first_and_never_touches_a_room(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    assert cli_main(["audition", "prune-cache", "--delete"]) == 0  # nothing is cached yet
+    tones = {name: _sine_stereo(0.25, freq_hz=hz) for name, hz in [("used", 220.0), ("old", 330.0), ("new", 440.0)]}
+    rooms = {
+        name: encode_preview_array(tone, 44_100, tmp_path / f"room/{name}.mp3")
+        for name, tone in tones.items()
+    }
+    cache = tmp_path / "cache/previews"
+    cached = {name: next(p for p in cache.iterdir() if p.samefile(room)) for name, room in rooms.items()}
+    past = time.time() - 7200
+    for name in ("used", "old"):
+        os.utime(cached[name], (past, past))
+    for name in ("old", "new"):
+        rooms[name].unlink()
+    (cache / "elsewhere.mp3").symlink_to(rooms["used"])
+    heard = rooms["used"].read_bytes()
+    everything = sorted(cache.iterdir())
+    capsys.readouterr()
+
+    assert cli_main(["audition", "prune-cache"]) == 0
+    said = capsys.readouterr().out
+    assert said.startswith("1 cached previews") and "Nothing was deleted" in said
+    assert sorted(cache.iterdir()) == everything
+
+    assert cli_main(["audition", "prune-cache", "--delete"]) == 0
+    assert capsys.readouterr().out.startswith("Deleted 1 ")
+    # The file from a build that may still be running stays, and so does the one a room plays.
+    assert set(everything) - set(cache.iterdir()) == {cached["old"]}
+    assert rooms["used"].read_bytes() == heard
+    # A removed preview is simply encoded again.
+    assert encode_preview_array(tones["old"], 44_100, rooms["old"]).is_file() and cached["old"].is_file()

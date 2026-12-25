@@ -15,6 +15,7 @@ from .media import (
     matched_preview_gains,
     prune_estimate_audio,
     sum_recordings,
+    unused_previews,
 )
 from .page import AudioOption, Session, build_page
 from .projections import (
@@ -61,6 +62,7 @@ __all__ = [
     "prune_estimate_audio",
     "spectral_lane_summary",
     "sum_recordings",
+    "unused_previews",
     "waveform_summary",
     "write_redirect_page",
 ]

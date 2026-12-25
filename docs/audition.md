@@ -74,7 +74,7 @@ page = build_page(
 - **`AudioOption.gain`**: linear playback attenuation in `(0, 1]`. Level-matched preview files bake their static gain during encoding and leave `gain=1.0`.
 - **Preview encoding and disk hygiene**:
   - `matched_preview_gains(sources, sample_rate=..., ceiling_lufs=-15.0, peak_headroom_db=1.5)` accepts file paths, `np.ndarray` buffers or `(array, sr)` tuples and returns `(target_lufs, gains_db)`. Apply a mix's static gain to both that mix and its stems so solo previews preserve in-mix contribution levels.
-  - `encode_preview` and `encode_preview_array` (piping `f32le` straight from RAM with zero temporary lossless disk writes) encode dynamic-bitrate VBR `.mp3` (`libmp3lame -q:a 2`) or `.m4a` (`aac_at -q:a 4` / native `aac -q:a 1.2`, `faststart=False` locally to avoid 2x MOV rewrites). Identical previews across sibling rooms share disk blocks via `.cache/setloom/previews/` hardlinks.
+  - `encode_preview` and `encode_preview_array` (piping `f32le` straight from RAM with zero temporary lossless disk writes) encode dynamic-bitrate VBR `.mp3` (`libmp3lame -q:a 2`) or `.m4a` (`aac_at -q:a 4` / native `aac -q:a 1.2`, `faststart=False` locally to avoid 2x MOV rewrites). Identical previews across sibling rooms share disk blocks via `.cache/setloom/previews/` hardlinks. A superseded preview stays in that cache after the last room lets go of it. `setloom audition prune-cache` counts those files and the space they occupy, and `--delete` removes them. Rooms keep their audio.
   - `compact_wav_to_flac` packs sub-`0 dBFS` `.wav`/`.caf` files into verified PCM24 `.flac`. `prune_estimate_audio` removes `.wav`, `.wv`, `.flac`, `.caf`, `.aif` and `.aiff` scratch while preserving manifests.
 
 ## Custom template slots and `Transport` API

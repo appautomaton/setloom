@@ -3,22 +3,26 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import math
 import os
 import shutil
 import subprocess
 import tempfile
-import threading
+import time
+import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
-from setloom.audio import cache_dir
+from setloom.audio import cache_dir, replacing
 
 MACOS_SCSYNTH_PATH = Path("/Applications/SuperCollider.app/Contents/Resources/scsynth")
+_SCRATCH_PREFIX = "setloom-scnrt-"
+_ORPHAN_AGE_S = 86_400
 
 
 def find_scsynth() -> str:
@@ -38,6 +42,51 @@ def write_binary_osc_score(bundles_datagrams: Sequence[bytes], out_osc_path: Pat
     with open(out_osc_path, "wb") as handle:
         for dg in bundles_datagrams:
             handle.write(len(dg).to_bytes(4, "big") + dg)
+
+
+@functools.cache
+def _warn_unusable_scratch(folder: str) -> None:
+    warnings.warn(
+        f"SETLOOM_SCRATCH_DIR={folder} cannot be used. "
+        "SuperCollider writes its scratch audio to the system temporary folder instead.",
+        RuntimeWarning,
+        stacklevel=4,
+    )
+
+
+def _remove_orphans(folder: str) -> None:
+    """Remove scratch folders that an interrupted render left here more than a day ago."""
+    oldest = time.time() - _ORPHAN_AGE_S
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if (
+                    entry.name.startswith(_SCRATCH_PREFIX)
+                    and entry.is_dir(follow_symlinks=False)
+                    and entry.stat(follow_symlinks=False).st_mtime < oldest
+                ):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+    except OSError:
+        pass  # Another process may be cleaning up too. An unusable folder is reported next.
+
+
+def _scratch_folder(explicit: str | Path | None) -> tempfile.TemporaryDirectory:
+    """Open a folder for scsynth's files, which it can only exchange through a file system.
+
+    An ``explicit`` folder must work. ``SETLOOM_SCRATCH_DIR`` belongs to the machine and can be
+    missing, for instance when a RAM disk is not mounted yet, so it falls back with one warning.
+    """
+    if explicit:
+        return tempfile.TemporaryDirectory(dir=explicit, prefix=_SCRATCH_PREFIX)
+    shared = os.environ.get("SETLOOM_SCRATCH_DIR")
+    if shared:
+        _remove_orphans(shared)
+        try:
+            # Creating the folder is the test. A sandbox can refuse what os.access allows.
+            return tempfile.TemporaryDirectory(dir=shared, prefix=_SCRATCH_PREFIX)
+        except OSError:
+            _warn_unusable_scratch(shared)
+    return tempfile.TemporaryDirectory(prefix=_SCRATCH_PREFIX)
 
 
 def render_scsynth_nrt(
@@ -150,8 +199,7 @@ def render_scsynth_nrt(
                 pass
 
     scsynth_bin = find_scsynth()
-    resolved_scratch = scratch_dir or os.environ.get("SETLOOM_SCRATCH_DIR") or None
-    with tempfile.TemporaryDirectory(dir=resolved_scratch) as td:
+    with _scratch_folder(scratch_dir) as td:
         td_p = Path(td)
         ctrl_path = td_p / "ctrl.caf"
         osc_path = td_p / "score.osc"
@@ -222,13 +270,8 @@ def render_scsynth_nrt(
 
     if cache_file is not None:
         try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            pending = cache_file.with_name(
-                f".{cache_file.stem}.{os.getpid()}.{threading.get_ident()}.pending.npz"
-            )
-            with pending.open("wb") as fh:
-                np.savez_compressed(fh, audio=sub_rendered.astype(np.float32, copy=False))
-            pending.replace(cache_file)
+            with replacing(cache_file) as pending:
+                np.savez_compressed(pending, audio=sub_rendered.astype(np.float32, copy=False))
         except OSError:
             pass
 
@@ -332,8 +375,7 @@ def render_scsynth_events(
         return np.zeros((0, num_outputs), dtype=out_dtype)
 
     scsynth_bin = find_scsynth()
-    resolved_scratch = scratch_dir or os.environ.get("SETLOOM_SCRATCH_DIR") or None
-    with tempfile.TemporaryDirectory(dir=resolved_scratch) as td:
+    with _scratch_folder(scratch_dir) as td:
         td_p = Path(td)
         init_msgs: list[OscMessage] = [OscMessage("/d_recv", sd) for sd in synthdefs_bytes]
         for bid, (arr, buf_sr) in sorted((buffers or {}).items()):

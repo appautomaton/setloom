@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -11,6 +12,7 @@ import os
 import re
 import subprocess
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -212,6 +214,23 @@ def cache_dir() -> Path:
     return Path(override) if override else Path(__file__).resolve().parents[2] / ".cache/setloom"
 
 
+@contextlib.contextmanager
+def replacing(target: Path) -> Iterator[Path]:
+    """Yield a sibling to write, which becomes ``target`` once the block succeeds.
+
+    Whatever stops the block, including Ctrl-C, no half-written file is left behind.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.with_name(
+        f".{target.stem}.{os.getpid()}.{threading.get_ident()}.pending{target.suffix}"
+    )
+    try:
+        yield pending
+        pending.replace(target)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 @functools.cache
 def _ffmpeg_version() -> str:
     out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True).stdout
@@ -250,10 +269,8 @@ def _cached_loudness(key: str, compute_fn) -> dict[str, float | None]:
     measured = compute_fn()
     _LOUDNESS_MEMO[key] = measured
     try:
-        stored.parent.mkdir(parents=True, exist_ok=True)
-        pending = stored.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-        pending.write_text(json.dumps(measured), encoding="utf-8")
-        pending.replace(stored)
+        with replacing(stored) as pending:
+            pending.write_text(json.dumps(measured), encoding="utf-8")
     except OSError:
         pass  # The cache is an optimization; measurement already succeeded.
     return dict(measured)

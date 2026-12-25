@@ -14,9 +14,7 @@ import base64
 import hashlib
 import html
 import json
-import os
 import re
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -25,7 +23,7 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from setloom.audio import cache_dir
+from setloom.audio import cache_dir, replacing
 
 from .media import sum_recordings
 from .page import AudioOption, Session, build_page, local_file, probe_duration, read_payload
@@ -644,12 +642,10 @@ def build_studio_page(
         spectral_cache[key] = summary
         if stored is not None:
             try:
-                stored.parent.mkdir(parents=True, exist_ok=True)
-                pending = stored.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-                pending.write_text(
-                    json.dumps(summary, separators=(",", ":")), encoding="utf-8"
-                )
-                pending.replace(stored)
+                with replacing(stored) as pending:
+                    pending.write_text(
+                        json.dumps(summary, separators=(",", ":")), encoding="utf-8"
+                    )
             except OSError:
                 pass
         return summary
@@ -683,11 +679,8 @@ def build_studio_page(
             if stored.is_file():
                 return np.load(stored)
             values = measure(path, rate=rate)
-            stored.parent.mkdir(parents=True, exist_ok=True)
-            pending = stored.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
-            with pending.open("wb") as file:
-                np.save(file, values)
-            pending.replace(stored)
+            with replacing(stored) as pending:
+                np.save(pending, values)
             return values
         except (OSError, ValueError):
             return measure(path, rate=rate)

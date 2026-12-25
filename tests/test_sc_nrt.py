@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import os
+import time
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
 
+from setloom import sc_nrt
 from setloom.sc_nrt import find_scsynth, render_scsynth_events, render_scsynth_nrt
 
 supriya = pytest.importorskip("supriya")
@@ -239,3 +243,118 @@ def test_render_scsynth_events_writes_nrt_epoch_bundles_and_buffers(monkeypatch)
     assert captured[2].timestamp - captured[0].timestamp == pytest.approx(0.6, abs=1e-4)
     init_addrs = [m.address for m in captured[0].contents]
     assert "/d_recv" in init_addrs and "/b_allocRead" in init_addrs
+
+
+@pytest.fixture
+def scratch_used(monkeypatch):
+    """Render without scsynth and return the folder that each render worked in."""
+    folders = []
+
+    def fake_run(cmd, **kwargs):
+        out, rate = Path(cmd[4]), int(cmd[5])
+        folders.append(out.parent)
+        sf.write(out, np.zeros((rate, 2), dtype=np.float32), rate, format=cmd[6], subtype="FLOAT")
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", lambda: "/fake/scsynth")
+    monkeypatch.setattr(sc_nrt.subprocess, "run", fake_run)
+    monkeypatch.delenv("SETLOOM_SCRATCH_DIR", raising=False)
+    sc_nrt._warn_unusable_scratch.cache_clear()
+    yield folders
+    sc_nrt._warn_unusable_scratch.cache_clear()
+
+
+def _events(**options):
+    render_scsynth_events([b"SCgf"], [(0.0, "ping", {})], 0.1, **options)
+
+
+def _matrix(**options):
+    render_scsynth_nrt(np.ones((40, 1), "f4"), 400, [b"SCgf"], "ping", [], 0.1, **options)
+
+
+@pytest.mark.parametrize("render", [_events, _matrix])
+def test_scratch_goes_where_the_caller_or_the_machine_says(
+    tmp_path, monkeypatch, scratch_used, render
+):
+    shared, own, system = (tmp_path / name for name in ("shared", "own", "system"))
+    for folder in (shared, own, system):
+        folder.mkdir()
+    monkeypatch.setattr(sc_nrt.tempfile, "tempdir", str(system))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        render()
+        monkeypatch.setenv("SETLOOM_SCRATCH_DIR", str(shared))
+        render()
+        render(scratch_dir=own)
+    assert [folder.parent for folder in scratch_used] == [system, shared, own]
+    assert all(folder.name.startswith("setloom-scnrt-") for folder in scratch_used)
+    assert not any(any(folder.iterdir()) for folder in (shared, own, system))
+    # A folder the caller named must work, even while the machine's folder does.
+    with pytest.raises(FileNotFoundError):
+        render(scratch_dir=tmp_path / "missing")
+
+
+@pytest.mark.parametrize("problem", ["missing", "read-only"])
+def test_an_unusable_machine_folder_warns_once_and_falls_back(
+    tmp_path, monkeypatch, scratch_used, problem
+):
+    system, shared = tmp_path / "system", tmp_path / "shared"
+    system.mkdir()
+    if problem == "read-only":
+        shared.mkdir(mode=0o500)
+    monkeypatch.setattr(sc_nrt.tempfile, "tempdir", str(system))
+    monkeypatch.setenv("SETLOOM_SCRATCH_DIR", str(shared))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _events()
+        _matrix()
+    assert [folder.parent for folder in scratch_used] == [system, system]
+    (warning,) = caught
+    assert str(shared) in str(warning.message) and warning.category is RuntimeWarning
+    assert Path(warning.filename) == Path(__file__)
+
+
+def test_only_old_scratch_folders_are_removed(tmp_path, monkeypatch, scratch_used):
+    shared, elsewhere = tmp_path / "shared", tmp_path / "elsewhere"
+    for folder in (shared, elsewhere):
+        folder.mkdir()
+    day = 86_400
+    ages = {
+        "setloom-scnrt-old": day + 60, "setloom-scnrt-recent": day - 60,
+        "other-scnrt-old": 9 * day, "my-setloom-scnrt-old": 9 * day,
+    }
+    for name, age in ages.items():
+        (shared / name).mkdir()
+        (shared / name / "out.wav").write_bytes(b"audio")
+        os.utime(shared / name, (time.time() - age,) * 2)
+    (elsewhere / "kept.wav").write_bytes(b"audio")
+    os.utime(elsewhere, (time.time() - 9 * day,) * 2)
+    (shared / "setloom-scnrt-link").symlink_to(elsewhere)
+    (shared / "setloom-scnrt-file").write_bytes(b"note")
+    os.utime(shared / "setloom-scnrt-file", (time.time() - 9 * day,) * 2)
+
+    _events(scratch_dir=shared)  # a folder the caller names is never tidied
+    assert (shared / "setloom-scnrt-old").exists()
+    monkeypatch.setenv("SETLOOM_SCRATCH_DIR", str(shared))
+    _events()
+    assert {p.name for p in shared.iterdir()} == (
+        set(ages) - {"setloom-scnrt-old"} | {"setloom-scnrt-link", "setloom-scnrt-file"}
+    )
+    assert (elsewhere / "kept.wav").exists()
+
+
+def test_an_interrupted_cache_write_leaves_nothing(tmp_path, monkeypatch, scratch_used):
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    save = np.savez_compressed
+
+    def interrupted(file, **arrays):
+        save(file, **arrays)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sc_nrt.np, "savez_compressed", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _matrix(cache=True)
+    assert list((tmp_path / "cache/sc_nrt").iterdir()) == []
+    monkeypatch.setattr(sc_nrt.np, "savez_compressed", save)
+    _matrix(cache=True)
+    _matrix(cache=True)
+    assert len(scratch_used) == 2 and len(list((tmp_path / "cache/sc_nrt").iterdir())) == 1

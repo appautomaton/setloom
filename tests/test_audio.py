@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import numpy as np
+import pytest
 from scipy.signal import resample_poly
 
 from setloom.audio import (
@@ -186,3 +187,26 @@ def test_silence_normalize_lufs_short_buffers_and_1d_mono_helpers() -> None:
     assert padded_1d.shape == (6000,)
     lim_1d = sa.limit_peak(short * 6.0, sample_rate=sr, ceiling_dbfs=-1.0)
     assert lim_1d.shape == short.shape and float(np.max(np.abs(lim_1d))) <= 1.0
+
+
+def test_an_interrupted_loudness_write_leaves_nothing(tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+
+    import setloom.audio as sa
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    replace = Path.replace
+
+    def interrupted(self, target):
+        assert self.read_text() == '{"integrated_lufs": -9.0}'
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        sa._cached_loudness("key", lambda: {"integrated_lufs": -9.0})
+    folder = tmp_path / "cache/loudness"
+    assert list(folder.iterdir()) == []
+    monkeypatch.setattr(Path, "replace", replace)
+    sa._LOUDNESS_MEMO.clear()
+    assert sa._cached_loudness("key", lambda: {"integrated_lufs": -9.0}) == {"integrated_lufs": -9.0}
+    assert [p.name for p in folder.iterdir()] == ["key.json"]

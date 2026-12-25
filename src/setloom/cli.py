@@ -134,6 +134,32 @@ def _cmd_audition_clip(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audition_prune_cache(args: argparse.Namespace) -> int:
+    from setloom.audition.media import unused_previews
+
+    files = unused_previews()
+    count, size = len(files), sum(occupied for _, occupied in files)
+    if not args.delete:
+        print(f"{count:,} cached previews are in no Booth and occupy {size / 1e9:.2f} GB.")
+        if files:
+            print("Nothing was deleted. Add --delete to remove them.")
+        return 0
+    removed = freed = 0
+    for path, occupied in files:
+        try:
+            # A build may have linked the file since it was listed.
+            if path.stat().st_nlink == 1:
+                path.unlink()
+                removed, freed = removed + 1, freed + occupied
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            print(f"audition prune-cache failed: {exc}", file=sys.stderr)
+            return 1
+    print(f"Deleted {removed:,} cached previews and freed {freed / 1e9:.2f} GB.")
+    return 0
+
+
 def _cmd_audition_build(args: argparse.Namespace) -> int:
     import runpy
 
@@ -641,6 +667,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="check a two-edition room against these preview paths relative to the page (reference first, replay default)",
     )
     p_aud_verify.set_defaults(func=_cmd_audition_verify)
+
+    p_aud_prune = aud_sub.add_parser(
+        "prune-cache",
+        help="count the cached previews that no Booth uses, and delete them with --delete",
+    )
+    p_aud_prune.add_argument(
+        "--delete", action="store_true", help="delete them instead of only counting"
+    )
+    p_aud_prune.set_defaults(func=_cmd_audition_prune_cache)
 
     p_aud_est = aud_sub.add_parser(
         "estimates",

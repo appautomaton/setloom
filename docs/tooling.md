@@ -21,8 +21,8 @@ Core Python tools:
 | `mido` | MIDI read and write for every part. |
 
 SoX and FFmpeg handle conversion and export. `setloom.soundfont.render_soundfont`
-plays a `mido.MidiFile` through a SoundFont with FluidSynth and returns the samples. SuperCollider renders programmed
-instruments: enable `--group supercollider` (`supriya`) when a track synthesizes
+plays a `mido.MidiFile` through a SoundFont with FluidSynth and returns the samples.
+SuperCollider renders programmed instruments: enable `--group supercollider` (`supriya`) when a track synthesizes
 voices offline via `scsynth`, keeping `SynthDef` design and CC mappings in the
 track's own source. For sample-rate trajectory synthesis (such as multi-band
 channel vocoders or continuous formant modulation), `setloom.sc_nrt.render_scsynth_nrt`
@@ -31,6 +31,10 @@ streams a float32 CAF control matrix and timed OSC events through headless
 `cache=True` memoization across mix passes. For polyphonic note events reading
 shared control/audio buffers, `setloom.sc_nrt.render_scsynth_events` writes
 NRT-epoch (`realtime=False`) OSC bundles and tears down active nodes cleanly.
+SuperCollider can only exchange audio through files. Set `SETLOOM_SCRATCH_DIR`
+to a folder in memory, such as a RAM disk, to keep those files off the SSD. If
+the folder cannot be used, the render warns once and uses the system temporary
+folder.
 
 For multi-sampled acoustic and electric instruments, `setloom.sampler` parses
 open gzipped XML Ableton presets (`.adg` / `.adv`) into melodic chains
