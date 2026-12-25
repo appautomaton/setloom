@@ -45,7 +45,7 @@ If nothing in the library suits the song, draw a figure for it in `song.js`. [Ad
 - Show the user the finished page and wait for their word. They decide each time a page goes online, also when it is an update.
 - Visitors can save anything the page plays. Ask whether the stems may be public, and if they may not, make the page with `--mix-only`.
 - Commit the source of the page before it goes online, and name the Setloom version it was built with. The audio stays out of Git.
-- Our published pages live in `local/cf-pages/`, and the `AGENTS.md` there has the rules for Cloudflare. [Pages staging](../../../docs/audition.md#containment-inline-exports-and-pages-staging) describes the upload tool.
+- Our published pages live in `local/cf-pages/`, and the `AGENTS.md` there has the rules for Cloudflare. [Pages staging](../../../docs/audition.md#containment-inline-exports-and-pages-staging) describes the upload tool. `scripts/publish_audition_pages.py` also stages a `page` Show folder (`index.html`, `song.js`, `mix.mp3`, and `tracks/*.mp3`) via hardlinks.
 - Cloudflare Pages ignores byte ranges, so a player there needs an index of each MP3 to jump to the right second. `page` measures one for every file. A page we write by hand needs [indexed_mp3.js](../../../docs/audition.md#optional-browser-modules).
 
 ## Read more

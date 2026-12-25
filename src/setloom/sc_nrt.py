@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import warnings
+import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -21,6 +22,7 @@ import soundfile as sf
 from setloom.audio import cache_dir, replacing
 
 MACOS_SCSYNTH_PATH = Path("/Applications/SuperCollider.app/Contents/Resources/scsynth")
+_BLOCK_SIZE = 64  # scsynth default, which these renders do not override.
 _SCRATCH_PREFIX = "setloom-scnrt-"
 _ORPHAN_AGE_S = 86_400
 
@@ -60,12 +62,15 @@ def _remove_orphans(folder: str) -> None:
     try:
         with os.scandir(folder) as entries:
             for entry in entries:
-                if (
-                    entry.name.startswith(_SCRATCH_PREFIX)
-                    and entry.is_dir(follow_symlinks=False)
-                    and entry.stat(follow_symlinks=False).st_mtime < oldest
-                ):
-                    shutil.rmtree(entry.path, ignore_errors=True)
+                try:
+                    if (
+                        entry.name.startswith(_SCRATCH_PREFIX)
+                        and entry.is_dir(follow_symlinks=False)
+                        and entry.stat(follow_symlinks=False).st_mtime < oldest
+                    ):
+                        shutil.rmtree(entry.path, ignore_errors=True)
+                except OSError:
+                    continue
     except OSError:
         pass  # Another process may be cleaning up too. An unusable folder is reported next.
 
@@ -86,6 +91,7 @@ def _scratch_folder(explicit: str | Path | None) -> tempfile.TemporaryDirectory:
             return tempfile.TemporaryDirectory(dir=shared, prefix=_SCRATCH_PREFIX)
         except OSError:
             _warn_unusable_scratch(shared)
+    _remove_orphans(tempfile.gettempdir())
     return tempfile.TemporaryDirectory(prefix=_SCRATCH_PREFIX)
 
 
@@ -174,12 +180,13 @@ def render_scsynth_nrt(
         sub_dur_s = float(duration_s)
         shifted_messages = [(float(ts), msg) for ts, msg in extra_timed_messages]
 
+    n_sub = round(sub_dur_s * sample_rate)
     cache_file: Path | None = None
     if cache:
         h = hashlib.blake2b(digest_size=20)
         h.update(
-            f"scnrt-v1|{control_sr}|{sub_ctrl.shape}|{main_synth_name}|{main_synth_params!r}|"
-            f"{sub_dur_s:.6f}|{sample_rate}|{num_outputs}|".encode()
+            f"scnrt-v2|{control_sr}|{sub_ctrl.shape}|{main_synth_name}|{main_synth_params!r}|"
+            f"{sub_dur_s:.8f}|{n_sub}|{sample_rate}|{num_outputs}|{wire_bufs}|{mem_size_kb}|".encode()
         )
         h.update(memoryview(sub_ctrl).cast("B"))
         for sd in synthdefs_bytes:
@@ -192,10 +199,15 @@ def render_scsynth_nrt(
             try:
                 with np.load(cache_file) as npz:
                     sub_rendered = np.asarray(npz["audio"], dtype=out_dtype)
+                try:
+                    if time.time() - cache_file.stat(follow_symlinks=False).st_mtime > 3600:
+                        os.utime(cache_file, None)
+                except OSError:
+                    pass
                 return _place_rendered_window(
                     sub_rendered, actual_start_s, n_target, num_outputs, sample_rate, out_dtype
                 )
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, EOFError):
                 pass
 
     scsynth_bin = find_scsynth()
@@ -264,7 +276,6 @@ def render_scsynth_nrt(
         sub_rendered, sr = sf.read(out_wav, dtype=str(out_dtype), always_2d=True)
         assert sr == sample_rate
 
-    n_sub = round(sub_dur_s * sample_rate)
     if len(sub_rendered) >= n_sub:
         sub_rendered = sub_rendered[:n_sub]
 
@@ -354,7 +365,10 @@ def render_scsynth_events(
     duration_s: float,
     *,
     buffers: Mapping[int, tuple[np.ndarray, int]] | None = None,
+    active_window_s: tuple[float, float] | None = None,
+    tail_s: float | None = None,
     scratch_dir: str | Path | None = None,
+    cache: bool = False,
     dtype: str = "float32",
     sample_rate: int = 44_100,
     num_outputs: int = 2,
@@ -366,6 +380,10 @@ def render_scsynth_events(
 
     Encodes every OSC bundle with ``realtime=False`` (NRT epoch) and tears down active nodes
     cleanly before termination, avoiding silent-render NTP timestamp traps in track scripts.
+    Without buffers, leading silence before the first event is trimmed automatically. Pass
+    ``active_window_s=(start_s, end_s)`` or ``tail_s`` to bound the rendered span. Synths that
+    start before the window are left out, also when they would still sound or process in it. Pass
+    ``cache=True`` to memoize unchanged renders in ``.cache/setloom/sc_nrt``.
     """
     from supriya.osc import OscBundle, OscMessage
 
@@ -374,26 +392,106 @@ def render_scsynth_events(
     if n_target <= 0:
         return np.zeros((0, num_outputs), dtype=out_dtype)
 
+    valid_events = sorted(
+        (
+            (max(0.0, float(start_s)), str(synth_name), params)
+            for start_s, synth_name, params in events
+            if float(start_s) < duration_s
+        ),
+        key=lambda item: item[0],
+    )
+
+    if active_window_s is not None:
+        win_start = max(0.0, min(float(duration_s), float(active_window_s[0])))
+        win_end = max(win_start, min(float(duration_s), float(active_window_s[1])))
+    else:
+        if not valid_events:
+            return np.zeros((n_target, num_outputs), dtype=out_dtype)
+        win_start = 0.0 if buffers else valid_events[0][0]
+        win_end = (
+            min(float(duration_s), valid_events[-1][0] + max(0.0, float(tail_s)))
+            if tail_s is not None
+            else float(duration_s)
+        )
+
+    window_events = [ev for ev in valid_events if win_start <= ev[0] < win_end]
+    if win_end <= win_start or not window_events:
+        return np.zeros((n_target, num_outputs), dtype=out_dtype)
+
+    # scsynth starts plain Out synths on control-block boundaries. Rendering from a boundary of the
+    # full timeline keeps two layers with a shared hit aligned, whatever each one plays first.
+    block = _BLOCK_SIZE / sample_rate
+    origin_s = math.floor(round(win_start, 5) / block + 1e-6) * block
+    sub_dur_s = max(1.0 / sample_rate, win_end - origin_s)
+    shifted_events: list[tuple[float, str, tuple[object, ...]]] = []
+    for ts, synth_name, params in window_events:
+        rel_ts = max(0.0, round(round(ts, 5) - origin_s, 9))
+        if rel_ts >= sub_dur_s:
+            continue
+        flat: list[object] = []
+        for k, v in sorted(params.items(), key=lambda kv: str(kv[0])):
+            flat.extend(
+                [
+                    str(k),
+                    int(v) if isinstance(v, (int, np.integer)) and not isinstance(v, bool) else float(v),
+                ]
+            )
+        shifted_events.append((rel_ts, synth_name, tuple(flat)))
+
+    if not shifted_events:
+        return np.zeros((n_target, num_outputs), dtype=out_dtype)
+
+    prepared_buffers = [
+        (int(bid), np.ascontiguousarray(arr, dtype=np.float32), int(buf_sr))
+        for bid, (arr, buf_sr) in sorted((buffers or {}).items(), key=lambda item: int(item[0]))
+    ]
+
+    n_sub = round(sub_dur_s * sample_rate)
+    cache_file: Path | None = None
+    if cache:
+        h = hashlib.blake2b(digest_size=20)
+        h.update(
+            f"scevt-v3|{sub_dur_s:.8f}|{n_sub}|{sample_rate}|{num_outputs}|"
+            f"{wire_bufs}|{mem_size_kb}|{out_dtype.str}|{len(synthdefs_bytes)}|".encode()
+        )
+        for sd in synthdefs_bytes:
+            sd_b = bytes(sd)
+            h.update(len(sd_b).to_bytes(4, "big") + sd_b)
+        for bid, arr32, buf_sr in prepared_buffers:
+            h.update(f"buf|{bid}|{buf_sr}|{arr32.shape}|".encode())
+            h.update(memoryview(arr32).cast("B"))
+        for rel_ts, synth_name, flat in shifted_events:
+            h.update(f"ev|{rel_ts:.9f}|{synth_name!r}|{flat!r}|".encode())
+        cache_file = cache_dir() / "sc_nrt" / f"{h.hexdigest()}.npz"
+        if cache_file.is_file():
+            try:
+                with np.load(cache_file) as npz:
+                    sub_rendered = np.asarray(npz["audio"], dtype=out_dtype)
+                try:
+                    if time.time() - cache_file.stat(follow_symlinks=False).st_mtime > 3600:
+                        os.utime(cache_file, None)
+                except OSError:
+                    pass
+                return _place_rendered_window(
+                    sub_rendered, origin_s, n_target, num_outputs, sample_rate, out_dtype
+                )
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, EOFError):
+                pass
+
     scsynth_bin = find_scsynth()
     with _scratch_folder(scratch_dir) as td:
         td_p = Path(td)
         init_msgs: list[OscMessage] = [OscMessage("/d_recv", sd) for sd in synthdefs_bytes]
-        for bid, (arr, buf_sr) in sorted((buffers or {}).items()):
-            bp = td_p / f"buf_{int(bid)}.wav"
-            sf.write(bp, np.asarray(arr, dtype=np.float32), int(buf_sr), subtype="FLOAT")
-            init_msgs.append(OscMessage("/b_allocRead", int(bid), str(bp), 0, 0))
+        for bid, arr32, buf_sr in prepared_buffers:
+            bp = td_p / f"buf_{bid}.wav"
+            sf.write(bp, arr32, buf_sr, subtype="FLOAT")
+            init_msgs.append(OscMessage("/b_allocRead", bid, str(bp), 0, 0))
 
         grouped: dict[float, list[OscMessage]] = {}
         node_id = 1000
-        for start_s, synth_name, params in sorted(events, key=lambda item: float(item[0])):
-            ts = max(0.0, float(start_s))
-            if ts >= duration_s:
-                continue
-            flat: list[object] = []
-            for k, v in params.items():
-                flat.extend([str(k), int(v) if isinstance(v, (int, np.integer)) and not isinstance(v, bool) else float(v)])
-            grouped.setdefault(round(ts, 5), []).append(
-                OscMessage("/s_new", str(synth_name), node_id, 1, 0, *flat)
+        for rel_ts, synth_name, flat in shifted_events:
+            grouped.setdefault(rel_ts, []).append(
+                OscMessage("/s_new", synth_name, node_id, 1, 0, *flat)
             )
             node_id += 1
 
@@ -406,10 +504,10 @@ def render_scsynth_events(
         for ts in sorted(grouped):
             datagrams.append(OscBundle(timestamp=ts, contents=grouped[ts]).to_datagram(realtime=False))
         datagrams.append(
-            OscBundle(timestamp=duration_s + 0.04, contents=[OscMessage("/g_freeAll", 0)]).to_datagram(realtime=False)
+            OscBundle(timestamp=sub_dur_s + 0.04, contents=[OscMessage("/g_freeAll", 0)]).to_datagram(realtime=False)
         )
         datagrams.append(
-            OscBundle(timestamp=duration_s + 0.05, contents=[OscMessage("/c_set", 0, 0)]).to_datagram(realtime=False)
+            OscBundle(timestamp=sub_dur_s + 0.05, contents=[OscMessage("/c_set", 0, 0)]).to_datagram(realtime=False)
         )
 
         osc_path = td_p / "score.osc"
@@ -443,9 +541,18 @@ def render_scsynth_events(
             check=True,
             timeout=timeout_s,
         )
-        y, sr = sf.read(out_path, dtype=str(out_dtype), always_2d=True)
+        sub_rendered, sr = sf.read(out_path, dtype=str(out_dtype), always_2d=True)
         assert sr == sample_rate
 
-    if len(y) < n_target:
-        y = np.vstack([y, np.zeros((n_target - len(y), num_outputs), dtype=out_dtype)])
-    return y[:n_target, :num_outputs].astype(out_dtype, copy=False)
+    sub_rendered = sub_rendered[:n_sub, :num_outputs]
+
+    if cache_file is not None:
+        try:
+            with replacing(cache_file) as pending:
+                np.savez_compressed(pending, audio=sub_rendered.astype(np.float32, copy=False))
+        except OSError:
+            pass
+
+    return _place_rendered_window(
+        sub_rendered, origin_s, n_target, num_outputs, sample_rate, out_dtype
+    )

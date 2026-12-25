@@ -148,6 +148,9 @@ Check allocated disk use with `du -sh` (`_SparseWavIO` holes do not shrink logic
 byte size, and plain file copies can expand holes). Keep one working set per track
 under `tmp/<track>/`, test edits on the affected phrase or section first, share
 unchanged backing assets via hardlinks, and remove superseded reproducible scratch.
+Run `setloom audition prune-cache` (add `--delete` to remove files) to reclaim unused
+preview cache files along with `projections` and `sc_nrt` cache files older than
+`--max-age-days` (default 7 days).
 
 ### Short listening clips
 
@@ -197,7 +200,7 @@ views. Images default to `tmp/inspection/`; use `--out` to put them in the curre
 track's working directory. For example:
 
 ```bash
-uv run --no-sync setloom inspect synth.wav --start 200 --end 204 \
+uv run --no-sync setloom inspect synth.mp3 --start 200 --end 204 \
   --view spectrogram --signal left --grid off \
   --min-freq 100 --max-freq 5000 --fft-size 8192 --hop-size 256 \
   --pitch-labels --out tmp/inspection/synth-partials.png
@@ -244,7 +247,7 @@ timing and settings as JSON. For example, after establishing
 a 150 BPM grid whose beat zero is at 0.234 seconds:
 
 ```bash
-uv run --no-sync setloom inspect reference.wav --compare rebuilt.wav \
+uv run --no-sync setloom inspect reference.mp3 --compare rebuilt.mp3 \
   --compare-label-a Original --compare-label-b Rebuilt --view rhythm \
   --start 0.2 --end 3.5 --bpm 150 --grid-origin 0.234 \
   --grid subdivisions --subdivisions 4 --band high:6500:14000 \
@@ -487,7 +490,7 @@ run transcription:
 uv run --no-sync python scripts/convert_basic_pitch_mlx.py \
   --source .references/basic-pitch/basic_pitch/saved_models/icassp_2022/nmp.onnx \
   --output models/basic-pitch-mlx/icassp_2022
-MLX_ENABLE_TF32=0 uv run --no-sync setloom transcribe input.wav \
+MLX_ENABLE_TF32=0 uv run --no-sync setloom transcribe input.mp3 \
   --out tmp/transcription/input.mid --events tmp/transcription/input.json
 ```
 

@@ -135,28 +135,63 @@ def _cmd_audition_clip(args: argparse.Namespace) -> int:
 
 
 def _cmd_audition_prune_cache(args: argparse.Namespace) -> int:
-    from setloom.audition.media import unused_previews
+    import stat
+    import time
 
-    files = unused_previews()
-    count, size = len(files), sum(occupied for _, occupied in files)
+    from setloom.audition.media import stale_memo_caches, unused_previews
+
+    try:
+        memos = stale_memo_caches(max_age_days=args.max_age_days)
+    except ValueError as exc:
+        print(f"audition prune-cache failed: {exc}", file=sys.stderr)
+        return 1
+    previews = unused_previews()
+    p_size = sum(occupied for _, occupied in previews)
+    m_size = sum(occupied for _, occupied in memos)
     if not args.delete:
-        print(f"{count:,} cached previews are in no Booth and occupy {size / 1e9:.2f} GB.")
-        if files:
+        print(f"{len(previews):,} cached previews are in no Booth and occupy {p_size / 1e9:.2f} GB.")
+        if memos:
+            print(
+                f"{len(memos):,} stale projection and SuperCollider cache entries "
+                f"older than {args.max_age_days:g}d occupy {m_size / 1e9:.2f} GB."
+            )
+        if previews or memos:
             print("Nothing was deleted. Add --delete to remove them.")
         return 0
-    removed = freed = 0
-    for path, occupied in files:
+    p_removed = p_freed = 0
+    for path, occupied in previews:
         try:
             # A build may have linked the file since it was listed.
-            if path.stat().st_nlink == 1:
+            info = path.stat(follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
                 path.unlink()
-                removed, freed = removed + 1, freed + occupied
+                p_removed, p_freed = p_removed + 1, p_freed + occupied
         except FileNotFoundError:
             continue
         except OSError as exc:
             print(f"audition prune-cache failed: {exc}", file=sys.stderr)
             return 1
-    print(f"Deleted {removed:,} cached previews and freed {freed / 1e9:.2f} GB.")
+    cutoff = time.time() - args.max_age_days * 86_400
+    m_removed = m_freed = 0
+    for path, occupied in memos:
+        if path.name.startswith("."):
+            continue
+        try:
+            info = path.stat(follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                path.unlink()
+                m_removed, m_freed = m_removed + 1, m_freed + occupied
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            print(f"audition prune-cache failed: {exc}", file=sys.stderr)
+            return 1
+    print(f"Deleted {p_removed:,} cached previews and freed {p_freed / 1e9:.2f} GB.")
+    if memos or m_removed:
+        print(
+            f"Deleted {m_removed:,} stale projection and SuperCollider cache entries "
+            f"and freed {m_freed / 1e9:.2f} GB."
+        )
     return 0
 
 
@@ -544,7 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_transcribe.add_argument(
         "--instruments",
         help="comma-separated MT3_FULL_PLUS group names for muscriptor "
-        "(auto-inferred from BS-RoFormer stem filenames like drums.wav, bass.wav, guitar.wav)",
+        "(auto-inferred from BS-RoFormer stem filenames like drums.mp3, bass.mp3, guitar.mp3)",
     )
     p_transcribe.add_argument(
         "--cfg",
@@ -674,6 +709,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_aud_prune.add_argument(
         "--delete", action="store_true", help="delete them instead of only counting"
+    )
+    p_aud_prune.add_argument(
+        "--max-age-days",
+        type=float,
+        default=7.0,
+        help="days before unused projection and SuperCollider caches are pruned (default 7)",
     )
     p_aud_prune.set_defaults(func=_cmd_audition_prune_cache)
 

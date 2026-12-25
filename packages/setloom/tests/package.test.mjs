@@ -1246,20 +1246,38 @@ test('one command turns a recording and its MIDI into a page', {skip: spawnSync(
     own('`M0 0V${kick.much}H1Z`');
     assert.match(run('catalog', at('out/song.js'), '--check').stdout, /form dot .* not a number/);
 
-    // Made again in the same folder, the page keeps what was written by hand and takes the song's new parts.
+    // Made again in the same folder, the page keeps what was written by hand, reuses unchanged audio, and takes the song's new parts.
     fs.writeFileSync(at('out/song.js'), song.replace('look: "ink"', 'look: "neon"'));
     fs.rmSync(at('stems/02 Bass.wav'));
+    const backdated = new Date(Date.now() - 5_000);
+    for (const file of ['out/mix.mp3', 'out/tracks/01-lead.mp3']) fs.utimesSync(at(file), backdated, backdated);
+    const mixBefore = fs.statSync(at('out/mix.mp3')), leadBefore = fs.statSync(at('out/tracks/01-lead.mp3'));
+    const leadBytesBefore = fs.readFileSync(at('out/tracks/01-lead.mp3'));
     const again = run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--out', at('out')), renewed = fs.readFileSync(at('out/song.js'), 'utf8');
     assert.equal(again.status, 0, again.stderr);
     assert.ok(renewed.includes('look: "neon"') && renewed.includes('// Parts: Lead, Kick\n') && !renewed.includes('Bass'), renewed.slice(0, 900));
     assert.equal(renewed.split('Everything below is measured').length, 2);
+    assert.deepEqual(fs.readdirSync(at('out')).sort(), ['index.html', 'mix.mp3', 'song.js', 'tracks']);
     assert.deepEqual(fs.readdirSync(at('out/tracks')), ['01-lead.mp3'], 'the track of a stem that is gone leaves the page');
     assert.ok(fs.readFileSync(at('out/index.html'), 'utf8').includes('<h1>A &quot;poem&quot; &lt;/script&gt;</h1>'), 'the title stays too');
+    const mixAfter = fs.statSync(at('out/mix.mp3')), leadAfter = fs.statSync(at('out/tracks/01-lead.mp3'));
+    assert.deepEqual([mixAfter.ino, mixAfter.mtimeMs], [mixBefore.ino, mixBefore.mtimeMs], 'unchanged mix.mp3 is not rewritten');
+    assert.deepEqual([leadAfter.ino, leadAfter.mtimeMs], [leadBefore.ino, leadBefore.mtimeMs], 'unchanged stem mp3 is not rewritten');
 
-    fs.writeFileSync(at('out/song.js'), renewed.replace('return {score', 'score.mine = 1;\nreturn {score'));
+    // Overwriting one stem updates only that stem while keeping mix.mp3 untouched.
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=9', at('stems/01 Lead.wav')]);
+    const refreshed = run('page', at('mix.wav'), '--midi', at('poem.mid'), '--stems', at('stems'), '--out', at('out'));
+    assert.equal(refreshed.status, 0, refreshed.stderr);
+    const mixAfterStem = fs.statSync(at('out/mix.mp3')), leadAfterStem = fs.statSync(at('out/tracks/01-lead.mp3'));
+    assert.deepEqual([mixAfterStem.ino, mixAfterStem.mtimeMs], [mixBefore.ino, mixBefore.mtimeMs], 'unchanged mix.mp3 stays untouched when a stem changes');
+    assert.ok(leadAfterStem.ino !== leadBefore.ino || leadAfterStem.mtimeMs !== leadBefore.mtimeMs, 'changed stem mp3 is rewritten');
+    assert.equal(fs.readFileSync(at('out/tracks/01-lead.mp3')).equals(leadBytesBefore), false, 'changed stem mp3 has new audio bytes');
+    const current = fs.readFileSync(at('out/song.js'), 'utf8');
+
+    fs.writeFileSync(at('out/song.js'), current.replace('return {score', 'score.mine = 1;\nreturn {score'));
     assert.match(run('page', at('mix.wav'), '--midi', at('poem.mid'), '--out', at('out')).stderr, /changed the measured half/);
     assert.ok(fs.readFileSync(at('out/song.js'), 'utf8').includes('score.mine = 1'), 'and nothing was lost');
-    fs.writeFileSync(at('out/song.js'), renewed);
+    fs.writeFileSync(at('out/song.js'), current);
 
     // The stems stay out of a page when someone wants that, also when they were in it before.
     const listed = () => JSON.parse(/^const tracks = (.*);$/m.exec(fs.readFileSync(at('out/song.js'), 'utf8'))[1]);

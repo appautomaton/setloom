@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 import warnings
 from pathlib import Path
@@ -358,3 +359,452 @@ def test_an_interrupted_cache_write_leaves_nothing(tmp_path, monkeypatch, scratc
     _matrix(cache=True)
     _matrix(cache=True)
     assert len(scratch_used) == 2 and len(list((tmp_path / "cache/sc_nrt").iterdir())) == 1
+
+
+def test_system_temp_orphans_are_cleaned_when_scratch_dir_unset(tmp_path, monkeypatch):
+    monkeypatch.delenv("SETLOOM_SCRATCH_DIR", raising=False)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+
+    day = 86_400
+    old_orphan = tmp_path / "setloom-scnrt-old"
+    recent_dir = tmp_path / "setloom-scnrt-recent"
+    unrelated_old = tmp_path / "other-temp-old"
+    for folder, age in (
+        (old_orphan, day + 120),
+        (recent_dir, day - 120),
+        (unrelated_old, 5 * day),
+    ):
+        folder.mkdir()
+        (folder / "out.caf").write_bytes(b"audio")
+        os.utime(folder, (time.time() - age,) * 2)
+
+    with sc_nrt._scratch_folder(None) as td:
+        created = Path(td)
+        assert created.parent == tmp_path
+        assert created.name.startswith("setloom-scnrt-")
+
+    assert not old_orphan.exists()
+    assert recent_dir.exists()
+    assert unrelated_old.exists()
+
+
+def test_render_scsynth_events_empty_or_out_of_range_skips_scsynth(monkeypatch):
+    def _fail(*args, **kwargs):
+        raise AssertionError("scsynth should not be invoked for empty event spans")
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", _fail)
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fail)
+
+    sr = 1_000
+    for kwargs in (
+        {"events": [], "duration_s": 2.0},
+        {"events": [(2.0, "ping", {}), (3.5, "ping", {})], "duration_s": 2.0},
+        {
+            "events": [(0.2, "ping", {}), (1.5, "ping", {})],
+            "duration_s": 2.0,
+            "active_window_s": (0.5, 1.0),
+        },
+        {
+            "events": [(0.5, "ping", {})],
+            "duration_s": 2.0,
+            "active_window_s": (1.0, 1.0),
+        },
+        {"events": [(1.0, "ping", {})], "duration_s": 2.0, "tail_s": 0.0},
+    ):
+        out = render_scsynth_events([b"SCgf"], sample_rate=sr, dtype="float32", **kwargs)
+        assert out.shape == (2_000, 2)
+        assert out.dtype == np.float32
+        assert not np.any(out)
+
+
+def test_render_scsynth_events_auto_trims_leading_silence_only_without_buffers(monkeypatch):
+    sr = 1_000
+    calls: list[tuple[float, list[float]]] = []
+
+    def _fake_run(cmd, **kwargs):
+        osc_path = Path(cmd[2])
+        out_path = Path(cmd[4])
+        rate = int(cmd[5])
+        bundles = _parse_osc_score(osc_path)
+        t0 = bundles[0].timestamp
+        sub_dur = (bundles[-2].timestamp - t0) - 0.04
+        n_frames = round(sub_dur * rate)
+        audio = np.zeros((n_frames, 2), dtype=np.float32)
+        note_times: list[float] = []
+        for bundle in bundles[:-2]:
+            rel_t = bundle.timestamp - t0
+            for msg in bundle.contents:
+                if msg.address == "/s_new":
+                    note_times.append(rel_t)
+                    kv = dict(zip(msg.contents[4::2], msg.contents[5::2], strict=True))
+                    idx = round(rel_t * rate)
+                    if 0 <= idx < n_frames:
+                        audio[idx, :] += float(kv["amp"])
+        calls.append((sub_dur, note_times))
+        sf.write(out_path, audio, rate, format="CAF", subtype="FLOAT")
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", lambda: "/fake/scsynth")
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fake_run)
+
+    events = [
+        (2.0, "ping", {"amp": 0.4}),
+        (2.35, "ping", {"amp": 0.75}),
+    ]
+    trimmed = render_scsynth_events([b"SCgf"], events, duration_s=4.0, sample_rate=sr)
+    full_window = render_scsynth_events(
+        [b"SCgf"], events, duration_s=4.0, active_window_s=(0.0, 4.0), sample_rate=sr
+    )
+
+    np.testing.assert_array_equal(trimmed, full_window)
+    # The render starts on the 64-sample block boundary before the first event, here at 1.984 s.
+    assert calls[0][0] == pytest.approx(2.016, abs=1e-4)
+    assert calls[0][1] == pytest.approx([0.016, 0.366], abs=1e-4)
+    assert calls[1][0] == pytest.approx(4.0, abs=1e-4)
+    assert calls[1][1] == pytest.approx([2.0, 2.35], abs=1e-4)
+    assert trimmed[2_000, 0] == pytest.approx(0.4)
+    assert trimmed[2_350, 0] == pytest.approx(0.75)
+
+    # Non-empty buffers without explicit active_window_s must preserve win_start=0.0.
+    calls.clear()
+    buf_audio = render_scsynth_events(
+        [b"SCgf"],
+        events,
+        duration_s=4.0,
+        buffers={0: (np.ones(100, dtype=np.float32), 100)},
+        sample_rate=sr,
+    )
+    assert calls[0][0] == pytest.approx(4.0, abs=1e-4)
+    assert calls[0][1] == pytest.approx([2.0, 2.35], abs=1e-4)
+    np.testing.assert_array_equal(buf_audio, full_window)
+
+
+@pytest.mark.skipif(not _has_scsynth(), reason="scsynth executable not installed")
+def test_live_layers_with_a_shared_hit_stay_aligned() -> None:
+    from supriya.ugens import Impulse, Out
+
+    with supriya.SynthDefBuilder(amp=0.5) as builder:
+        click = Impulse.ar(frequency=0) * builder["amp"]
+        Out.ar(bus=0, source=[click, click])
+    synthdefs = [builder.build(name="click").compile()]
+
+    def onsets(times: list[float], **kwargs) -> list[int]:
+        events = [(t, "click", {}) for t in times]
+        audio = render_scsynth_events(synthdefs, events, 4.0, sample_rate=44_100, **kwargs)
+        return np.flatnonzero(np.abs(audio[:, 0]) > 0.01).tolist()
+
+    for shared in (2.71828, 3.0003, 3.5):
+        whole = onsets([shared], active_window_s=(0.0, 4.0))
+        assert len(whole) == 1
+        assert onsets([shared]) == whole
+        assert onsets([1.2345, shared])[-1:] == whole
+        assert onsets([shared], active_window_s=(shared - 0.0123, 4.0)) == whole
+
+
+def test_render_scsynth_events_window_tail_and_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    sr = 1_000
+    calls: list[tuple[float, list[float]]] = []
+
+    def _fake_run(cmd, **kwargs):
+        osc_path = Path(cmd[2])
+        out_path = Path(cmd[4])
+        rate = int(cmd[5])
+        bundles = _parse_osc_score(osc_path)
+        t0 = bundles[0].timestamp
+        sub_dur = (bundles[-2].timestamp - t0) - 0.04
+        n_frames = round(sub_dur * rate)
+        audio = np.zeros((n_frames, 2), dtype=np.float32)
+        note_times: list[float] = []
+        for bundle in bundles[:-2]:
+            rel_t = bundle.timestamp - t0
+            for msg in bundle.contents:
+                if msg.address == "/s_new":
+                    note_times.append(rel_t)
+                    kv = dict(zip(msg.contents[4::2], msg.contents[5::2], strict=True))
+                    idx = round(rel_t * rate)
+                    if 0 <= idx < n_frames:
+                        audio[idx : min(n_frames, idx + 50), :] += float(kv["amp"])
+        calls.append((sub_dur, note_times))
+        sf.write(out_path, audio, rate, format="CAF", subtype="FLOAT")
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", lambda: "/fake/scsynth")
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fake_run)
+
+    events = [
+        (1.0, "ping", {"amp": 0.2, "freq": 220.0}),
+        (2.0, "ping", {"amp": 0.5, "freq": 440.0}),
+        (3.5, "ping", {"amp": 0.8, "freq": 880.0}),
+    ]
+
+    # tail_s trims trailing silence after the last event.
+    tailed = render_scsynth_events(
+        [b"SCgf"], events, duration_s=10.0, tail_s=0.5, sample_rate=sr
+    )
+    assert calls[-1][0] == pytest.approx(3.04, abs=1e-4)  # [0.96, 4.0), from a block boundary
+    assert calls[-1][1] == pytest.approx([0.04, 1.04, 2.54], abs=1e-4)
+    assert tailed[1_000, 0] == pytest.approx(0.2)
+    assert tailed[2_000, 0] == pytest.approx(0.5)
+    assert tailed[3_500, 0] == pytest.approx(0.8)
+    assert not np.any(tailed[4_000:])
+
+    # Explicit active_window_s keeps only in-window events and memoizes with cache=True.
+    calls.clear()
+    win1 = render_scsynth_events(
+        [b"SCgf"],
+        events,
+        duration_s=10.0,
+        active_window_s=(1.5, 3.0),
+        buffers={0: (np.linspace(0.0, 1.0, 50, dtype=np.float32), 100)},
+        cache=True,
+        sample_rate=sr,
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == pytest.approx(1.528, abs=1e-4)  # [1.472, 3.0)
+    assert calls[0][1] == pytest.approx([0.528], abs=1e-4)
+    assert not np.any(win1[:1_500])
+    assert win1[2_000, 0] == pytest.approx(0.5)
+    assert not np.any(win1[3_000:])
+
+    # Identical inputs with reordered param keys hit cache without calling subprocess.run.
+    reordered_events = [
+        (1.0, "ping", {"freq": 220.0, "amp": 0.2}),
+        (2.0, "ping", {"freq": 440.0, "amp": 0.5}),
+        (3.5, "ping", {"freq": 880.0, "amp": 0.8}),
+    ]
+    win2 = render_scsynth_events(
+        [b"SCgf"],
+        reordered_events,
+        duration_s=10.0,
+        active_window_s=(1.5, 3.0),
+        buffers={0: (np.linspace(0.0, 1.0, 50, dtype=np.float32), 100)},
+        cache=True,
+        sample_rate=sr,
+    )
+    assert len(calls) == 1
+    np.testing.assert_array_equal(win1, win2)
+
+    # Interrupted cache write leaves no .pending file behind.
+    save = np.savez_compressed
+
+    def interrupted(file, **arrays):
+        save(file, **arrays)
+        raise KeyboardInterrupt
+
+    cache_folder = tmp_path / "cache/sc_nrt"
+    existing_files = set(cache_folder.iterdir())
+    assert len(existing_files) == 1
+    monkeypatch.setattr(sc_nrt.np, "savez_compressed", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        render_scsynth_events(
+            [b"SCgf"],
+            [(2.0, "ping", {"amp": 0.9, "freq": 660.0})],
+            duration_s=5.0,
+            tail_s=0.5,
+            cache=True,
+            sample_rate=sr,
+        )
+    assert set(cache_folder.iterdir()) == existing_files
+    assert not any(".pending" in p.name for p in cache_folder.iterdir())
+
+
+def test_render_scsynth_events_cache_invalidation_matrix_and_mtime_touch(tmp_path, monkeypatch):
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    calls = 0
+
+    def _fake_run(cmd, **kwargs):
+        nonlocal calls
+        calls += 1
+        osc_path = Path(cmd[2])
+        out_path = Path(cmd[4])
+        rate = int(cmd[5])
+        bundles = _parse_osc_score(osc_path)
+        sub_dur = (bundles[-2].timestamp - bundles[0].timestamp) - 0.04
+        n_frames = round(sub_dur * rate) + 8
+        sf.write(
+            out_path,
+            np.full((n_frames, 2), calls * 0.05, dtype=np.float32),
+            rate,
+            format="CAF",
+            subtype="FLOAT",
+        )
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", lambda: "/fake/scsynth")
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fake_run)
+
+    base = dict(
+        synthdefs_bytes=[b"SCgf-a"],
+        events=[(0.0, "ping", {"amp": 0.5, "freq": 220.0})],
+        duration_s=1.0000113,
+        buffers={0: (np.linspace(0.0, 1.0, 32, dtype=np.float32), 100)},
+        sample_rate=44_100,
+        wire_bufs=1024,
+        mem_size_kb=262_144,
+        cache=True,
+    )
+
+    out_base = render_scsynth_events(**base)
+    assert calls == 1
+    assert out_base.shape == (44_100, 2)
+
+    # Identical call hits cache without invoking scsynth.
+    out_hit = render_scsynth_events(**base)
+    assert calls == 1
+    np.testing.assert_array_equal(out_base, out_hit)
+
+    # Backdating cache mtime > 1 hour causes a cache hit to refresh mtime.
+    cache_files = list((tmp_path / "cache/sc_nrt").glob("*.npz"))
+    assert len(cache_files) == 1
+    stale_mtime = time.time() - 7200
+    os.utime(cache_files[0], (stale_mtime, stale_mtime))
+    out_touched = render_scsynth_events(**base)
+    assert calls == 1
+    np.testing.assert_array_equal(out_base, out_touched)
+    assert cache_files[0].stat().st_mtime > stale_mtime + 3600
+
+    # Each axis in the invalidation matrix must miss and trigger a fresh render.
+    variants = [
+        {"buffers": {0: (np.linspace(0.0, 2.0, 32, dtype=np.float32), 100)}},
+        {"synthdefs_bytes": [b"SCgf-b"]},
+        {"events": [(0.0, "ping", {"amp": 0.6, "freq": 220.0})]},
+        {"wire_bufs": 2048},
+        {"mem_size_kb": 131_072},
+        {"duration_s": 1.0000114},  # 1-sample difference at 44.1 kHz (44100 vs 44101)
+    ]
+    for idx, override in enumerate(variants, start=2):
+        out_var = render_scsynth_events(**{**base, **override})
+        assert calls == idx
+        assert float(out_var[0, 0]) == pytest.approx(idx * 0.05)
+        if "duration_s" in override:
+            assert out_var.shape == (44_101, 2)
+
+
+@pytest.mark.parametrize("mode", ["events", "nrt"])
+def test_corrupt_cache_file_falls_back_and_repairs(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    calls = 0
+
+    def _fake_run(cmd, **kwargs):
+        nonlocal calls
+        calls += 1
+        out_path = Path(cmd[4])
+        rate = int(cmd[5])
+        sf.write(
+            out_path,
+            np.full((round(0.2 * rate), 2), 0.25 * calls, dtype=np.float32),
+            rate,
+            format=cmd[6],
+            subtype="FLOAT",
+        )
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", lambda: "/fake/scsynth")
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fake_run)
+
+    def _render():
+        if mode == "events":
+            return render_scsynth_events(
+                [b"SCgf"], [(0.0, "ping", {"amp": 0.5})], duration_s=0.2, sample_rate=1_000, cache=True
+            )
+        return render_scsynth_nrt(
+            np.ones((40, 1), dtype=np.float32),
+            400,
+            [b"SCgf"],
+            "ping",
+            [],
+            duration_s=0.2,
+            sample_rate=1_000,
+            cache=True,
+        )
+
+    first = _render()
+    assert calls == 1
+    (cache_file,) = list((tmp_path / "cache/sc_nrt").glob("*.npz"))
+    cache_file.write_bytes(b"corrupt")
+
+    # Corrupt cache must trigger a re-render and replace the broken file.
+    repaired = _render()
+    assert calls == 2
+    assert float(repaired[0, 0]) == pytest.approx(0.5)
+    assert not np.array_equal(first, repaired)
+
+    # Subsequent call hits the repaired cache cleanly.
+    cached = _render()
+    assert calls == 2
+    np.testing.assert_array_equal(repaired, cached)
+
+
+@pytest.mark.parametrize("window", [(3.0, 1.0), (10.0, 12.0)])
+def test_inverted_and_out_of_bounds_windows_skip_scsynth(monkeypatch, window):
+    def _fail(*args, **kwargs):
+        raise AssertionError("scsynth should not be invoked for empty windows")
+
+    monkeypatch.setattr(sc_nrt, "find_scsynth", _fail)
+    monkeypatch.setattr(sc_nrt.subprocess, "run", _fail)
+
+    out_evt = render_scsynth_events(
+        [b"SCgf"],
+        [(0.5, "ping", {}), (2.0, "ping", {})],
+        duration_s=5.0,
+        active_window_s=window,
+        sample_rate=1_000,
+        dtype="float32",
+    )
+    assert out_evt.shape == (5_000, 2)
+    assert not np.any(out_evt)
+
+    out_nrt = render_scsynth_nrt(
+        np.ones((500, 2), dtype=np.float32),
+        100,
+        [b"SCgf"],
+        "ping",
+        [],
+        duration_s=5.0,
+        active_window_s=window,
+        sample_rate=1_000,
+        dtype="float32",
+    )
+    assert out_nrt.shape == (5_000, 2)
+    assert not np.any(out_nrt)
+
+
+def test_remove_orphans_continues_after_concurrent_deletion(tmp_path, monkeypatch):
+    old_mtime = time.time() - (sc_nrt._ORPHAN_AGE_S + 120)
+    vanished = tmp_path / "setloom-scnrt-vanished"
+    remaining = tmp_path / "setloom-scnrt-remaining"
+    for folder in (vanished, remaining):
+        folder.mkdir()
+        (folder / "out.wav").write_bytes(b"audio")
+        os.utime(folder, (old_mtime, old_mtime))
+
+    real_scandir = os.scandir
+
+    class _VanishingEntry:
+        def __init__(self, entry):
+            self._entry = entry
+            self.name = entry.name
+            self.path = entry.path
+
+        def is_dir(self, *, follow_symlinks=True):
+            return self._entry.is_dir(follow_symlinks=follow_symlinks)
+
+        def stat(self, *, follow_symlinks=True):
+            if self.name == "setloom-scnrt-vanished":
+                raise FileNotFoundError(self.path)
+            return self._entry.stat(follow_symlinks=follow_symlinks)
+
+    class _ScandirWrapper:
+        def __init__(self, folder):
+            self._ctx = real_scandir(folder)
+
+        def __enter__(self):
+            entries = list(self._ctx.__enter__())
+            entries.sort(key=lambda e: 0 if e.name == "setloom-scnrt-vanished" else 1)
+            return [_VanishingEntry(e) for e in entries]
+
+        def __exit__(self, *exc):
+            return self._ctx.__exit__(*exc)
+
+    monkeypatch.setattr(sc_nrt.os, "scandir", _ScandirWrapper)
+    sc_nrt._remove_orphans(str(tmp_path))
+
+    assert vanished.exists()
+    assert not remaining.exists()

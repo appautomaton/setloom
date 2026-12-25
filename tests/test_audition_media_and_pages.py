@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import importlib.util
 import json
 import os
@@ -34,11 +35,13 @@ from setloom.audition import (
     encode_mp3_preview,
     encode_preview,
     encode_preview_array,
+    encode_preview_arrays_parallel,
     matched_preview_gains,
     midi_lane_summary,
     midi_notes_projection,
     prune_estimate_audio,
     spectral_lane_summary,
+    stale_memo_caches,
     sum_recordings,
     waveform_summary,
 )
@@ -999,3 +1002,514 @@ def test_prune_cache_counts_first_and_never_touches_a_room(tmp_path, monkeypatch
     assert rooms["used"].read_bytes() == heard
     # A removed preview is simply encoded again.
     assert encode_preview_array(tones["old"], 44_100, rooms["old"]).is_file() and cached["old"].is_file()
+
+
+def test_preview_cache_skips_reuse_false_and_cross_volume_exdev(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    previews_dir = tmp_path / "cache/previews"
+    sr = 44_100
+    tone = _sine_stereo(0.25, duration_s=0.4)
+
+    one_off = encode_preview_array(tone, sr, tmp_path / "one-off.mp3", reuse=False)
+    assert one_off.is_file()
+    assert not previews_dir.exists() or list(previews_dir.iterdir()) == []
+
+    wav = tmp_path / "src.wav"
+    sf.write(wav, tone, sr, subtype="FLOAT")
+    assert encode_mp3_preview(wav, tmp_path / "one-off-file.mp3", reuse=False).is_file()
+    assert encode_aac_preview(wav, tmp_path / "one-off-file.m4a", reuse=False).is_file()
+    assert not previews_dir.exists() or list(previews_dir.iterdir()) == []
+
+    def fail_exdev(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link", str(src), None, str(dst))
+
+    monkeypatch.setattr(os, "link", fail_exdev)
+    ramdisk_out = encode_preview_array(tone, sr, tmp_path / "ramdisk.mp3", reuse=True)
+    assert ramdisk_out.is_file()
+    assert not previews_dir.exists() or list(previews_dir.iterdir()) == []
+
+
+def test_encode_preview_arrays_parallel_mixed_tuples_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    assert encode_preview_arrays_parallel([]) == []
+
+    sr1 = 44_100
+    a1 = _sine_stereo(0.25, freq_hz=220.0, duration_s=0.4)
+    sr2 = 24_000
+    t2 = np.arange(int(sr2 * 0.4), dtype=np.float32) / sr2
+    a2 = np.column_stack([(0.25 * np.sin(2.0 * np.pi * 440.0 * t2)).astype(np.float32)] * 2)
+
+    out1 = tmp_path / "mix.mp3"
+    out2 = tmp_path / "voice.m4a"
+    results = encode_preview_arrays_parallel(
+        [(a1, out1, -1.0), (a2, sr2, out2, 0.0)],
+        sample_rate=sr1,
+        max_workers=2,
+    )
+    assert results == [out1, out2]
+    assert out1.is_file() and out1.stat().st_size > 0
+    assert out2.is_file() and out2.stat().st_size > 0
+    assert sf.info(out1).samplerate == sr1
+    rate2 = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=sample_rate",
+            "-of",
+            "csv=p=0",
+            str(out2),
+        ],
+        text=True,
+    ).strip()
+    assert int(rate2) == sr2
+
+    with pytest.raises(ValueError, match="3-tuple"):
+        encode_preview_arrays_parallel([(a1, tmp_path / "bad2.mp3")])  # type: ignore[list-item]
+    with pytest.raises(ValueError, match="3-tuple"):
+        encode_preview_arrays_parallel([(a1, sr1, tmp_path / "bad5.mp3", 0.0, "extra")])  # type: ignore[list-item]
+
+
+def test_build_studio_page_omits_part_spectral_by_edition_and_keeps_core_projections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+    from setloom.audition import studio as studio_mod
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    root = tmp_path / "room"
+    (root / "audio").mkdir(parents=True)
+    for name, freq in (
+        ("ref.wav", 220.0),
+        ("play.wav", 240.0),
+        ("lead.wav", 660.0),
+        ("bass.wav", 90.0),
+    ):
+        sf.write(root / "audio" / name, _sine_stereo(0.25, freq_hz=freq, duration_s=0.5), 44_100)
+
+    called_paths: list[Path] = []
+    real_spectral = studio_mod.spectral_lane_summary
+
+    def spy_spectral(path: str | Path, *args, **kwargs):
+        called_paths.append(Path(path).resolve())
+        return real_spectral(path, *args, **kwargs)
+
+    monkeypatch.setattr(studio_mod, "spectral_lane_summary", spy_spectral)
+
+    page = build_studio_page(
+        root,
+        title="No Part SpectralByEdition",
+        editions=[
+            EditionSpec("ref", "Reference", "audio/ref.wav"),
+            EditionSpec("play", "Replay", "audio/play.wav"),
+        ],
+        parts=[
+            PartSpec("lead", "Lead", stems={"ref": "audio/lead.wav", "play": "audio/lead.wav"}),
+            PartSpec("bass", "Bass", stems={"ref": "audio/bass.wav", "play": "audio/bass.wav"}),
+        ],
+        groups=[
+            GroupSpec("band", "Band", ["lead", "bass"]),
+        ],
+    )
+
+    assert called_paths == [(root / "audio/ref.wav").resolve(), (root / "audio/play.wav").resolve()]
+    txt = page.read_text(encoding="utf-8")
+    data = json.loads(re.search(r'id="setloom-audition-data"[^>]*>(.*?)</script>', txt, re.S).group(1))
+    pres = data["presentation"]
+    assert all("spectralByEdition" not in part for part in pres["parts"])
+    assert set(pres["spectralWaveforms"]) == {"ref:full", "play:full"}
+    assert set(pres["bands"]["peaks"]) == {"ref:full", "play:full"}
+    assert {"ref:lead", "play:lead", "ref:bass", "play:bass", "ref:group:band", "play:group:band"} <= set(
+        pres["partLevels"]["peaks"]
+    )
+
+
+def test_pages_staging_supports_show_directory_with_includes_tracks_and_secret_scan(
+    tmp_path: Path,
+) -> None:
+    pub = _load_publish_module()
+    show = tmp_path / "show"
+    (show / "tracks").mkdir(parents=True)
+
+    encode_preview_array(_sine_stereo(0.25, freq_hz=220.0, duration_s=0.4), 44_100, show / "mix.mp3", reuse=False)
+    encode_preview_array(
+        _sine_stereo(0.20, freq_hz=440.0, duration_s=0.4),
+        44_100,
+        show / "tracks/01-lead.mp3",
+        reuse=False,
+    )
+    (show / "mast.js").write_text("SetloomVisuals.forms.mast = {draw() {}};\n", encoding="utf-8")
+    song_js = (
+        "SetloomVisuals.include('mast.js');\n"
+        "globalThis.SONG = (() => {\n"
+        'const score = {"title":"Show","duration":0.4,"bpm":120,"parts":[]};\n'
+        "const waveform = [0.5, 1.0];\n"
+        'const tracks = [{"id":"Lead","path":"tracks/01-lead.mp3"}];\n'
+        "const begins = [0, 0];\n"
+        "return {score, waveform, tracks, begins, recipe: {}};\n"
+        "})();\n"
+    )
+    (show / "song.js").write_text(song_js, encoding="utf-8")
+    (show / "index.html").write_text(
+        "<!doctype html>\n"
+        '<html lang="en"><head><meta charset="utf-8"><title>Show</title></head>\n'
+        '<body><script src="song.js"></script><script>\n'
+        "const session = {options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3'}]};\n"
+        "</script></body></html>\n",
+        encoding="utf-8",
+    )
+    (show / "scratch.txt").write_text("unreferenced scratch\n", encoding="utf-8")
+
+    staged = tmp_path / "staged/public"
+    receipt = pub.stage_bundle(show, staged, project="setloom", branch="show-demo")
+    expected_assets = ["index.html", "mast.js", "mix.mp3", "song.js", "tracks/01-lead.mp3"]
+    assert sorted(row["path"] for row in receipt["assets"]) == expected_assets
+    assert not (staged / "scratch.txt").exists()
+    for rel in expected_assets:
+        assert os.stat(show / rel).st_ino == os.stat(staged / rel).st_ino
+
+    fake_secret = "cf_show_secret_token_987654321"
+    env_file = tmp_path / ".env.show"
+    env_file.write_text(f"CLOUDFLARE_API_TOKEN={fake_secret}\n", encoding="utf-8")
+    (show / "song.js").write_text(song_js + f"// {fake_secret}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Credential value detected") as exc_info:
+        pub.stage_bundle(
+            show,
+            tmp_path / "staged-bad/public",
+            project="setloom",
+            branch="show-bad",
+            env_file=env_file,
+        )
+    assert fake_secret not in str(exc_info.value)
+
+
+def test_prune_cache_prunes_stale_projections_and_sc_nrt_and_refreshes_active_projections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    proj_dir = tmp_path / "cache/projections"
+    sc_dir = tmp_path / "cache/sc_nrt"
+    proj_dir.mkdir(parents=True)
+    sc_dir.mkdir(parents=True)
+
+    now = time.time()
+    stale_ts = now - 9 * 86_400
+    mid_ts = now - 3 * 86_400
+    fresh_ts = now - 3600
+
+    stale_proj = proj_dir / "old-proj.json"
+    fresh_proj = proj_dir / "fresh-proj.npy"
+    pending_proj = proj_dir / ".inflight.tmp"
+    stale_sc = sc_dir / "old-render.wav"
+    mid_sc = sc_dir / "three-day.wav"
+    pending_sc = sc_dir / ".sc.pending"
+    outside = tmp_path / "outside.txt"
+    outside.write_text("keep me", encoding="utf-8")
+
+    for path, ts in (
+        (stale_proj, stale_ts),
+        (fresh_proj, fresh_ts),
+        (pending_proj, stale_ts),
+        (stale_sc, stale_ts),
+        (mid_sc, mid_ts),
+        (pending_sc, stale_ts),
+    ):
+        path.write_bytes(b"x" * 1024)
+        os.utime(path, (ts, ts))
+
+    link_proj = proj_dir / "link-proj.json"
+    link_sc = sc_dir / "link-sc.wav"
+    link_proj.symlink_to(outside)
+    link_sc.symlink_to(outside)
+    os.utime(link_proj, (stale_ts, stale_ts), follow_symlinks=False)
+    os.utime(link_sc, (stale_ts, stale_ts), follow_symlinks=False)
+
+    # Validation rejects negative and non-finite ages.
+    for bad in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="max_age_days"):
+            stale_memo_caches(max_age_days=bad)
+    assert cli_main(["audition", "prune-cache", "--max-age-days", "-1"]) == 1
+    assert "failed" in capsys.readouterr().err
+
+    # Default 7d dry-run reports only stale regular non-hidden files and deletes nothing.
+    assert [p for p, _ in stale_memo_caches()] == sorted([stale_proj, stale_sc])
+    assert cli_main(["audition", "prune-cache"]) == 0
+    dry_out = capsys.readouterr().out
+    assert "0 cached previews are in no Booth" in dry_out
+    assert "2 stale projection and SuperCollider cache entries older than 7d" in dry_out
+    assert "Nothing was deleted." in dry_out
+    assert stale_proj.is_file() and stale_sc.is_file()
+
+    # Shorter --max-age-days 2 dry-run also includes the 3-day sc_nrt file.
+    assert cli_main(["audition", "prune-cache", "--max-age-days", "2"]) == 0
+    dry_2d = capsys.readouterr().out
+    assert "3 stale projection and SuperCollider cache entries older than 2d" in dry_2d
+
+    # Default 7d --delete removes only the two >7d regular cache files; keeps fresh, 3d, hidden, symlinks.
+    assert cli_main(["audition", "prune-cache", "--delete"]) == 0
+    del_out = capsys.readouterr().out
+    assert "Deleted 0 cached previews" in del_out
+    assert "Deleted 2 stale projection and SuperCollider cache entries" in del_out
+    assert not stale_proj.exists() and not stale_sc.exists()
+    assert fresh_proj.is_file() and mid_sc.is_file()
+    assert pending_proj.is_file() and pending_sc.is_file()
+    assert link_proj.is_symlink() and link_sc.is_symlink()
+    assert outside.read_text(encoding="utf-8") == "keep me"
+
+    # --max-age-days 2 --delete removes the 3-day entry without touching fresh or hidden files.
+    assert cli_main(["audition", "prune-cache", "--max-age-days", "2", "--delete"]) == 0
+    assert "Deleted 1 stale projection and SuperCollider cache entries" in capsys.readouterr().out
+    assert not mid_sc.exists() and fresh_proj.is_file()
+
+    # Active Booth rebuild refreshes cached projection mtimes older than 1 hour, but skips recent ones.
+    room = tmp_path / "active-room"
+    (room / "audio").mkdir(parents=True)
+    encode_preview_array(_sine_stereo(0.25, duration_s=0.4), 44_100, room / "audio/mix.mp3", reuse=False)
+    build_studio_page(room, title="Active", editions=[EditionSpec("a", "A", "audio/mix.mp3")])
+    proj_files = [
+        p for p in proj_dir.iterdir()
+        if not p.is_symlink() and p.suffix in {".json", ".npy"} and p != fresh_proj
+    ]
+    assert len(proj_files) == 2
+
+    # Recent (<1h) mtimes should not churn on rapid rebuilds.
+    recent_mtimes = {p: p.stat().st_mtime_ns for p in proj_files}
+    build_studio_page(room, title="Active", editions=[EditionSpec("a", "A", "audio/mix.mp3")])
+    assert {p: p.stat().st_mtime_ns for p in proj_files} == recent_mtimes
+
+    # Stale (>1h) mtimes should refresh on rebuild so active Booth caches stay young.
+    old_ts = time.time() - 7200
+    for p in proj_files:
+        os.utime(p, (old_ts, old_ts))
+    build_studio_page(room, title="Active", editions=[EditionSpec("a", "A", "audio/mix.mp3")])
+    for p in proj_files:
+        assert time.time() - p.stat().st_mtime < 60
+
+
+def test_encode_preview_arrays_parallel_rejects_duplicates_bad_sr_and_forwards_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from setloom.audition import media as media_mod
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    arr = _sine_stereo(0.25, freq_hz=330.0, duration_s=0.4)
+
+    # Reject non-positive sample rates (both default sample_rate and per-job sr).
+    with pytest.raises(ValueError, match="sample_rate must be positive"):
+        encode_preview_arrays_parallel([(arr, tmp_path / "z.mp3", 0.0)], sample_rate=0)
+    with pytest.raises(ValueError, match="sample_rate must be positive"):
+        encode_preview_arrays_parallel([(arr, -44_100, tmp_path / "neg.mp3", 0.0)])
+
+    # Reject duplicate resolved target paths up front without writing files.
+    dup_a = tmp_path / "dup.mp3"
+    dup_b = tmp_path / "sub/../dup.mp3"
+    with pytest.raises(ValueError, match="Duplicate preview target path"):
+        encode_preview_arrays_parallel([(arr, dup_a, 0.0), (arr, dup_b, -1.0)], max_workers=2)
+    assert not dup_a.exists()
+
+    # Forward reuse=False and vbr_quality cleanly across worker threads.
+    recorded: list[tuple[bool, int | float | None]] = []
+    real_encode = media_mod.encode_preview_array
+
+    def spy_encode(*args, **kwargs):
+        recorded.append((kwargs["reuse"], kwargs["vbr_quality"]))
+        return real_encode(*args, **kwargs)
+
+    monkeypatch.setattr(media_mod, "encode_preview_array", spy_encode)
+    out1 = tmp_path / "q1.mp3"
+    out2 = tmp_path / "q2.mp3"
+    res = encode_preview_arrays_parallel(
+        [(arr, out1, 0.0), (arr, out2, -2.0)],
+        vbr_quality=5,
+        reuse=False,
+        max_workers=2,
+    )
+    assert res == [out1, out2]
+    assert out1.is_file() and out2.is_file()
+    assert recorded == [(False, 5), (False, 5)]
+    previews_dir = tmp_path / "cache/previews"
+    assert not previews_dir.exists() or list(previews_dir.iterdir()) == []
+
+
+def test_show_staging_fails_when_it_cannot_follow_audio_or_includes(tmp_path: Path) -> None:
+    pub = _load_publish_module()
+    show = tmp_path / "show"
+    (show / "tracks").mkdir(parents=True)
+    for name in ("mix.mp3", "tracks/kick.mp3"):
+        (show / name).write_bytes(b"audio")
+    (show / "index.html").write_text(
+        "<script src='song.js'></script><script>\n"
+        "const cfg = {options: [{id: 'mix', path: 'mix.mp3'}]};\n</script>",
+        encoding="utf-8",
+    )
+    (show / "song.js").write_text("globalThis.SONG = {parts: ['kick']};\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="tracks/kick.mp3"):
+        pub.stage_bundle(show, tmp_path / "out/public", project="setloom", branch="x")
+    assert not (tmp_path / "out/public/index.html").exists()
+
+    extract = pub._extract_visuals_includes
+    assert extract("SetloomVisuals.include(`figs/room.js`, 'film.js');") == ["figs/room.js", "film.js"]
+    for call in ("SetloomVisuals.include(`${where}/room.js`);", "SetloomVisuals.include(...files);"):
+        with pytest.raises(ValueError, match="plain file names"):
+            extract(call)
+
+
+def test_prune_cache_keeps_an_entry_used_after_it_was_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from setloom.audition import media as media_mod
+
+    monkeypatch.setenv("SETLOOM_CACHE_DIR", str(tmp_path / "cache"))
+    entry = tmp_path / "cache/sc_nrt/render.npz"
+    entry.parent.mkdir(parents=True)
+    entry.write_bytes(b"x" * 1024)
+    old = time.time() - 9 * 86_400
+    os.utime(entry, (old, old))
+    listed = media_mod.stale_memo_caches()
+    assert [path for path, _ in listed] == [entry]
+    os.utime(entry, None)  # A render hit the cache in between.
+    monkeypatch.setattr(media_mod, "stale_memo_caches", lambda **_: listed)
+    assert cli_main(["audition", "prune-cache", "--delete"]) == 0
+    assert entry.is_file()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        """const e = s => s.replace(/"/g, '&quot;');""",
+        """const e = s => s.replace(/'/g, "");""",
+        "const e = s => s.replace(/`/g, '');",
+        "const e = s => /[/*]/.test(s);",
+        "function e(s) { return /\\/'[\"/]/.test(s); }",
+        "const e = (a, b) => (a + 1) / 2 / b;",
+        "let i = 4; const e = i++ / 2, u = 'a/b';",
+        "const e = b => `a${b ? `'` : ''}d`;",
+    ],
+)
+def test_show_includes_are_found_after_regexes_and_divisions(line: str) -> None:
+    pub = _load_publish_module()
+    source = f"{line}\nSetloomVisuals.include('forms/pod.js');\n// SetloomVisuals.include('no.js');\n"
+    clean = pub._strip_js_comments(source)
+    assert len(clean) == len(source)
+    assert pub._extract_visuals_includes(clean) == ["forms/pod.js"]
+
+
+def test_pages_staging_show_edge_and_negative_cases(tmp_path: Path) -> None:
+    pub = _load_publish_module()
+    tone = _sine_stereo(0.25, freq_hz=220.0, duration_s=0.4)
+
+    # 1. Comments ignored, filename with ')' in include, subdir js/song.js with page-relative
+    #    tracks/?v=2 vs js-relative helper.js, and CRLF line endings.
+    show = tmp_path / "show-edge"
+    (show / "js").mkdir(parents=True)
+    (show / "tracks").mkdir(parents=True)
+    encode_preview_array(tone, 44_100, show / "mix.mp3", reuse=False)
+    encode_preview_array(tone, 44_100, show / "tracks/01-lead.mp3", reuse=False)
+    (show / "js/part(1).js").write_text("SetloomVisuals.forms.p1 = {};\n", encoding="utf-8")
+    (show / "js/helper.js").write_text("SetloomVisuals.forms.helper = {};\n", encoding="utf-8")
+    song_crlf = (
+        "// SetloomVisuals.include('missing.js');\r\n"
+        "/* SetloomVisuals.include('draft.js'); */\r\n"
+        "SetloomVisuals.include('part(1).js', 'helper.js');\r\n"
+        "globalThis.SONG = (() => {\r\n"
+        'const tracks = [{"id":"Lead","path":"tracks/01-lead.mp3?v=2"}]; // comment\r\n'
+        "return {tracks};\r\n"
+        "})();\r\n"
+    )
+    (show / "js/song.js").write_bytes(song_crlf.encode("utf-8"))
+    (show / "index.html").write_text(
+        "<!doctype html>\n"
+        '<html lang="en"><head><meta charset="utf-8"><title>Edge Show</title></head>\n'
+        '<body><script src="js/song.js"></script><script>\n'
+        "// options: [{id: 'mix', path: 'commented-out.mp3'}]\n"
+        "const cfg = {title: 'Edge', options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3?v=1'}]};\n"
+        "</script></body></html>\n",
+        encoding="utf-8",
+    )
+    receipt = pub.stage_bundle(show, tmp_path / "out-edge/public", project="setloom", branch="edge")
+    assert sorted(row["path"] for row in receipt["assets"]) == [
+        "index.html",
+        "js/helper.js",
+        "js/part(1).js",
+        "js/song.js",
+        "mix.mp3",
+        "tracks/01-lead.mp3",
+    ]
+
+    # 2. Missing mix.mp3 in a Show raises ValueError (never silently staged as a 404).
+    missing_mix = tmp_path / "show-missing-mix"
+    missing_mix.mkdir()
+    (missing_mix / "index.html").write_text(
+        "<!doctype html><html><body><script>\n"
+        "const cfg = {options: [{id: 'mix', label: 'Full mix', path: 'mix.mp3'}]};\n"
+        "</script></body></html>\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Missing or out-of-root public asset: mix.mp3"):
+        pub.stage_bundle(missing_mix, tmp_path / "out-missing/public", project="setloom", branch="m")
+
+    # 3. Path traversal ../escape.js in SetloomVisuals.include(...) raises ValueError.
+    (tmp_path / "escape.js").write_text("console.log('outside');\n", encoding="utf-8")
+    escape_show = tmp_path / "show-escape"
+    escape_show.mkdir()
+    encode_preview_array(tone, 44_100, escape_show / "mix.mp3", reuse=False)
+    (escape_show / "song.js").write_text("SetloomVisuals.include('../escape.js');\n", encoding="utf-8")
+    (escape_show / "index.html").write_text(
+        '<!doctype html><html><body><script src="song.js"></script>'
+        "<script>const cfg = {options: [{id: 'mix', path: 'mix.mp3'}]};</script></body></html>\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="inside audition root"):
+        pub.stage_bundle(escape_show, tmp_path / "out-escape/public", project="setloom", branch="e")
+
+    # 4. Lossless tracks/01-lead.wav in const tracks fails unless allow_lossless=True.
+    lossless_show = tmp_path / "show-lossless"
+    (lossless_show / "tracks").mkdir(parents=True)
+    encode_preview_array(tone, 44_100, lossless_show / "mix.mp3", reuse=False)
+    sf.write(lossless_show / "tracks/01-lead.wav", tone, 44_100)
+    (lossless_show / "song.js").write_text(
+        'const tracks = [{"id":"Lead","path":"tracks/01-lead.wav"}];\n',
+        encoding="utf-8",
+    )
+    (lossless_show / "index.html").write_text(
+        '<!doctype html><html><body><script src="song.js"></script>'
+        "<script>const cfg = {options: [{id: 'mix', path: 'mix.mp3'}]};</script></body></html>\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Refusing lossless audio"):
+        pub.stage_bundle(
+            lossless_show, tmp_path / "out-lossless-fail/public", project="setloom", branch="l"
+        )
+    ok_lossless = pub.stage_bundle(
+        lossless_show,
+        tmp_path / "out-lossless-ok/public",
+        project="setloom",
+        branch="l",
+        allow_lossless=True,
+    )
+    assert "tracks/01-lead.wav" in {row["path"] for row in ok_lossless["assets"]}
+
+    # 5. A Booth with setloom-audition-data never accidentally scoops up an unreferenced mix.mp3.
+    booth = tmp_path / "booth-unreferenced-mix"
+    (booth / "audio").mkdir(parents=True)
+    encode_preview_array(tone, 44_100, booth / "audio/replay.mp3", reuse=False)
+    encode_preview_array(tone, 44_100, booth / "mix.mp3", reuse=False)
+    build_page(
+        booth,
+        Session("Booth", (AudioOption("r", "Replay", "audio/replay.mp3"),), "r"),
+        presentation={"note": "Not referencing 'mix.mp3'"},
+    )
+    booth_receipt = pub.stage_bundle(
+        booth, tmp_path / "out-booth/public", project="setloom", branch="b"
+    )
+    assert sorted(row["path"] for row in booth_receipt["assets"]) == [
+        "audio/replay.mp3",
+        "index.html",
+    ]

@@ -14,8 +14,11 @@ import base64
 import hashlib
 import html
 import json
+import os
 import re
+import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -577,6 +580,7 @@ def build_studio_page(
     if unknown or len(set(grouped)) != len(grouped):
         raise ValueError(f"Every group needs known parts, each in one group only: {unknown}")
     joined: list[GroupSpec] = []
+    sum_jobs: list[tuple[list[tuple[Path, float]], Path]] = []
     for group in groups:
         names = {part_id: replace(by_id[part_id], group=group.name) for part_id in group.parts}
         if len(names) == 1:
@@ -603,16 +607,25 @@ def build_studio_page(
                     raise ValueError(f"The id of a group becomes a file name: {group.id!r}")
                 stems[ed.id] = f"audition/{name}.mp3"
                 gains[ed.id] = 1.0
-                sum_recordings(
-                    [
-                        (local_file(root_path, p.stems[ed.id]), p.stem_gains.get(ed.id, 1.0))
-                        for p in played
-                    ],
-                    root_path / stems[ed.id],
+                sum_jobs.append(
+                    (
+                        [
+                            (local_file(root_path, p.stems[ed.id]), p.stem_gains.get(ed.id, 1.0))
+                            for p in played
+                        ],
+                        root_path / stems[ed.id],
+                    )
                 )
             group = replace(group, stems=stems, stem_gains=gains)
         by_id.update(names)
         joined.append(group)
+    if len(sum_jobs) == 1:
+        sum_recordings(*sum_jobs[0])
+    elif len(sum_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(sum_jobs))) as pool:
+            futs = [pool.submit(sum_recordings, sources, target) for sources, target in sum_jobs]
+            for fut in futs:
+                fut.result()
     rest = [part.id for part in parts if part.id not in set(grouped)]
     parts = [by_id[part_id] for part_id in [*grouped, *rest]]
 
@@ -634,6 +647,11 @@ def build_studio_page(
             stored = cache_dir() / "projections" / f"{disk_key}.json"
             if stored.is_file():
                 summary = json.loads(stored.read_text(encoding="utf-8"))
+                try:
+                    if time.time() - stored.stat(follow_symlinks=False).st_mtime > 3600:
+                        os.utime(stored, None)
+                except OSError:
+                    pass
                 spectral_cache[key] = summary
                 return summary
         except (OSError, ValueError):
@@ -677,7 +695,13 @@ def build_studio_page(
             name = hashlib.blake2b(key.encode(), digest_size=16).hexdigest()
             stored = cache_dir() / "projections" / f"{name}.npy"
             if stored.is_file():
-                return np.load(stored)
+                values = np.load(stored)
+                try:
+                    if time.time() - stored.stat(follow_symlinks=False).st_mtime > 3600:
+                        os.utime(stored, None)
+                except OSError:
+                    pass
+                return values
             values = measure(path, rate=rate)
             with replacing(stored) as pending:
                 np.save(pending, values)
@@ -689,13 +713,57 @@ def build_studio_page(
         shares = np.clip(values / np.maximum(scale, 1e-6), 0, 1)
         return base64.b64encode(np.round(255 * shares).astype(np.uint8).tobytes()).decode("ascii")
 
+    compared = [(part.id, part.stems, part.stem_gains) for part in parts]
+    compared += [(f"group:{g.id}", g.stems, g.stem_gains) for g in joined]
+
+    measure_tasks: list[tuple[Any, Path, int]] = []
+    seen_tasks: set[tuple[Any, Path, int]] = set()
+
+    def _enqueue_measure(measure: Any, path: Path, rate: int) -> tuple[Any, Path, int]:
+        task = (measure, path, rate)
+        if task not in seen_tasks:
+            seen_tasks.add(task)
+            measure_tasks.append(task)
+        return task
+
+    edition_measure_keys = [
+        (
+            e.option_id or f"{e.id}:full",
+            _enqueue_measure(band_peaks, local_file(root_path, e.mix_path), BAND_RATE),
+            e.gain,
+        )
+        for e in editions_list
+    ]
+    compared_measure_keys = [
+        (
+            key,
+            [
+                (
+                    f"{ed.id}:{key}",
+                    _enqueue_measure(level_peaks, local_file(root_path, stems[ed.id]), PART_RATE),
+                    float(gains.get(ed.id, 1.0)),
+                )
+                for ed in editions_list
+                if stems.get(ed.id)
+            ],
+        )
+        for key, stems, gains in compared
+    ]
+
+    measured_map: dict[tuple[Any, Path, int], np.ndarray] = {}
+    if len(measure_tasks) == 1:
+        task = measure_tasks[0]
+        measured_map[task] = _measured(*task)
+    elif len(measure_tasks) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(measure_tasks))) as pool:
+            futs = [(task, pool.submit(_measured, *task)) for task in measure_tasks]
+            for task, fut in futs:
+                measured_map[task] = fut.result()
+
     # The versions are drawn at one scale, so a louder band in one of them also looks larger.
     peaks = {
-        e.option_id or f"{e.id}:full": _measured(
-            band_peaks, local_file(root_path, e.mix_path), BAND_RATE
-        )
-        * e.gain
-        for e in editions_list
+        option_id: measured_map[task] * gain
+        for option_id, task, gain in edition_measure_keys
     }
     scale = np.max([np.percentile(p, 99.5, axis=0) for p in peaks.values()], axis=0)
     bands = {option: _packed(p, scale) for option, p in peaks.items()}
@@ -703,16 +771,10 @@ def build_studio_page(
     # So is every part and every group, at a scale of its own: a quiet one fills the picture when
     # it plays alone.
     part_levels: dict[str, str] = {}
-    compared = [(part.id, part.stems, part.stem_gains) for part in parts]
-    compared += [(f"group:{g.id}", g.stems, g.stem_gains) for g in joined]
-    for key, stems, gains in compared:
+    for _key, entries in compared_measure_keys:
         levels = {
-            f"{ed.id}:{key}": _measured(
-                level_peaks, local_file(root_path, stems[ed.id]), PART_RATE
-            )
-            * float(gains.get(ed.id, 1.0))
-            for ed in editions_list
-            if stems.get(ed.id)
+            option_id: measured_map[task] * gain
+            for option_id, task, gain in entries
         }
         if levels:
             # A part that plays only once in a song has a percentile of silence, so its peak counts
@@ -758,17 +820,15 @@ def build_studio_page(
     for part in parts:
         part_kind = _normalize_kind(part.kind)
         part_opts: dict[str, str | None] = {ed.id: None for ed in editions_list}
-        spec_by_ed: dict[str, dict] = {}
         for ed in editions_list:
             stem_rel = part.stems.get(ed.id)
             if not stem_rel:
                 continue
-            stem_file = local_file(root_path, stem_rel)
+            local_file(root_path, stem_rel)
             oid = f"{ed.id}:{part.id}"
             sgain = float(part.stem_gains.get(ed.id, 1.0))
             options.append(AudioOption(oid, f"{ed.label} · {part.name}", stem_rel, gain=sgain))
             part_opts[ed.id] = oid
-            spec_by_ed[ed.id] = _cached_spectral(stem_file, stem_points)
 
         notes = None
         if part.midi:
@@ -800,9 +860,7 @@ def build_studio_page(
             ui_entry["group"] = part.group
         if part.change:
             ui_entry["change"] = part.change
-        if spec_by_ed:
-            ui_entry["spectralByEdition"] = spec_by_ed
-        elif notes is not None:
+        if notes is not None:
             ui_entry["spectral"] = midi_lane_summary(notes, duration_s=resolved_duration, kind=part_kind)
         parts_ui.append(ui_entry)
 

@@ -196,6 +196,36 @@ def unused_previews(*, min_age_s: float = 3600) -> list[tuple[Path, int]]:
     return sorted(found)
 
 
+def stale_memo_caches(*, max_age_days: float = 7.0) -> list[tuple[Path, int]]:
+    """List stale Booth projection and SuperCollider NRT cache files with occupied bytes.
+
+    Files older than ``max_age_days`` in ``cache_dir()/projections`` and
+    ``cache_dir()/sc_nrt`` can be regenerated automatically on the next build.
+    Hidden in-flight files and symlinks are skipped.
+    """
+    if not math.isfinite(max_age_days) or max_age_days < 0:
+        raise ValueError(f"max_age_days must be finite and nonnegative: {max_age_days}")
+    oldest = time.time() - max_age_days * 86_400
+    found: list[tuple[Path, int]] = []
+    for folder in (cache_dir() / "projections", cache_dir() / "sc_nrt"):
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if info.st_mtime < oldest:
+                        found.append((Path(entry.path), info.st_blocks * 512))
+        except FileNotFoundError:
+            continue
+    return sorted(found)
+
+
 def _materialize_from_cache(dst: Path, fingerprint: str, suffix: str) -> bool:
     """Link an identical encoded preview from the local content-addressed pool (0 block writes)."""
     cached = _preview_cache_file(fingerprint, suffix)
@@ -225,10 +255,7 @@ def _populate_preview_cache(encoded_file: Path, fingerprint: str, suffix: str) -
     try:
         cached.parent.mkdir(parents=True, exist_ok=True)
         pending.unlink(missing_ok=True)
-        try:
-            os.link(encoded_file, pending)
-        except OSError:
-            shutil.copy2(encoded_file, pending)
+        os.link(encoded_file, pending)
         pending.replace(cached)
     except OSError:
         pass
@@ -313,7 +340,8 @@ def encode_aac_preview(
     cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
     try:
         subprocess.run(cmd, check=True)
-        _populate_preview_cache(pending, fingerprint, suffix)
+        if reuse:
+            _populate_preview_cache(pending, fingerprint, suffix)
         pending.replace(dst)
     finally:
         pending.unlink(missing_ok=True)
@@ -381,7 +409,8 @@ def encode_mp3_preview(
     cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
     try:
         subprocess.run(cmd, check=True)
-        _populate_preview_cache(pending, fingerprint, suffix)
+        if reuse:
+            _populate_preview_cache(pending, fingerprint, suffix)
         pending.replace(dst)
     finally:
         pending.unlink(missing_ok=True)
@@ -533,7 +562,8 @@ def encode_preview_array(
     cmd.extend(["-metadata", f"comment={fingerprint}", str(pending)])
     try:
         subprocess.run(cmd, input=memoryview(y).cast("B"), check=True)
-        _populate_preview_cache(pending, fingerprint, suffix)
+        if reuse:
+            _populate_preview_cache(pending, fingerprint, suffix)
         pending.replace(dst)
     finally:
         pending.unlink(missing_ok=True)
@@ -664,6 +694,80 @@ def encode_previews_parallel(
             for src, dst, g in jobs
         ]
         return [f.result() for f in futs]
+
+
+def encode_preview_arrays_parallel(
+    jobs: Sequence[
+        tuple[np.ndarray, str | Path, float]
+        | tuple[np.ndarray, int, str | Path, float]
+    ],
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    bitrate: str | None = None,
+    vbr_quality: int | float | None = None,
+    faststart: bool = False,
+    reuse: bool = True,
+    max_workers: int = 4,
+) -> list[Path]:
+    """Encode in-memory audio arrays to VBR previews in parallel on up to 6 CPU cores."""
+    if not jobs:
+        return []
+    normalized: list[tuple[np.ndarray, int, str | Path, float]] = []
+    seen_targets: set[Path] = set()
+    for job in jobs:
+        if len(job) == 3:
+            audio, target, gain_db = job
+            sr = int(sample_rate)
+        elif len(job) == 4:
+            audio, sr_raw, target, gain_db = job
+            sr = int(sr_raw)
+        else:
+            raise ValueError(
+                "Each encode_preview_arrays_parallel job must be a 3-tuple "
+                "(audio, target, gain_db) or 4-tuple (audio, sample_rate, target, gain_db)"
+            )
+        if sr <= 0:
+            raise ValueError(f"sample_rate must be positive: {sr}")
+        resolved = Path(target).resolve()
+        if resolved in seen_targets:
+            raise ValueError(f"Duplicate preview target path: {target}")
+        seen_targets.add(resolved)
+        normalized.append((audio, sr, target, gain_db))
+    workers = max(1, min(int(max_workers), 6, len(normalized)))
+    if workers == 1:
+        return [
+            encode_preview_array(
+                audio,
+                sr,
+                target,
+                gain_db=gain_db,
+                bitrate=bitrate,
+                vbr_quality=vbr_quality,
+                faststart=faststart,
+                reuse=reuse,
+            )
+            for audio, sr, target, gain_db in normalized
+        ]
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futs = [
+            pool.submit(
+                encode_preview_array,
+                audio,
+                sr,
+                target,
+                gain_db=gain_db,
+                bitrate=bitrate,
+                vbr_quality=vbr_quality,
+                faststart=faststart,
+                reuse=reuse,
+            )
+            for audio, sr, target, gain_db in normalized
+        ]
+        return [f.result() for f in futs]
+    finally:
+        # After an error or Ctrl-C the jobs that have not started are dropped.
+        pool.shutdown(wait=True, cancel_futures=True)
 
 
 def matched_preview_gains(

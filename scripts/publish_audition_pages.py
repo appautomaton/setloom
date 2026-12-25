@@ -27,8 +27,11 @@ from urllib.parse import unquote, urlsplit
 PAGES_MAX_FILE_BYTES = 25 * 1024 * 1024
 PAGES_MAX_FILES = 20_000
 LOSSLESS_SUFFIXES = {".wav", ".wv", ".flac", ".aif", ".aiff", ".caf", ".alac"}
+LOSSY_AUDIO_SUFFIXES = {".m4a", ".mp3", ".ogg", ".opus"}
 PUBLIC_ASSET_SUFFIXES = {
     ".html",
+    ".js",
+    ".css",
     ".m4a",
     ".mp3",
     ".ogg",
@@ -104,18 +107,23 @@ def _ensure_env_not_tracked(env_file: Path, repo: Path) -> None:
 
 
 class _AuditionReferenceParser(HTMLParser):
-    """Collect relative HTML asset links and embedded Setloom audition payload."""
+    """Collect relative HTML asset links, inline scripts, and embedded audition payload."""
 
     def __init__(self) -> None:
         super().__init__()
         self._in_payload = False
         self._payload_chunks: list[str] = []
+        self._in_inline_script = False
+        self._inline_script_chunks: list[str] = []
         self.links: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
-        if tag == "script" and values.get("id") == "setloom-audition-data":
-            self._in_payload = True
+        if tag == "script":
+            if values.get("id") == "setloom-audition-data":
+                self._in_payload = True
+            elif not values.get("src"):
+                self._in_inline_script = True
         for key in ("src", "href"):
             raw = values.get(key)
             if not raw or raw.startswith("#"):
@@ -129,10 +137,19 @@ class _AuditionReferenceParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "script":
             self._in_payload = False
+            if self._in_inline_script:
+                self._inline_script_chunks.append("\n")
+                self._in_inline_script = False
 
     def handle_data(self, data: str) -> None:
         if self._in_payload:
             self._payload_chunks.append(data)
+        elif self._in_inline_script:
+            self._inline_script_chunks.append(data)
+
+    def inline_scripts_text(self) -> str:
+        """Return concatenated inline ``<script>`` bodies excluding ``setloom-audition-data``."""
+        return "".join(self._inline_script_chunks)
 
     def option_paths(self) -> tuple[set[str], set[str]]:
         """Return ``(core_paths, download_paths)`` relative to this HTML page's directory."""
@@ -295,6 +312,196 @@ def _strip_skipped_downloads_from_html(
     return _AUDITION_DATA_RE.sub(_replace, html_text, count=1)
 
 
+_VISUALS_INCLUDE_PREFIX = "SetloomVisuals.include("
+_SHOW_OPTION_PATH_RE = re.compile(
+    r"options\s*:\s*\[\s*\{[^}]*?\bpath\s*:\s*(?:'([^']+)'|\"([^\"]+)\")"
+)
+
+
+_REGEX_AFTER_WORD_RE = re.compile(
+    r"(?:^|[^\w$.])(?:return|typeof|case|in|of|do|else|void|delete|throw|new|await|yield)$"
+)
+_REGEX_LITERAL_RE = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\[\r\n])+/")
+
+
+def _regex_literal_end(text: str, start: int) -> int | None:
+    """Return the end of a regex literal at ``start``, or ``None`` where the slash divides."""
+    before = text[max(0, start - 200) : start].rstrip()
+    starts_expression = not before or (
+        before[-1] in "(,=:[!&|?{;+-*%~^<>" and not before.endswith(("++", "--"))
+    )
+    if not starts_expression and not _REGEX_AFTER_WORD_RE.search(before):
+        return None
+    match = _REGEX_LITERAL_RE.match(text, start)
+    return match.end() if match else None
+
+
+def _strip_js_comments(text: str) -> str:
+    """Blank comments and regex literals while preserving strings, templates, and newlines.
+
+    A quote inside a regex such as ``/"/g`` would otherwise open a string and hide what follows.
+    """
+    out: list[str] = []
+    template_braces: list[int] = []
+    i = 0
+    n = len(text)
+
+    def _scan_template() -> None:
+        nonlocal i
+        while i < n:
+            ch = text[i]
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            if ch == "$" and i + 1 < n and text[i + 1] == "{":
+                out.append("${")
+                i += 2
+                template_braces.append(0)
+                return
+            out.append(ch)
+            i += 1
+            if ch == "`":
+                return
+
+    while i < n:
+        ch = text[i]
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                if c == "\\" and i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                out.append(c)
+                i += 1
+                if c == quote:
+                    break
+            continue
+        if ch == "`":
+            out.append(ch)
+            i += 1
+            _scan_template()
+            continue
+        if ch == "{" and template_braces:
+            template_braces[-1] += 1
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "}" and template_braces:
+            out.append(ch)
+            i += 1
+            if template_braces[-1] == 0:
+                template_braces.pop()
+                _scan_template()
+            else:
+                template_braces[-1] -= 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            out.append("  ")
+            i += 2
+            while i < n and text[i] not in ("\n", "\r"):
+                out.append(" ")
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            out.append("  ")
+            i += 2
+            while i < n:
+                if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                    out.append("  ")
+                    i += 2
+                    break
+                out.append(text[i] if text[i] in ("\n", "\r") else " ")
+                i += 1
+            continue
+        if ch == "/" and (end := _regex_literal_end(text, i)) is not None:
+            out.append(" " * (end - i))
+            i = end
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_visuals_includes(clean_js: str) -> list[str]:
+    """Extract quoted string arguments from ``SetloomVisuals.include(...)`` calls."""
+    includes: list[str] = []
+    prefix = _VISUALS_INCLUDE_PREFIX
+    prefix_len = len(prefix)
+    i = 0
+    n = len(clean_js)
+    while i < n:
+        ch = clean_js[i]
+        if ch in ("'", '"'):
+            quote = ch
+            i += 1
+            while i < n:
+                c = clean_js[i]
+                if c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+                if c == quote or c == "\n":  # A plain string ends with its line.
+                    break
+            continue
+        if ch == "`":
+            i += 1
+            while i < n:
+                c = clean_js[i]
+                if c == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                i += 1
+                if c == "`":
+                    break
+            continue
+        if clean_js.startswith(prefix, i) and (
+            i == 0 or not (clean_js[i - 1].isalnum() or clean_js[i - 1] in ("_", "$"))
+        ):
+            i += prefix_len
+            depth = 1
+            found = len(includes)
+            while i < n and depth > 0:
+                c = clean_js[i]
+                if c in ("'", '"', "`"):
+                    quote = c
+                    i += 1
+                    chars: list[str] = []
+                    closed = False
+                    while i < n:
+                        sc = clean_js[i]
+                        if sc == "\\" and i + 1 < n:
+                            chars.append(clean_js[i + 1])
+                            i += 2
+                            continue
+                        if sc == quote:
+                            i += 1
+                            closed = True
+                            break
+                        chars.append(sc)
+                        i += 1
+                    name = "".join(chars)
+                    if quote == "`" and "${" in name:
+                        raise ValueError(f"SetloomVisuals.include needs plain file names: {name}")
+                    if closed and name:
+                        includes.append(name)
+                    continue
+                if c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                i += 1
+            if len(includes) == found:
+                raise ValueError("SetloomVisuals.include needs plain file names in quotes")
+            continue
+        i += 1
+    return includes
+
+
 def stage_bundle(
     root: Path,
     out_dir: Path,
@@ -317,6 +524,8 @@ def stage_bundle(
     skipped_lossless: list[str] = []
     html_queue: list[str] = ["index.html"]
     visited_html: set[str] = set()
+    js_queue: list[tuple[str, Path]] = []
+    visited_js: set[tuple[str, Path]] = set()
 
     while html_queue:
         html_rel = html_queue.pop(0)
@@ -325,8 +534,19 @@ def stage_bundle(
         visited_html.add(html_rel)
         html_path = _contained_asset(root, html_rel, allow_lossless=True)
         page_dir = html_path.parent
+        html_text = html_path.read_text(encoding="utf-8")
         parser = _AuditionReferenceParser()
-        parser.feed(html_path.read_text(encoding="utf-8"))
+        parser.feed(html_text)
+        if not parser._payload_chunks:
+            clean_inline = _strip_js_comments(parser.inline_scripts_text())
+            for match in _SHOW_OPTION_PATH_RE.finditer(clean_inline):
+                raw_opt = match.group(1) or match.group(2)
+                parsed_opt = urlsplit(raw_opt)
+                if parsed_opt.scheme or parsed_opt.netloc or not parsed_opt.path:
+                    continue
+                opt_norm = _resolve_relative_to_page(root, page_dir, unquote(parsed_opt.path))
+                required.add(opt_norm)
+                core_required.add(opt_norm)
         core_paths, dl_paths = parser.option_paths()
         for raw_rel in (*parser.links, *core_paths):
             norm = _resolve_relative_to_page(root, page_dir, raw_rel)
@@ -334,6 +554,8 @@ def stage_bundle(
             core_required.add(norm)
             if norm.lower().endswith(".html") and norm not in visited_html:
                 html_queue.append(norm)
+            elif norm.lower().endswith(".js") and (norm, page_dir) not in visited_js:
+                js_queue.append((norm, page_dir))
         for raw_rel in dl_paths:
             norm = _resolve_relative_to_page(root, page_dir, raw_rel)
             if (
@@ -348,6 +570,64 @@ def stage_bundle(
             required.add(norm)
             if norm.lower().endswith(".html") and norm not in visited_html:
                 html_queue.append(norm)
+            elif norm.lower().endswith(".js") and (norm, page_dir) not in visited_js:
+                js_queue.append((norm, page_dir))
+
+    while js_queue:
+        js_rel, page_dir = js_queue.pop(0)
+        if (js_rel, page_dir) in visited_js:
+            continue
+        visited_js.add((js_rel, page_dir))
+        js_path = _contained_asset(root, js_rel, allow_lossless=allow_lossless)
+        clean_js = _strip_js_comments(js_path.read_text(encoding="utf-8"))
+        for raw_rel in _extract_visuals_includes(clean_js):
+            parsed_inc = urlsplit(raw_rel)
+            if parsed_inc.scheme or parsed_inc.netloc or not parsed_inc.path:
+                continue
+            norm = _resolve_relative_to_page(root, js_path.parent, unquote(parsed_inc.path))
+            required.add(norm)
+            core_required.add(norm)
+            if norm.lower().endswith(".js") and (norm, page_dir) not in visited_js:
+                js_queue.append((norm, page_dir))
+        for match in re.finditer(
+            r"^const tracks = (\[.*?\]);[ \t]*\r?$", clean_js, flags=re.MULTILINE
+        ):
+            try:
+                tracks_data = json.loads(match.group(1))
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(tracks_data, list):
+                continue
+            for item in tracks_data:
+                if not isinstance(item, dict):
+                    continue
+                track_path = item.get("path")
+                if isinstance(track_path, str) and track_path:
+                    parsed_tr = urlsplit(track_path)
+                    if parsed_tr.scheme or parsed_tr.netloc or not parsed_tr.path:
+                        continue
+                    norm = _resolve_relative_to_page(root, page_dir, unquote(parsed_tr.path))
+                    required.add(norm)
+                    core_required.add(norm)
+
+    # A script can name its audio in ways this reader does not follow. Fail instead of staging a
+    # Show without it.
+    staging = out_dir.resolve()
+    for page_dir in sorted({page_dir for _, page_dir in visited_js}):
+        unlisted = sorted(
+            norm
+            for path in page_dir.rglob("*")
+            if path.suffix.lower() in LOSSY_AUDIO_SUFFIXES
+            and path.is_file()
+            and not path.resolve().is_relative_to(staging)
+            and (norm := _resolve_relative_to_page(root, page_dir, path.relative_to(page_dir).as_posix()))
+            not in required
+        )
+        if unlisted:
+            raise ValueError(
+                f"{len(unlisted)} audio files are in the Show folder, but its page and scripts do "
+                f"not name them in a way this command can read: {', '.join(unlisted[:5])}"
+            )
 
     if len(required) > PAGES_MAX_FILES:
         raise ValueError("Bundle exceeds Cloudflare Pages 20,000-file limit")
