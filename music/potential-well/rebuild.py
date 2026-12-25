@@ -43,12 +43,15 @@ def main() -> None:
     parser.add_argument(
         "--compose", action="store_true", help="Recreate the MIDI and presets from code"
     )
+    parser.add_argument("--master", action="store_true", help="Also write a 24-bit FLAC master")
     parser.add_argument("--plate", type=Path, help="Textless PNG for the optional cover on macOS")
     args = parser.parse_args()
     if not args.work or Path(args.work).name != args.work or args.work in {".", ".."}:
         parser.error("Choose one directory name under tmp/")
     if args.plate and (args.stage != "render" or not args.plate.is_file()):
         parser.error("--plate needs a readable PNG and the render stage")
+    if args.master and args.stage != "render":
+        parser.error("--master needs the render stage")
     out = WORK / args.work
     if out.exists() or out.is_symlink():
         parser.error(f"Choose a fresh directory. Already present: {out}")
@@ -63,9 +66,8 @@ def main() -> None:
     if args.stage == "patches":
         run("patches")
     else:
-        if args.compose or args.stage == "render":
-            run("track")
         if args.compose:
+            run("track")
             run("score")
         else:
             assemble(out / "source/midi")
@@ -74,8 +76,7 @@ def main() -> None:
                 run("patches")
             else:
                 shutil.copytree(SOURCE / "patches", out / "source/patches")
-            run("synth")
-            run("mix", "--stems")
+            run("mix", "--stems", *(["--master"] if args.master else []))
             if args.plate:
                 subprocess.run(
                     ["node", SONG / "artwork/cover.cjs", args.plate, out / "artwork"], check=True

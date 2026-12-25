@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, find_peaks, sosfilt
 
 from setloom.channels import SIGNALS, InspectionSignal, analysis_signal
+from setloom.recording import Audio, Recording
 
 
 @dataclass(frozen=True)
@@ -73,7 +72,7 @@ def _interval_db(power: np.ndarray, sr: int, start_frame: int, lo: float, hi: fl
 
 
 def analyze_rhythm(
-    audio: str | Path,
+    audio: Audio | Recording,
     *,
     start: float = 0,
     end: float | None = None,
@@ -89,6 +88,8 @@ def analyze_rhythm(
 ) -> dict:
     """Return JSON-ready measurements with absolute file times and PCM provenance.
 
+    ``audio`` is a path or ``(samples, sample_rate)`` from memory, which starts at second zero.
+
     By default, averaging channel power preserves anti-phase energy. Select
     a signal or channel to follow its envelope before and after a hit. A causal
     order-3 Butterworth bandpass precedes a centered RMS envelope. Bounded
@@ -96,21 +97,20 @@ def analyze_rhythm(
     Maxima are therefore acoustic landmarks, not exact onsets. Grid timing is
     optional and supplied by the caller, never estimated here.
     """
-    path = Path(audio)
-    info = sf.info(path)
-    sr = info.samplerate
+    source = audio if isinstance(audio, Recording) else Recording.open(audio)
+    sr = source.sample_rate
     if signal is not None and signal not in SIGNALS:
         raise ValueError(f"unknown analysis signal: {signal!r}")
     if channel is not None:
         if signal not in (None, "channel"):
             raise ValueError("use a channel index only with the channel signal")
-        if not isinstance(channel, int) or not 0 <= channel < info.channels:
-            raise ValueError(f"channel must be between 0 and {info.channels - 1}")
+        if not isinstance(channel, int) or not 0 <= channel < source.channels:
+            raise ValueError(f"channel must be between 0 and {source.channels - 1}")
         signal = "channel"
-    end = info.frames / sr if end is None else end
+    end = source.frames / sr if end is None else end
     if not all(np.isfinite(v) for v in (start, end)) or start < 0 or end <= start:
         raise ValueError("require finite window bounds with 0 <= start < end")
-    start_frame, end_frame = round(start * sr), min(round(end * sr), info.frames)
+    start_frame, end_frame = round(start * sr), min(round(end * sr), source.frames)
     if end_frame <= start_frame:
         raise ValueError("selected window is empty")
     start, end = start_frame / sr, end_frame / sr
@@ -138,8 +138,8 @@ def analyze_rhythm(
     hop_frames = max(1, round(hop_ms * sr / 1000))
     pre_roll = max(round(sr * max(0.25, 5 / min(b.low_hz for b in bands))), half)
     read_start = max(0, start_frame - pre_roll)
-    read_end = min(info.frames, end_frame + half)
-    pcm, _ = sf.read(path, start=read_start, stop=read_end, dtype="float32", always_2d=True)
+    read_end = min(source.frames, end_frame + half)
+    pcm = source.read(read_start, read_end)
     if not np.isfinite(pcm).all():
         raise ValueError("audio contains non-finite samples")
     # Keep the source fingerprint independent of the chosen projection.
@@ -164,8 +164,9 @@ def analyze_rhythm(
         "schema_version": 1,
         "kind": "rhythm-evidence",
         "source": {
-            "path": str(path.resolve()), "sample_rate": sr, "channels": info.channels,
-            "total_frames": info.frames,
+            "path": None if source.path is None else str(source.path.resolve()),
+            "sample_rate": sr, "channels": source.channels,
+            "total_frames": source.frames,
             "analysis_frames": [start_frame, end_frame],
             "read_frames": [read_start, read_end],
             "decoded_read_sha256": fingerprint,

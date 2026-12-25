@@ -51,9 +51,11 @@ uv run --no-sync python music/potential-well/rebuild.py render --work well-mix
 ```
 
 The render command uses the saved presets and MIDI. Add `--compose` to
-regenerate them from the physical states and performance code. The master is
-`tmp/well-mix/render/Potential Well.wav`, a stereo 24-bit WAV at
-44.1 kHz. Free-running oscillators and unison can vary slightly between takes.
+regenerate them from the physical states and performance code. All 44 parts
+are played and mixed in memory. The finished mix is
+`tmp/well-mix/render/Potential Well.mp3`, and `--master` adds a stereo
+24-bit FLAC at 44.1 kHz next to it. Free-running oscillators and unison can
+vary slightly between takes.
 
 The audio build requires FFmpeg, the local Surge XT VST3 plug-in and data,
 Logic's unprocessed Roland TR-909 AIFF kit and the Ableton Convolution Reverb

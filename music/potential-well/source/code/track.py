@@ -1,18 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Record the electronic instruments before the shared mix bus."""
+"""Write down the notes of the original performance, from which score.py makes the MIDI."""
 
 import json
 
 from paths import WORK, read_score
-from performance import SR, compose
-
-from setloom.audio import write_audio
+from performance import compose
 
 
 def main():
     take = compose(read_score())
-    for name, audio in take.dry.items():
-        write_audio(WORK / "dry" / f"{name}.wav", audio, sample_rate=SR, subtype="FLOAT")
+    WORK.mkdir(parents=True, exist_ok=True)
     (WORK / "notes.json").write_text(
         json.dumps(
             {
@@ -23,7 +20,7 @@ def main():
             default=float,
         )
     )
-    print(f"Recorded {len(take.notes)} events on {len(take.dry)} tracks.")
+    print(f"Wrote down {len(take.notes)} events on {len(take.dry)} tracks.")
 
 
 if __name__ == "__main__":

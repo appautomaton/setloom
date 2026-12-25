@@ -20,7 +20,8 @@ Core Python tools:
 | `librosa` | Analysis: tempo, onset, chroma, spectral features. |
 | `mido` | MIDI read and write for every part. |
 
-SoX and FFmpeg handle conversion and export. SuperCollider renders programmed
+SoX and FFmpeg handle conversion and export. `setloom.soundfont.render_soundfont`
+plays a `mido.MidiFile` through a SoundFont with FluidSynth and returns the samples. SuperCollider renders programmed
 instruments: enable `--group supercollider` (`supriya`) when a track synthesizes
 voices offline via `scsynth`, keeping `SynthDef` design and CC mappings in the
 track's own source. For sample-rate trajectory synthesis (such as multi-band
@@ -126,13 +127,16 @@ actually requires another format.
 
 Call `setloom.audition.encode_preview_array` to pipe `f32le` arrays in RAM directly into
 FFmpeg `.mp3` (`vbr_quality=0` for full mixes, `vbr_quality=2` for solo stems) or `.m4a`
-files. Keep intermediate audio in memory. Reserve `PCM_24` `.flac`
+files. Keep intermediate audio in memory, and pass rendered parts to the mixer as arrays. When a
+part is too slow to render on every pass, keep it as `vbr_quality=0` MP3 while revising and render
+it again for the final export. Reserve `PCM_24` `.flac`
 (`setloom.audio.write_audio(path, audio, sample_rate=sr, subtype="PCM_24")`) strictly for
 explicit opt-in lossless master exports when requested. Never unpack compressed
 `estimates/*.mp3` into full-length `.wav` folders, and never dump uncompressed `.wav` or
 scratch `.flac` probe folders onto disk just to mix, inspect, or transcode audition
 previews. Wrap any short-lived diagnostic probe that requires a filesystem audio path in
-`tempfile.TemporaryDirectory()` so scratch files disappear automatically. Reserve
+`tempfile.TemporaryDirectory()` so scratch files disappear automatically. The SSD can still
+receive those bytes before the folder is deleted, so keep the probe short. Reserve
 `subtype="FLOAT"` WAV strictly for transient signals exceeding `0 dBFS` when an external
 tool cannot accept in-memory arrays.
 
@@ -255,11 +259,15 @@ the fall from each attack to its tail. If the strokes fall off the grid or
 the next one lands inside the tail window, read the envelope at the actual
 stroke times.
 
-The Python API is `setloom.rhythm.analyze_rhythm(path, start=..., end=...,
+The Python API is `setloom.rhythm.analyze_rhythm(audio, start=..., end=...,
 bpm=..., grid_origin=..., signal="side", bands=(FrequencyBand("high", 6500, 14000),))`.
 Both `analyze_rhythm` and `FrequencyBand` are imported from `setloom.rhythm`.
 It returns a JSON-ready dictionary without creating files or loading ML models.
 Use this API in per-track scripts instead of copying DSP from scratch reports.
+Both it and `setloom.render_audio_inspection` take a path or
+`(samples, sample_rate)` from memory, so a script can look at a render without
+saving it first. Audio in memory starts at second zero, and its picture needs
+an explicit `out`.
 
 Interpretation limits:
 
@@ -523,7 +531,7 @@ For example, put a dry phrase in `tmp/hook/line.wav` and save this score in
 ```
 
 ```sh
-uv run --no-sync setloom voicebox tmp/hook/score.json --out tmp/hook/mix.wav --stems tmp/hook/parts
+uv run --no-sync setloom voicebox tmp/hook/score.json --out tmp/hook/mix.mp3 --stems tmp/hook/parts
 ```
 
 - Paths resolve relative to the score. Each note is `[MIDI pitch, beats]`.
@@ -540,8 +548,10 @@ uv run --no-sync setloom voicebox tmp/hook/score.json --out tmp/hook/mix.wav --s
   from −1 (left) to 1 (right).
 - Audio analysis and phrase renders are cached within one invocation.
   Editing a take affects the next run. The mix and optional stems share the
-  same start, length and peak trim. They are stereo 24-bit WAVs at 44,100 Hz
-  unless the score sets `sample_rate`. Keep input and output paths distinct.
+  same start, length and peak trim. The extension of `--out` sets the format of
+  both. `.mp3` is encoded at a variable bitrate, and `.flac` or `.wav` keeps
+  24-bit samples for a master. Files are stereo at 44,100 Hz unless the score
+  sets `sample_rate`. Keep input and output paths distinct.
 
 For continuous control, call `VoiceBox.from_audio(samples, sample_rate)` from
 `setloom.voicebox` once per take. Its `render(pitch_hz, duration_s=...)` accepts
@@ -570,7 +580,7 @@ a one-second take looks like this.
 
 ```sh
 uv run --no-sync setloom voicebox tmp/hook/manifest.json --midi tmp/hook/melody.mid \
-  --save-score tmp/hook/aligned.json --out tmp/hook/vocals.wav
+  --save-score tmp/hook/aligned.json --out tmp/hook/vocals.mp3
 ```
 
 The importer reads one monophonic track from a type 0 or 1 MIDI file. Use

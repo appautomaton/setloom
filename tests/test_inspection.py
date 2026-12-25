@@ -93,7 +93,7 @@ def test_comparison_reads_only_selected_frames(tmp_path, monkeypatch) -> None:
         reads.append((kwargs["start"], kwargs["stop"]))
         return original(path, **kwargs)
 
-    monkeypatch.setattr(inspection.sf, "read", record_read)
+    monkeypatch.setattr(sf, "read", record_read)
     inspection.render_audio_inspection(
         paths[0], compare=paths[1], view="wave", start=0.5, end=0.75,
         out=tmp_path / "nested" / "wave.png",
@@ -149,7 +149,7 @@ def test_invalid_windows_fail_before_loading_pcm(tmp_path, monkeypatch, start, e
     def unexpected_read(*args, **kwargs):
         pytest.fail("invalid window should not load PCM")
 
-    monkeypatch.setattr(inspection.sf, "read", unexpected_read)
+    monkeypatch.setattr(sf, "read", unexpected_read)
     with pytest.raises(SystemExit, match="window"):
         inspection.render_audio_inspection(path, start=start, end=end)
 
@@ -216,3 +216,48 @@ def test_zero_frequency_requires_linear_hz_axis(tmp_path):
     for kwargs in ({}, {"spectrogram_scale": "linear", "pitch_labels": True}):
         with pytest.raises(SystemExit, match="min-freq"):
             inspection.render_audio_inspection(source, view="spectrogram", min_freq=0, **kwargs)
+
+
+@pytest.mark.parametrize("options", [
+    dict(view="wave"),
+    dict(view="all", start=0.1, end=0.3),
+    dict(view="spectrogram", compare=True, compare_layout="diff"),
+    dict(view="rhythm", compare=True, bpm=120, end=0.4),
+])
+def test_audio_in_memory_draws_the_same_picture_as_its_file(tmp_path, options):
+    sr = 8000
+    t = np.arange(sr // 2) / sr
+    a = np.column_stack([np.sin(2 * np.pi * 440 * t), np.sin(2 * np.pi * 700 * t)]) * np.exp(-9 * t)[:, None]
+    b = a[:, ::-1] * 0.5
+    # The name appears in the title, so give the file the one that memory has.
+    files = [tmp_path / name / "audio in memory" for name in "ab"]
+    for file, samples in zip(files, (a, b)):
+        file.parent.mkdir()
+        sf.write(file, samples, sr, format="WAV", subtype="FLOAT")
+    options = dict(options)
+    compare = options.pop("compare", False)
+    pictures = []
+    for name, first, second in [("file", *files), ("memory", (a, sr), (b.astype("f4"), sr))]:
+        out = tmp_path / f"{name}.png"
+        inspection.render_audio_inspection(
+            first, out=out, compare=second if compare else None, max_freq=3000, **options
+        )
+        pictures.append(out.read_bytes())
+    assert pictures[0] == pictures[1]
+
+
+def test_audio_in_memory_states_what_it_needs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    tone = 0.1 * np.sin(np.arange(4000) / 9)
+    with pytest.raises(ValueError, match="out="):
+        inspection.render_audio_inspection((tone, 8000), view="wave")
+    for audio, message in [
+        ((np.zeros(4000, "i2"), 8000), "float"),
+        ((np.zeros((2, 4000)), 8000), "frames, channels"),
+        ((tone, 0), "sample rate"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            inspection.render_audio_inspection(audio, out="a.png")
+    with pytest.raises(TypeError, match="samples, sample_rate"):
+        inspection.render_audio_inspection(tone, out="a.png")
+    assert not list(tmp_path.rglob("*.png"))

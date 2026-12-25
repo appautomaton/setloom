@@ -12,7 +12,10 @@ import soundfile as sf
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
 
 from setloom.audio import write_audio
+from setloom.audition.media import encode_preview_array
 from setloom.voicebox import VoiceBox
+
+MP3_RATES = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000}
 
 MidiPitch = Annotated[float, Field(ge=0, le=127)]
 
@@ -148,7 +151,11 @@ def render_score(score: VoiceScore, directory: Path) -> dict[str, np.ndarray]:
 
 
 def render_file(score_path: Path, out: Path, stems: Path | None = None) -> tuple[int, int, float]:
-    """Write a 24-bit mix and optional additive stems under one common peak ceiling."""
+    """Write a mix and optional additive stems under one common peak ceiling.
+
+    An ``.mp3`` target is encoded at a variable bitrate straight from memory. ``.flac`` and
+    ``.wav`` keep 24-bit samples. The stems use the same format as the mix.
+    """
     score = VoiceScore.model_validate_json(score_path.read_text(encoding="utf-8"))
     return write_score(score, score_path.parent, out, stems)
 
@@ -158,8 +165,10 @@ def write_score(
 ) -> tuple[int, int, float]:
     """Render an in-memory score with the same output protection as a JSON score."""
     out_suffix = out.suffix.lower()
-    if out_suffix not in {".wav", ".flac"}:
-        raise ValueError("--out must be a .wav or .flac path")
+    if out_suffix not in {".mp3", ".flac", ".wav"}:
+        raise ValueError("--out must be an .mp3, .flac or .wav path")
+    if out_suffix == ".mp3" and score.sample_rate not in MP3_RATES:
+        raise ValueError(f"MP3 has no {score.sample_rate} Hz rate. Use .flac or another sample_rate")
     paths = {p.part: stems / f"{p.part}{out_suffix}" for p in score.phrases} if stems else {}
     outputs = [out, *paths.values()]
     inputs = {(directory / p.audio).resolve() for p in score.phrases}
@@ -176,7 +185,10 @@ def write_score(
     gain = min(1.0, 0.89 / peak)
     for path in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)
-    write_audio(out, mix * gain, sample_rate=score.sample_rate, subtype="PCM_24")
-    for name, path in paths.items():
-        write_audio(path, parts[name] * gain, sample_rate=score.sample_rate, subtype="PCM_24")
+    sounds = [(out, mix, 0), *((path, parts[name], 2) for name, path in paths.items())]
+    for path, sound, quality in sounds:
+        if out_suffix == ".mp3":
+            encode_preview_array(sound * gain, score.sample_rate, path, vbr_quality=quality)
+        else:
+            write_audio(path, sound * gain, sample_rate=score.sample_rate, subtype="PCM_24")
     return len(score.phrases), len(inputs), 20 * np.log10(gain)

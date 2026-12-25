@@ -1,20 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Render the edited MIDI through local Surge XT, skipping unchanged parts."""
+"""Play the edited MIDI through local Surge XT. Run alone, it saves dry solos to work/checks."""
 
 import argparse
-from pathlib import Path
 
 import numpy as np
-import soundfile as sf
 from paths import ROOT, WORK
 from performance import BAR, SR
 
-from setloom.audio import write_audio
+from setloom.audition.media import encode_preview_array
 from setloom.midi import read_parts
 from setloom.surge import load_surge_patch
 
 HERE = ROOT / "source"
 LATENCY = 20
+PARTS = ["Arc", "Reed", "Prism", "Horizon"]
 
 
 def render(name, start, duration):
@@ -37,25 +36,16 @@ def render(name, start, duration):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("parts", nargs="*", default=["Arc", "Reed", "Prism", "Horizon"])
-    ap.add_argument("--bars", nargs=2, type=int)
+    ap.add_argument("parts", nargs="*", default=PARTS)
+    ap.add_argument("--bars", nargs=2, type=int, default=(0, 132))
     args = ap.parse_args()
-    if args.bars and not 0 <= args.bars[0] < args.bars[1] <= 132:
+    start, end = args.bars
+    if not 0 <= start < end <= 132:
         ap.error("Choose a rising bar range within 0..132.")
-    duration = sf.info(WORK / "dry/kick.wav").duration
     for name in args.parts:
-        if args.bars:
-            start, end = args.bars
-            dest = WORK / "checks" / f"{name}.wav"
-            dest.parent.mkdir(exist_ok=True)
-            x = render(name, BAR * start, BAR * (end - start))
-        else:
-            dest = WORK / "dry" / f"{name}.wav"
-            sources = [Path(__file__), HERE / f"patches/{name}.fxp", HERE / f"midi/{name}.mid"]
-            if dest.is_file() and dest.stat().st_mtime > max(f.stat().st_mtime for f in sources):
-                continue
-            x = render(name, 0.0, duration)
-        write_audio(dest, x, sample_rate=SR, subtype="FLOAT")
+        x = render(name, BAR * start, BAR * (end - start))
+        dest = WORK / "checks" / f"{name}.mp3"
+        encode_preview_array(x, SR, dest, vbr_quality=0)
         print(
             name,
             "peak / RMS",

@@ -492,8 +492,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="align vowel nuclei to MIDI note onsets by pre-rolling consonant attacks",
     )
     p_voice.add_argument("--save-score", type=Path, help="save the editable aligned JSON score")
-    p_voice.add_argument("--out", required=True, type=Path, help="stereo WAV mix")
-    p_voice.add_argument("--stems", type=Path, help="also write aligned WAVs by part")
+    p_voice.add_argument("--out", required=True, type=Path, help="stereo mix as .mp3, or .flac/.wav for 24-bit")
+    p_voice.add_argument("--stems", type=Path, help="also write one aligned file per part, in the same format")
     p_voice.set_defaults(func=_cmd_voicebox)
 
     p_play = sub.add_parser("play", help="play an audio file for the listening gate")

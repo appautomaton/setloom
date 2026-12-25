@@ -23,6 +23,10 @@ Choose a programmable instrument or sampler that can reproduce the gesture. See 
 - For a sampler, solo the articulation and check chain selection, velocity layers and release. For synthesized drums, trace pitch and amplitude separately.
 - Run `check_midi_drives_sound` on each instrument. It checks silence after note removal and transposition for pitched parts. Use `pitched=False` for unpitched drums. For overlapping chord tones, also test an exposed note. Move a trigger in time and check that its controls and sends follow.
 
+Pass the rendered parts to the mixer as arrays, without saving them in between. Time a full render before you cache anything. The 41 parts of one six-minute replay took about 20 seconds to play, while saving them as WAV wrote 5.2 GB every round. For a part that is slow to render, keep a [compressed copy](../../../../docs/tooling.md#audio-files-and-write-amplification) while you revise, and render it again for the final export.
+
+A limiter shared by the whole mix changes every solo when one part changes. While revising, encode the mix and the parts you are working on. Encode the complete set of solos once, when the take is ready for review.
+
 ## Check the export
 
 Allow enough lead-in to restore controllers, sustained notes and effects. Refresh dependent returns, sidechains and the master. When a phrase returns, check the same detail in a passage you didn’t use to tune the patch. If a shorter release clears one passage but cuts the next one short, check how the articulation and sends change between sections.

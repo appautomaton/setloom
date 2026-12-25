@@ -32,7 +32,7 @@ later to build a page and a browser to open it.
 This needs [FFmpeg](https://ffmpeg.org) on your path.
 
 ```sh
-npx @appautomaton/setloom page mix.wav --midi midi/ --title "Nocturne" --out nocturne
+npx @appautomaton/setloom page mix.mp3 --midi midi/ --title "Nocturne" --out nocturne
 ```
 
 `--midi` takes one MIDI file with a track for each part, or a folder with a file for each part. It has to start together
@@ -73,7 +73,7 @@ When the song changes, run `page` again with the same folder. The recipe and eve
 they are, and only the measurements and the tracks are made anew. `index.html` is written again too, so name the
 `--layout` again when you chose one.
 
-With a mix alone, `page mix.wav --out room` makes a quieter page whose abstract stage follows the loudness of the
+With a mix alone, `page mix.mp3 --out room` makes a quieter page whose abstract stage follows the loudness of the
 recording. `--layout folio` gives it a light layout.
 
 ## In your own page

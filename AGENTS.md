@@ -144,6 +144,10 @@ and preserve needed artifacts. Git can delete ignored files without warning.
   Keep third-party transcriptions and derived arrangements private, including
   MIDI, patches and controls. Retained private productions use `local/productions/`.
   Audio, artwork images, weights and proprietary samples stay out of Git.
+- Keep audio in memory between synthesis, mixing and analysis, and save what we listen to as
+  variable-bitrate MP3 with `setloom.audition.encode_preview_array`. Write WAV or FLAC only for a
+  master the user asked for, or in a temporary folder for a tool that has to read a file. See
+  [Audio files](docs/tooling.md#audio-files-and-write-amplification).
 - Tie listening feedback to the reviewed artifact; technical reports cannot
   invent or reset its verdict. Distinguish current state from history and direct
   observations from user reports.

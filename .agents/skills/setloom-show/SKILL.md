@@ -15,7 +15,7 @@ We say **Show** for the whole page. A **scene**, in lower case, is what the libr
 
 ```sh
 node packages/setloom/scripts/build.mjs
-node packages/setloom/bin/setloom.mjs page mix.wav --midi midi/ --stems stems/ --title "Song title" --out tmp/<song>/show
+node packages/setloom/bin/setloom.mjs page mix.mp3 --midi midi/ --stems stems/ --title "Song title" --out tmp/<song>/show
 ```
 
 The page opens on a cover, which is the first moment of the picture with the title on it, and the stems are listed below. We direct the picture in the recipe at the top of `song.js`. When the song changes, run the same command again. It measures the song anew and leaves the recipe as we wrote it.

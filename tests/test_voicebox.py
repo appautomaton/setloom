@@ -137,6 +137,35 @@ def test_cli_reuses_takes_and_exports_additive_stems(tmp_path, monkeypatch):
     assert flac_mix.is_file() and (tmp_path / "fparts/lead.flac").is_file()
 
 
+def test_cli_writes_mp3_mix_and_stems_without_lossless_files(tmp_path):
+    dry = tmp_path / "dry.wav"
+    sf.write(dry, vowel(), RATE)
+    phrases = [
+        dict(audio="dry.wav", notes=[[57, 2]], start_beat=0, pan=-1),
+        dict(audio="dry.wav", notes=[[64, 2]], start_beat=1, pan=1, part="right"),
+    ]
+    score = tmp_path / "score.json"
+
+    def run(name, rate=44_100):
+        score.write_text(json.dumps(dict(bpm=120, phrases=phrases, sample_rate=rate)))
+        parts = tmp_path / f"parts-{name}"
+        return main(["voicebox", str(score), "--out", str(tmp_path / name), "--stems", str(parts)])
+
+    assert run("mix.mp3") == 0
+    assert sorted(p.name for p in (tmp_path / "parts-mix.mp3").iterdir()) == ["lead.mp3", "right.mp3"]
+    assert {p.name for p in tmp_path.glob("*.*")} == {"dry.wav", "score.json", "mix.mp3", "parts-mix.mp3"}
+    assert run("master.flac") == 0
+    for name in ["{}/lead", "{}/right", ""]:
+        lossy = tmp_path / (name.format("parts-mix.mp3") + ".mp3" if name else "mix.mp3")
+        exact = tmp_path / (name.format("parts-master.flac") + ".flac" if name else "master.flac")
+        a, b = sf.read(lossy)[0], sf.read(exact)[0]
+        # The same length and start: a shift of one sample would already leave a larger residue.
+        assert a.shape == b.shape
+        assert np.sqrt(np.mean((a - b) ** 2)) < 0.02 * np.sqrt(np.mean(b**2))
+    assert run("odd.mp3", rate=96_000) == 1
+    assert not (tmp_path / "odd.mp3").exists()
+
+
 def test_cli_checks_inputs_before_writing(tmp_path):
     dry = tmp_path / "take.wav"
     sf.write(dry, vowel(), RATE)

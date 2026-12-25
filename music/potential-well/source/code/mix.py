@@ -2,18 +2,18 @@
 """Mix the independent performance. Bar numbers start at zero."""
 
 import argparse
-import json
 
 import numpy as np
-import soundfile as sf
+import synth
 from instruments import SR, convolve
-from paths import ROOT, WORK
+from paths import ROOT, WORK, read_score
 from pedalboard import Compressor, PeakFilter, Pedalboard
-from performance import BAR, BEAT, HALL, ROOM
+from performance import BAR, BEAT, HALL, ROOM, compose
 from scipy.ndimage import maximum_filter1d, uniform_filter1d
 from scipy.signal import butter, sosfilt
 
-from setloom.audio import integrated_lufs, limit_peak_lookahead
+from setloom.audio import integrated_lufs, limit_peak_lookahead, write_audio
+from setloom.audition.media import encode_preview_array
 
 FRONT = "Convolution Reverb/IRs/02 Ambience and Small Rooms/BM7 Front Room.aif"
 PLATE = "Convolution Reverb/IRs/07 Plates Real/Swede Plate 2.0s.aif"
@@ -124,9 +124,17 @@ def place(x, pan):
     return x
 
 
-def mix(start=0.0, end=None):
-    # Read only the requested region. A short pre-roll lets convolution and envelopes settle.
-    length = sf.info(WORK / "dry/kick.wav").frames
+def record():
+    """Play all 44 parts in memory: 40 from the performance code and four from their MIDI."""
+    take = compose(read_score())
+    for name in synth.PARTS:
+        take.dry[name] = synth.render(name, 0.0, take.n / SR)
+    return take
+
+
+def mix(take, start=0.0, end=None):
+    # Mix only the requested region. A short pre-roll lets convolution and envelopes settle.
+    length = take.n
     origin = max(0, round((start - 5) * SR))
     stop = min(length, round(end * SR)) if end else length
     n = stop - origin
@@ -135,18 +143,14 @@ def mix(start=0.0, end=None):
     def move(*points):
         return np.interp(bars, *zip(*points)).astype("f4")[:, None]
 
-    def read(name):
-        return sf.read(WORK / "dry" / f"{name}.wav", start=origin, stop=stop, dtype="float32")[0]
-
-    parts = {name: read(name) * gain(level) for name, level in TRIMS.items()}
+    parts = {name: take.dry[name][origin:stop] * gain(level) for name, level in TRIMS.items()}
     # Shorten the end of the kick before the first offbeat note. Preserve the thin kicks in the break.
-    clips = json.loads((WORK / "notes.json").read_text())
     release = np.zeros(n, "f4")
     tail = np.ones(n, "f4")
     t = np.arange(round(0.365 * SR)) / SR
     dip = np.minimum(1, t / 0.002) * np.exp(-np.maximum(0, t - 0.036) / 0.088)
     gate = 1 - 0.97 * np.sin(0.5 * np.pi * np.clip((t - 0.136) / 0.112, 0, 1)) ** 2
-    for when, strength in clips["kicks"]:
+    for when, strength in take.kicks:
         i = round(when * SR) - origin
         if i < 0 or i >= n:
             continue
@@ -183,7 +187,7 @@ def mix(start=0.0, end=None):
         (129, 0.64),
     )
     # A compact image at the tongue of a note, a broader resonance as the filter opens.
-    tongue = gesture(clips["notes"], "tune", n, origin, 0.031, 0.128)
+    tongue = gesture(take.notes, "tune", n, origin, 0.031, 0.128)
     p["Arc"] = width(p["Arc"], 0.82 - 0.45 * tongue)
     p["Prism"] *= duck(2.4)
     # The answering keys have a seat just left of center. Their first reflection crosses right.
@@ -438,20 +442,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--bars", nargs=2, type=int)
     parser.add_argument("--drive", type=float, default=2.0)
-    parser.add_argument("--stems", action="store_true")
+    parser.add_argument("--stems", action="store_true", help="also write the parts for the Booth")
+    parser.add_argument("--master", action="store_true", help="also write a 24-bit FLAC master")
     args = parser.parse_args()
-    if args.bars and (args.stems or not 0 <= args.bars[0] < args.bars[1] <= 132):
-        parser.error("Use --bars START END within 0..132 and reserve --stems for the complete mix.")
-    parts = mix(*(b * BAR for b in args.bars)) if args.bars else mix()
-    out = WORK / "checks/mix.wav" if args.bars else ROOT / "render/Potential Well.wav"
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if args.bars and (args.stems or args.master or not 0 <= args.bars[0] < args.bars[1] <= 132):
+        parser.error("Use --bars START END within 0..132, without --stems or --master.")
+    parts = mix(record(), *(b * BAR for b in args.bars or ()))
+    out = WORK / "checks/mix.mp3" if args.bars else ROOT / "render/Potential Well.mp3"
     audio = master(parts, args.drive, fade=not args.bars or args.bars[1] == 132)
-    print(out, "LUFS", integrated_lufs(audio, sample_rate=SR), "peak", abs(audio).max(), flush=True)
-    sf.write(out, audio, SR, subtype="PCM_24")
+    lufs = integrated_lufs(audio, sample_rate=SR)
+    print(out, "LUFS", lufs, "peak", abs(audio).max(), flush=True)
+    encode_preview_array(audio, SR, out, vbr_quality=0)
+    if args.master:
+        write_audio(out.with_suffix(".flac"), audio, sample_rate=SR, subtype="PCM_24")
     if args.stems:
-        from setloom.audition.media import encode_preview_array
-
-        stems = ROOT / "audition/stems"
-        stems.mkdir(parents=True, exist_ok=True)
+        audition = ROOT / "audition"
+        # The Booth plays the finished mix at -16.8 LUFS.
+        encode_preview_array(
+            audio, SR, audition / "Potential Well.mp3", gain_db=-16.8 - lufs, vbr_quality=1
+        )
         for key, x in parts.items():
-            encode_preview_array(x, SR, stems / f"{key}.mp3", gain_db=-4)
+            encode_preview_array(x, SR, audition / f"stems/{key}.mp3", gain_db=-4)

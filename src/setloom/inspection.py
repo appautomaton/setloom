@@ -29,10 +29,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-import soundfile as sf
 from scipy import signal
 
 from setloom.channels import SIGNALS, InspectionSignal, analysis_signal
+from setloom.recording import Audio, Recording
 from setloom.rhythm import FrequencyBand, analyze_rhythm, grid_positions
 
 BG = "#05070a"
@@ -65,9 +65,9 @@ InspectionView = Literal["both", "wave", "spectrogram", "spectrum", "stereo", "a
 class AudioInspectionRequest:
     """Self-contained request for rendering one Setloom audio inspection plot."""
 
-    audio: str | Path
+    audio: Audio
     out: str | Path | None = None
-    compare: str | Path | None = None
+    compare: Audio | None = None
     compare_label_a: str = "A"
     compare_label_b: str = "B"
     compare_layout: CompareLayout = "overlay"
@@ -468,14 +468,14 @@ def save(fig: plt.Figure, out: Path, dpi: int, *, announce: bool) -> Path:
     return out
 
 
-def title_for(path: Path, start_s: float, end_s: float, args: argparse.Namespace) -> str:
+def title_for(audio: Recording, start_s: float, end_s: float, args: argparse.Namespace) -> str:
     signal_label = "stereo L/R + corr + side/mid" if args.view == "stereo" else signal_title(args.signal, args.channel)
     if args.bar_start is not None or args.bar_end is not None:
         bar_s = 4.0 * 60.0 / args.bpm
         bar_start = (start_s - args.grid_origin) / bar_s
         bar_end = (end_s - args.grid_origin) / bar_s
-        return f"{path.name} | bars {bar_start:.1f}-{bar_end:.1f} | {args.view} | {signal_label}"
-    return f"{path.name} | {start_s:.2f}-{end_s:.2f}s | {args.view} | {signal_label}"
+        return f"{audio.name} | bars {bar_start:.1f}-{bar_end:.1f} | {args.view} | {signal_label}"
+    return f"{audio.name} | {start_s:.2f}-{end_s:.2f}s | {args.view} | {signal_label}"
 
 
 def format_time_axis(ax: plt.Axes, start_s: float, end_s: float) -> None:
@@ -484,18 +484,22 @@ def format_time_axis(ax: plt.Axes, start_s: float, end_s: float) -> None:
     ax.xaxis.set_major_locator(ticker.MaxNLocator(nbins=nbins))
 
 
-def read_audio(path: Path, *, start_s: float = 0.0, end_s: float | None = None) -> tuple[np.ndarray, int]:
+def read_audio(
+    audio: Audio | Recording, *, start_s: float = 0.0, end_s: float | None = None,
+) -> tuple[np.ndarray, int]:
     """Read only the requested frames, with no full-track allocation for a closeup."""
-    sr = sf.info(path).samplerate
-    return sf.read(
-        path, start=round(start_s * sr), stop=None if end_s is None else round(end_s * sr),
-        dtype="float32", always_2d=True,
-    )
+    source = audio if isinstance(audio, Recording) else Recording.open(audio)
+    sr = source.sample_rate
+    return source.read(round(start_s * sr), None if end_s is None else round(end_s * sr)), sr
 
 
-def inspection_output_path(audio: Path, kind: str, explicit: str | Path | None) -> Path:
+def inspection_output_path(audio: Recording, kind: str, explicit: str | Path | None) -> Path:
     """Keep generated inspection images out of the source recording's directory."""
-    return Path(explicit) if explicit else Path("tmp/inspection") / f"{audio.stem}.{kind}.png"
+    if explicit:
+        return Path(explicit)
+    if audio.path is None:
+        raise ValueError("Audio in memory has no name for its picture. Pass out=...")
+    return Path("tmp/inspection") / f"{audio.path.stem}.{kind}.png"
 
 
 def signal_title(mode: str, channel: int) -> str:
@@ -515,7 +519,9 @@ def finalize_time_axes(
             format_time_axis(ax, start_s, end_s)
 
 
-def compare_title(path_a: Path, path_b: Path, start_s: float, end_s: float, args: argparse.Namespace) -> str:
+def compare_title(
+    a: Recording, b: Recording, start_s: float, end_s: float, args: argparse.Namespace,
+) -> str:
     if args.bar_start is not None or args.bar_end is not None:
         bar_s = 4.0 * 60.0 / args.bpm
         window = f"bars {(start_s - args.grid_origin) / bar_s:.1f}-{(end_s - args.grid_origin) / bar_s:.1f}"
@@ -524,7 +530,7 @@ def compare_title(path_a: Path, path_b: Path, start_s: float, end_s: float, args
     layout = args.compare_layout
     if args.compare_layout == "diff":
         layout = f"diff ({args.compare_label_b} - {args.compare_label_a})"
-    return f"{path_a.name} vs {path_b.name} | {window} | {args.view} {layout} | {signal_title(args.signal, args.channel)}"
+    return f"{a.name} vs {b.name} | {window} | {args.view} {layout} | {signal_title(args.signal, args.channel)}"
 
 
 def set_common_ylim(axes: list[plt.Axes]) -> None:
@@ -543,8 +549,8 @@ def set_common_ylim(axes: list[plt.Axes]) -> None:
 
 def render_compare(
     args: argparse.Namespace,
-    path_a: Path,
-    path_b: Path,
+    a: Recording,
+    b: Recording,
     y_a: np.ndarray,
     y_b: np.ndarray,
     sr: int,
@@ -563,8 +569,8 @@ def render_compare(
     n = min(len(x_a), len(x_b))
     x_a = x_a[:n]
     x_b = x_b[:n]
-    out = inspection_output_path(path_a, f"{args.view}-{args.compare_layout}", args.out)
-    title = compare_title(path_a, path_b, start_s, end_s, args)
+    out = inspection_output_path(a, f"{args.view}-{args.compare_layout}", args.out)
+    title = compare_title(a, b, start_s, end_s, args)
 
     if args.view == "wave":
         if args.compare_layout == "side":
@@ -699,30 +705,34 @@ def render_compare(
     return save(fig, out, args.dpi, announce=announce)
 
 
+def _files(sources: list[Recording]) -> set[Path]:
+    return {source.path.resolve() for source in sources if source.path is not None}
+
+
 def render_rhythm(
-    args: argparse.Namespace, paths: list[Path], start_s: float, end_s: float,
+    args: argparse.Namespace, sources: list[Recording], start_s: float, end_s: float,
     *, announce: bool,
 ) -> Path:
-    if len(paths) > 1 and args.compare_layout not in ("overlay", "stack"):
+    if len(sources) > 1 and args.compare_layout not in ("overlay", "stack"):
         raise SystemExit("rhythm comparison supports --compare-layout overlay or stack")
-    out = inspection_output_path(paths[0], "rhythm", args.out)
-    if args.report and Path(args.report).resolve() in {out.resolve(), *(p.resolve() for p in paths)}:
+    out = inspection_output_path(sources[0], "rhythm", args.out)
+    if args.report and Path(args.report).resolve() in {out.resolve(), *_files(sources)}:
         raise SystemExit("--report must differ from the plot and input paths")
     try:
         reports = [analyze_rhythm(
-            path, start=start_s, end=end_s, bpm=args.bpm, grid_origin=args.grid_origin,
+            source, start=start_s, end=end_s, bpm=args.bpm, grid_origin=args.grid_origin,
             subdivisions=args.subdivisions, bands=args.band, envelope_ms=args.envelope_ms,
             hop_ms=args.envelope_hop_ms, peak_distance_ms=args.peak_distance_ms,
             signal=args.signal, channel=args.channel,
-        ) for path in paths]
+        ) for source in sources]
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
-    labels = [f"{label}: {path.name}" for label, path in zip(
-        (args.compare_label_a, args.compare_label_b), paths,
+    labels = [f"{label}: {source.name}" for label, source in zip(
+        (args.compare_label_a, args.compare_label_b), sources,
     )]
     band_count = len(reports[0]["bands"])
-    stacked = len(paths) > 1 and args.compare_layout == "stack"
-    rows = band_count * (len(paths) if stacked else 1)
+    stacked = len(sources) > 1 and args.compare_layout == "stack"
+    rows = band_count * (len(sources) if stacked else 1)
     fig, axes = make_grid(rows, 1, args.width_px, args.height_px or 500 + 440 * rows, args.dpi)
     mode = reports[0]["method"]["signal"]
     source = "Mean channel power" if mode == "power" else f"Signal {mode}"
@@ -734,7 +744,7 @@ def render_rhythm(
         values = []
         band_axes = []
         for j, report in enumerate(reports):
-            ax = axes[i * len(paths) + j] if stacked else axes[i]
+            ax = axes[i * len(sources) + j] if stacked else axes[i]
             band_axes.append(ax)
             color = (WAVE, WAVE_R)[j]
             data = report["bands"][i]
@@ -771,22 +781,19 @@ def render_rhythm(
 
 def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Path:
     load_plotting_backend()
-    path = Path(args.audio)
-    info = sf.info(path)
-    sr = info.samplerate
-    compare_path = Path(args.compare) if args.compare else None
-    paths = [path, compare_path] if compare_path is not None else [path]
-    if args.out and Path(args.out).resolve() in {p.resolve() for p in paths}:
+    source = Recording.open(args.audio)
+    sr = source.sample_rate
+    other = Recording.open(args.compare) if args.compare else None
+    sources = [source] if other is None else [source, other]
+    if args.out and Path(args.out).resolve() in _files(sources):
         raise SystemExit("--out must differ from the input paths")
     if args.view != "rhythm" and (args.report or args.band):
         raise SystemExit("--report and --band require --view rhythm")
-    duration_s = info.frames / sr
-    if compare_path is not None:
-        compare_info = sf.info(compare_path)
-        compare_sr = compare_info.samplerate
-        if compare_sr != sr:
-            raise SystemExit(f"sample-rate mismatch: {sr} vs {compare_sr}")
-        duration_s = min(duration_s, compare_info.frames / sr)
+    duration_s = source.frames / sr
+    if other is not None:
+        if other.sample_rate != sr:
+            raise SystemExit(f"sample-rate mismatch: {sr} vs {other.sample_rate}")
+        duration_s = min(duration_s, other.frames / sr)
     if args.spectrogram_scale not in {"log", "linear"}:
         raise ValueError("spectrogram_scale must be log or linear")
     linear = args.spectrogram_scale == "linear"
@@ -803,25 +810,25 @@ def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Pat
     start_s, end_s = window_seconds(args, duration_s)
     start_s, end_s = round(start_s * sr) / sr, round(end_s * sr) / sr
     if args.view == "rhythm":
-        return render_rhythm(args, paths, start_s, end_s, announce=announce)
+        return render_rhythm(args, sources, start_s, end_s, announce=announce)
     if args.signal is None:
         args.signal = "channel"
     if args.channel is None:
         args.channel = 0
-    y, _ = read_audio(path, start_s=start_s, end_s=end_s)
+    y, _ = read_audio(source, start_s=start_s, end_s=end_s)
     y_compare = None
-    if compare_path is not None:
-        y_compare, _ = read_audio(compare_path, start_s=start_s, end_s=end_s)
+    if other is not None:
+        y_compare, _ = read_audio(other, start_s=start_s, end_s=end_s)
     if len(y) == 0:
         raise SystemExit("selected window is empty")
     if y_compare is not None and len(y_compare) == 0:
         raise SystemExit("selected comparison window is empty")
 
-    if compare_path is not None and y_compare is not None:
+    if other is not None and y_compare is not None:
         return render_compare(
             args,
-            path,
-            compare_path,
+            source,
+            other,
             y,
             y_compare,
             sr,
@@ -831,8 +838,8 @@ def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Pat
         )
 
     x, signal_label = analysis_signal(y, args.signal, args.channel)
-    out = inspection_output_path(path, args.view, args.out)
-    title = title_for(path, start_s, end_s, args)
+    out = inspection_output_path(source, args.view, args.out)
+    title = title_for(source, start_s, end_s, args)
     spec_options = dict(
         min_freq=args.min_freq, fft_size=args.fft_size, hop_size=args.hop_size,
         pitch_labels=args.pitch_labels, spectrogram_scale=args.spectrogram_scale,
@@ -902,15 +909,16 @@ def render_from_args(args: argparse.Namespace, *, announce: bool = False) -> Pat
 
 
 def render_audio_inspection(
-    audio: str | Path | AudioInspectionRequest,
+    audio: Audio | AudioInspectionRequest,
     **overrides: Any,
 ) -> Path:
     """Render an audio inspection plot and return the written PNG path.
 
-    Pass either an ``AudioInspectionRequest`` or the audio path plus keyword
-    options matching the request fields, for example:
+    Pass an ``AudioInspectionRequest``, or the audio plus keyword options matching the
+    request fields. The audio and ``compare`` are each a path or ``(samples, sample_rate)``
+    from memory. Audio in memory needs ``out`` and starts at second zero, for example:
 
-    ``render_audio_inspection("mix.wav", view="all", out="tmp/mix-inspect.png")``.
+    ``render_audio_inspection((mix, 44_100), compare="reference.mp3", view="wave", out="a.png")``.
     """
     if isinstance(audio, AudioInspectionRequest):
         if overrides:

@@ -240,3 +240,19 @@ def test_compare_rhythm_grid_pairs_absolute_times_and_keeps_a_single_fill(tmp_pa
         compare_rhythm_grid(ref, dict(replay, bands=[]), cycle_steps=8)
     with pytest.raises(ValueError, match="positive"):
         compare_rhythm_grid(ref, replay, cycle_steps=0)
+
+
+def test_audio_in_memory_measures_like_its_file(tmp_path):
+    sr = 8000
+    t = np.arange(sr) / sr
+    audio = np.column_stack([np.sin(2 * np.pi * 700 * t), np.sin(2 * np.pi * 900 * t)]) * 0.1
+    before = audio.copy()
+    path = tmp_path / "file.wav"
+    sf.write(path, audio, sr, subtype="FLOAT")
+    options = dict(start=0.3, end=0.8, bpm=120, bands=BAND, signal="side")
+    saved, held = (analyze_rhythm(x, **options) for x in (path, (audio, sr)))
+    assert saved["source"].pop("path") == str(path.resolve())
+    assert held["source"].pop("path") is None
+    assert saved == held
+    np.testing.assert_array_equal(audio, before)
+    json.dumps(held, allow_nan=False)
