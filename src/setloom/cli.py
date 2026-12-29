@@ -319,6 +319,20 @@ def _cmd_audition_parts(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audition_refresh_seek(args: argparse.Namespace) -> int:
+    from setloom.audition.page import refresh_seek
+
+    failures = 0
+    for target in args.targets:
+        try:
+            changed = refresh_seek(target)
+            print(f"{'updated' if changed else 'unchanged'}: {target}")
+        except Exception as exc:
+            failures += 1
+            print(f"audition refresh-seek failed for {target}: {exc}", file=sys.stderr)
+    return int(failures > 0)
+
+
 def _cmd_audition_verify(args: argparse.Namespace) -> int:
     from urllib.parse import unquote, urlsplit
 
@@ -343,6 +357,8 @@ def _cmd_audition_verify(args: argparse.Namespace) -> int:
             raise ValueError("session has no audio options")
         for opt in opts:
             local_file(root, unquote(opt["path"]))
+            if opt.get("seekPath"):
+                local_file(root, unquote(opt["seekPath"]))
         for exp_path in payload.get("exports", {}):
             local_file(root, exp_path)
         pres = payload.get("presentation", {})
@@ -689,6 +705,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud_parts.add_argument("target", help="track directory or assembled index.html")
     p_aud_parts.add_argument("numbers", nargs="*", type=int, help="only these numbers")
     p_aud_parts.set_defaults(func=_cmd_audition_parts)
+
+    p_aud_refresh = aud_sub.add_parser(
+        "refresh-seek",
+        help="upgrade local MP3 seeking on existing Booth pages without rebuilding the music",
+    )
+    p_aud_refresh.add_argument("targets", nargs="+", type=Path, help="Booth folders or HTML files")
+    p_aud_refresh.set_defaults(func=_cmd_audition_refresh_seek)
 
     p_aud_verify = aud_sub.add_parser(
         "verify",

@@ -4,6 +4,7 @@ export interface AudioOption {
   readonly id: string;
   readonly label: string;
   readonly path: string;
+  readonly seekPath?: string;
   readonly offset?: number;
   readonly gain?: number;
   readonly duration: number;

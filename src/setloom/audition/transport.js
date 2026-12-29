@@ -36,6 +36,10 @@ globalThis.SetloomAudition = (() => {
 
   class Transport {
     constructor(session, media, {timeoutMs = 15000} = {}) {
+      // A local MP3 can have the right currentTime but decode the wrong VBR
+      // frame. Its companion uses the same packets with a sample table.
+      const local = globalThis.location?.protocol === 'file:' &&
+        media.canPlayType?.('audio/mp4; codecs="mp4a.6B"');
       this.options = new Map(session.options.map(option => {
         const offset = option.offset ?? 0;
         const gain = option.gain ?? 1;
@@ -45,7 +49,12 @@ globalThis.SetloomAudition = (() => {
         if (!Number.isFinite(gain) || gain <= 0 || gain > 1) {
           throw new Error('Option gain must be in (0, 1].');
         }
-        return [option.id, {...option, offset, gain}];
+        const copy = {...option, offset, gain};
+        if (local && option.seekPath) {
+          copy.originalPath = option.path;
+          copy.path = option.seekPath;
+        }
+        return [option.id, copy];
       }));
       this.option = this.options.get(session.default);
       if (!this.option) throw new Error('The default listening view is unavailable.');
@@ -65,6 +74,7 @@ globalThis.SetloomAudition = (() => {
       this.cancelReady = null;
       this.frame = null;
       this.bindMedia();
+      if (this.option.originalPath) media.src = this.option.path;
       this.setVolume(this.volume);
       // Cached pages retain their controller when the listener returns.
       this.onPageHide = event => event.persisted ? this.pause() : this.destroy();
@@ -152,7 +162,17 @@ globalThis.SetloomAudition = (() => {
             this.emit();
           }
         },
-        error: () => {
+        error: event => {
+          // A moved or partially copied room may lack its local index. Retry
+          // the original once, retaining the seek queued by ready().
+          if (this.option.originalPath && media.readyState === 0) {
+            event?.stopImmediatePropagation?.();
+            this.option.path = this.option.originalPath;
+            delete this.option.originalPath;
+            media.src = this.option.path;
+            media.load();
+            return;
+          }
           this.cancelReady?.(new Error('This audio could not open. Keep its folder together.'));
           this.loading = false;
           this.wanted = false;

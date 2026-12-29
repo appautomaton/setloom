@@ -306,6 +306,7 @@ class PartSpec:
     change: str | None = None
     unavailable_label: str = "Unavailable"
     group: str | None = None
+    indexed_mp3: bool = False
 
 
 @dataclass(frozen=True)
@@ -827,7 +828,15 @@ def build_studio_page(
             local_file(root_path, stem_rel)
             oid = f"{ed.id}:{part.id}"
             sgain = float(part.stem_gains.get(ed.id, 1.0))
-            options.append(AudioOption(oid, f"{ed.label} · {part.name}", stem_rel, gain=sgain))
+            options.append(
+                AudioOption(
+                    oid,
+                    f"{ed.label} · {part.name}",
+                    stem_rel,
+                    gain=sgain,
+                    indexed_mp3=part.indexed_mp3,
+                )
+            )
             part_opts[ed.id] = oid
 
         notes = None
@@ -1012,6 +1021,7 @@ def build_studio_from_spec(spec_path: Path | str, *, root: Path | str | None = N
             change=p.get("change"),
             unavailable_label=p.get("unavailable_label", "Unavailable"),
             group=p.get("group"),
+            indexed_mp3=p.get("indexed_mp3", False),
         )
         for p in raw.get("parts", ())
     ]

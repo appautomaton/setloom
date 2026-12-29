@@ -54,6 +54,148 @@ def test_one_option_needs_no_original_midi_or_server(root):
     assert sorted(path.name for path in root.iterdir()) == ["audio", "index.html"]
 
 
+@pytest.mark.parametrize("rate", [44100, 48000])
+def test_mp3_seek_is_automatic_packet_preserving_and_reusable(root, rate):
+    from setloom.audition.page import refresh_seek
+    from setloom.cli import main
+
+    source = root / "audio/quiet #1.mp3"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration=0.04:sample_rate={rate}",
+            "-af",
+            "adelay=900",
+            "-q:a",
+            "2",
+            str(source),
+        ],
+        check=True,
+    )
+    original = source.read_bytes()
+    room = session(
+        AudioOption("one", "Mix", "audio/quiet #1.mp3"),
+        AudioOption("two", "Excerpt", "audio/quiet #1.mp3", offset=4.5, gain=0.6),
+    )
+    page = build_page(root, room, script="/* track-owned controls */")
+    data = payload(page)
+    mix, excerpt = data["session"]["options"]
+    assert mix["path"] == "audio/quiet%20%231.mp3"
+    assert mix["seekPath"] == excerpt["seekPath"]
+    index = root / mix["seekPath"]
+    assert index.parent == root / ".setloom-seek" and not source.samefile(index)
+    assert "mp3Indices" not in data and 'type="application/octet-stream"' not in page.read_text()
+
+    def packets(path):
+        return subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-map",
+                "0:a:0",
+                "-c:a",
+                "copy",
+                "-f",
+                "data",
+                "pipe:1",
+            ]
+        )
+
+    assert packets(source) == packets(index) != b""
+    stamp = index.stat().st_mtime_ns
+    # Simulate a page assembled before automatic local seeking.
+    current = page.read_text()
+    old = current.replace(f',"seekPath":"{mix["seekPath"]}"', "")
+    old = old.replace("  class Transport {", "  class Transport { /* earlier */")
+    page.write_text(old)
+    assert main(["audition", "refresh-seek", str(root), str(page)]) == 0
+    assert page.read_text() == current
+    stamp_page = page.stat().st_mtime_ns
+    assert not refresh_seek(page)
+    assert page.stat().st_mtime_ns == stamp_page
+    assert index.stat().st_mtime_ns == stamp
+    assert source.read_bytes() == original
+    index.unlink()
+    assert main(["audition", "verify", str(root)]) == 1
+    assert not refresh_seek(page)  # Only the missing companion needs to be written.
+    assert main(["audition", "verify", str(root)]) == 0
+    unrelated = index.with_name("0" * 40 + ".m4a")
+    unrelated.touch()
+    build_page(root, session())
+    assert not index.exists() and unrelated.exists()
+    assert source.read_bytes() == original
+
+
+def test_local_seek_cache_cannot_escape_room(root, tmp_path_factory):
+    from setloom.audition.seek import local_seek_path
+
+    outside = tmp_path_factory.mktemp("outside")
+    (root / ".setloom-seek").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="Seek directory"):
+        local_seek_path(root, root / "audio/one.wav")
+    assert not list(outside.iterdir())
+
+
+def test_indexed_part_embeds_both_sides_but_not_the_mixes(root):
+    from setloom.audition import EditionSpec, PartSpec, build_studio_page
+
+    paths = {}
+    for key, tone in (("a", 600), ("b", 900)):
+        paths[key] = f"audio/{key}.mp3"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=frequency={tone}:duration=0.04:sample_rate=44100",
+                "-af",
+                "adelay=900",
+                "-q:a",
+                "2",
+                str(root / paths[key]),
+            ],
+            check=True,
+        )
+    page = build_studio_page(
+        root,
+        title="Sparse percussion",
+        editions=[EditionSpec(k, k, v) for k, v in paths.items()],
+        parts=[PartSpec("hit", "Hit", stems=paths, indexed_mp3=True)],
+        default_edition="b",
+    )
+    text = page.read_text()
+    index = payload(page)["mp3Indices"]
+    assert set(index) == {"a:hit", "b:hit"}
+    assert text.count('type="application/octet-stream"') == 2
+    assert "function makePlayer(" in text and "makePlayer($('audition-audio')" in text
+    for key, path in paths.items():
+        pos, delay = index[f"{key}:hit"]
+        audio = (root / path).read_bytes()
+        assert 0 < pos < len(audio) and audio[pos] == 0xFF
+        assert delay == pytest.approx(1105 / 44100, abs=1e-6)
+        block = re.search(f'id="file-{key}:hit">([^<]+)</script>', text)
+        assert base64.b64decode(block[1]) == audio
+
+
+def test_indexed_mp3_rejects_non_mp3_before_replacing_page(root):
+    page = build_page(root, session())
+    before = page.read_bytes()
+    with pytest.raises(ValueError, match="indexed MP3"):
+        build_page(root, session(AudioOption("one", "One", "audio/one.wav", indexed_mp3=True)))
+    assert page.read_bytes() == before
+
+
 def test_safe_data_and_paths_preserve_actual_filenames(root):
     special = root / "audio" / "L'été #1.wav"
     (root / "audio/one.wav").rename(special)
@@ -65,7 +207,10 @@ def test_safe_data_and_paths_preserve_actual_filenames(root):
     )
     assert payload(page)["presentation"]["question"] == title
     assert payload(page)["session"]["options"][0]["path"] == "audio/L%27%C3%A9t%C3%A9%20%231.wav"
-    assert "<title>A &lt;/script&gt; &amp; an &lt;opening&gt; · Setloom Booth</title>" in page.read_text()
+    assert (
+        "<title>A &lt;/script&gt; &amp; an &lt;opening&gt; · Setloom Booth</title>"
+        in page.read_text()
+    )
 
 
 @pytest.mark.parametrize("path", ["../outside.wav", "/absolute.wav", "audio/missing.wav"])

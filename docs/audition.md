@@ -103,12 +103,39 @@ Custom templates passed to `build_page(root, session, template=..., styles=..., 
 | `setVolume(value)` / `setPlaybackRate(rate)` | Set volume in `[0, 1]` (scaled by `option.gain`) or speed in `[0.5, 2.0]`. |
 | `now()`, `state()`, `subscribe(fn)`, `destroy()` | Query or observe transport state, or clean up listeners and animation frames. |
 
+## Local MP3 seeking
+
+The Booth automatically indexes MP3 mixes, solos and estimates. A browser
+can report the requested time after a VBR seek while decoding a different
+frame. Do not shift the MIDI, waveform or track offset to compensate.
+
+Keep the hidden `.setloom-seek/` folder with a local page. Each companion
+contains the original MP3 frames and an MP4 sample table. On compatible APFS
+volumes a copy-on-write clone shares the audio blocks. Other filesystems may
+need a full stream copy. The builder reuses unchanged companions. Direct-file
+players fall back to the original MP3 if a companion is missing or unsupported.
+HTTP playback and published assets continue to use the original paths.
+
+Older pages carry their own inline player. Upgrade multiple assembled pages
+in one command without running the song builders or rendering audio.
+
+```sh
+setloom audition refresh-seek tmp/my-song tmp/my-song/estimates tmp/another-song
+```
+
 ## Optional browser modules
+
+For a page that needs embedded MediaSource playback, use
+`PartSpec(indexed_mp3=True, ...)`, `"indexed_mp3": true` in `studio.json`, or
+`AudioOption(indexed_mp3=True, ...)`. This puts a Base64 copy of each selected
+MP3 in the HTML and skips its local companion. Browsers without MediaSource
+support for MPEG audio use the original paths.
 
 A custom listening page can include these optional classic scripts independently.
 Read them with `importlib.resources.files("setloom.audition").joinpath(name).read_text()`
-and put them before the caller in the `script` argument to `build_page`. The
-Booth does not load them automatically.
+and put them before the caller in the `script` argument to `build_page`. When
+an option requests indexing, the builder supplies `makePlayer` and the
+`mp3Indices` field of `SetloomAudition.read()` for the custom script to use.
 
 - [`indexed_mp3.js`](../src/setloom/audition/indexed_mp3.js) provides
   `makePlayer(media, session, indices)`. It extends the standard transport to

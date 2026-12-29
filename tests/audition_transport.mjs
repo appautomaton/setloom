@@ -37,7 +37,13 @@ function setup({ready = true, timeoutMs = 1000} = {}) {
       this.events.get(name).add(listener);
     }
     removeEventListener(name, listener) { this.events.get(name)?.delete(listener); }
-    emit(name) { for (const listener of [...(this.events.get(name) || [])]) listener(); }
+    emit(name) {
+      let stopped = false;
+      for (const listener of [...(this.events.get(name) || [])]) {
+        listener({stopImmediatePropagation() { stopped = true; }});
+        if (stopped) break;
+      }
+    }
     load() {}
     replaceWith() {}
     removeAttribute(name) { if (name === 'src') this.src = ''; }
@@ -67,6 +73,50 @@ function setup({ready = true, timeoutMs = 1000} = {}) {
   const transport = new context.SetloomAudition.Transport({options, default:'one'}, new Media(), {timeoutMs});
   return {transport, media, raf, pageEvents, context};
 }
+
+test('direct-file MP3 seeks use the sample table and keep the session URLs unchanged', async () => {
+  const {transport, media, context} = setup({ready:false});
+  transport.destroy();
+  context.location = {protocol:'file:'};
+  media[0].canPlayType = mime => mime === 'audio/mp4; codecs="mp4a.6B"' ? 'probably' : '';
+  const options = [
+    {id:'a', path:'mix.mp3', seekPath:'.setloom-seek/mix.m4a', duration:100},
+    {id:'b', path:'hit.mp3', seekPath:'.setloom-seek/hit.m4a', duration:10, offset:40, gain:.5},
+  ];
+  const player = new context.SetloomAudition.Transport({options, default:'a'}, media[0]);
+  assert.equal(media[0].src, options[0].seekPath);
+  assert.equal(options[0].path, 'mix.mp3');
+  media[0].metadata();
+  player.seek(42);
+  const pending = player.select('b');
+  assert.equal(media[1].src, options[1].seekPath);
+  media[1].emit('error');
+  assert.equal(media[1].src, 'hit.mp3');
+  media[1].metadata();
+  assert.equal(await pending, true);
+  assert.equal(media[1].currentTime, 2);
+  assert.equal(media[1].volume, .35);
+  assert.equal(media[1].playCalls, 0);
+  assert.equal(player.state().error, '');
+  media[1].emit('error');
+  assert.match(player.state().error, /could not open/);
+  player.destroy();
+});
+
+test('hosted and unsupported players use the original MP3', () => {
+  for (const [protocol, capability] of [['https:', 'probably'], ['file:', '']]) {
+    const {transport, media, context} = setup();
+    transport.destroy();
+    context.location = {protocol};
+    media[0].canPlayType = () => capability;
+    media[0].src = 'mix.mp3';
+    const options = [{id:'a', path:'mix.mp3', seekPath:'index.m4a', duration:100}];
+    const player = new context.SetloomAudition.Transport({options, default:'a'}, media[0]);
+    assert.equal(player.option.path, 'mix.mp3');
+    assert.equal(media[0].src, 'mix.mp3');
+    player.destroy();
+  }
+});
 
 test('initialization and paused switching never play; positions survive', async () => {
   const {transport, media} = setup();

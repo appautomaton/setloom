@@ -9,8 +9,10 @@
 // a waveform with white in it can be compared. Ours takes the colour of whatever is chosen on the pads.
 (() => {
   const $ = id => document.getElementById(id);
-  const {session, presentation: view = {}, exports = {}} = SetloomAudition.read();
-  const transport = new SetloomAudition.Transport(session, $('audition-audio'));
+  const {session, presentation: view = {}, exports = {}, mp3Indices} = SetloomAudition.read();
+  const transport = mp3Indices
+    ? makePlayer($('audition-audio'), session, mp3Indices)
+    : new SetloomAudition.Transport(session, $('audition-audio'));
   const clock = SetloomAudition.formatTime, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const duration = Math.max(0.001, view.duration_seconds || transport.state().bounds[1] || 1);
   const barLength = view.bpm ? 240 / view.bpm : 0, origin = view.grid_origin_seconds || 0;
