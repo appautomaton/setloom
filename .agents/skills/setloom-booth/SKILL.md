@@ -1,31 +1,41 @@
 ---
 name: setloom-booth
-description: Build a Setloom Booth, the local page on which we review a song of our own or compare a reconstruction with its reference. Use for A/B comparison, matching separated stems to the parts that rebuild them, solos, passage loops and short listening clips. For the public page of a finished song, use setloom-show.
+description: Build or check a local Setloom Booth for listening to a mix, comparing versions, matching stems to parts, soloing instruments or looping a passage. Use setloom-show for a finished song's public page.
 ---
 
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 # Setloom Booth
 
-The Booth is the page where we listen to a song and look for what is wrong with it. It is laid out like a DJ controller, with the waveform on top and a pad for every part below. When the song has passed here, we can publish it as a [Show](../setloom-show/SKILL.md).
+Use `build_studio_page` to write `index.html` in the song folder. It opens paused from disk. Each `EditionSpec` supplies a mix. Each `PartSpec` supplies a pad.
 
-`build_studio_page` writes the Booth as one `index.html` at the song's root. It opens from disk without a server or a network, and nothing plays until someone presses play.
+## Which mixes to share
 
-## One version or two
+Listen to the candidates first. Check the passage the listener named, the lead-in, the tail and a repeat in a different section. A track number gives us a place to start. When the feedback concerns the whole mix, check the other parts, their levels, stereo placement and effects in context. A change to one solo can leave the full mix sounding much the same.
 
-The Booth counts the `editions` we pass and sets itself up to match, so there is no mode to choose.
+For a reconstruction, match listening levels and share the reference and the strongest replay. Keep working trials private. If none addresses the feedback, keep working. Offer more versions when the listener asks to compare them or has a musical choice to make between distinct takes.
 
-| What we are reviewing | `editions` | What opens |
+| Review | `editions` in display order | Controls |
 | --- | --- | --- |
-| A song of our own | The current mix | One waveform and the pads |
-| A reconstruction | **Reference**, then **Replay** | The reference above and the replay below on one waveform. Keys A and B switch between them and keep our place in the song |
-| Several mixes of one song | Three or more | The first mix stays above, and the one we pick is drawn below |
+| Our song | Current mix | One waveform |
+| Reconstruction | Reference, replay | A above, B below. Press `A` to switch between them. |
+| Several mixes | Three or more | One row per mix. Press its letter to select it. |
 
-For a reconstruction, set `default_edition` to the replay, so that the page opens paused on it, and match the loudness of the two mixes. Leave earlier trials off the page. Then check the pair:
+Click a version button to switch at the current time. Click the large waveform to hear that version at the point you clicked. Drag it to scrub the current version. Paused playback stays paused.
+
+Set `default_edition` to the replay. To check the reference and replay paths, run
 
 ```sh
 setloom audition verify <song> --reconstruction <ref_rel> <replay_rel>
 ```
+
+For other layouts, run `setloom audition verify <song>`. Open the generated `file:///` page at desktop and narrow widths. Check that the buttons line up with the waveforms. Click away from the playhead, then switch versions by button or key. The first action should move the playhead and the second should keep the new time.
+
+## Clip time and song time
+
+When someone says “0:09”, start at nine seconds on the page they heard. For a reel of excerpts, use the cut list to find that instant in the full song. Keep the same cuts and playback gains across versions. Give each passage a short `section` label and use `name` or `focus` to identify any time taken from the original song.
+
+For a solo comparison, check what each side contains. A filtered excerpt can include nearby instruments and reverb. A dry solo can leave its reverb on a separate return. Check both full mixes before attributing that difference to the instrument.
 
 ## Say which stem became which parts
 
@@ -58,6 +68,8 @@ Separated stems are estimates even when they are clean, so say that in `footnote
 
 ## When the listener says a number
 
+Keep the listener's description separate from our diagnosis. If they name a pad and a time, check what plays there before naming the sound or its cause.
+
 Every pad has a number, and people will say "12 is too loud" instead of the name. Look it up on the page that they heard, before building it again:
 
 ```sh
@@ -69,11 +81,11 @@ The builder gives out the numbers and keeps them when it writes over the old `in
 ## What else goes on the page
 
 - **Parts** light their pads with their notes, so pass the `midi` of each one. A part without MIDI follows the level of its recording. Keep names short, because they have to fit on a pad.
-- **Passages** are the places we jump to. Give each one a `section` and a `focus`, one sentence that tells the listener what to listen for there.
+- **Passages** mark places to jump to. A short listening cue such as “Snare decay after the last hit” is enough for `focus`.
 - **Audio** goes in as VBR previews from `encode_preview`, `encode_preview_array`, `encode_mp3_preview` or `encode_aac_preview`. `encode_preview_array` takes the samples from memory, so no lossless file has to be written first. Leave lossless files and stem downloads off the page.
 - **Source stems** that are part of the study get a [page of their own](../../../docs/tooling.md#review-separated-parts), which we link with `estimates_href="estimates/index.html"`.
 
-The page chooses the colours and the arrangement of the pads itself, and it looks the same for every song, so that we only have to learn it once. When it needs to be better, change it in `src/setloom/audition/default.*`, where every song gets the improvement. A study that needs another layout altogether can bring its own `audition/index.html.in`.
+Keep audio paths, cues and routing in the song's builder. Fix shared layout and controls in `src/setloom/audition/default.*` and cover the behavior in `tests/audition_transport.mjs`. Each HTML page carries its own player, so rebuild the affected pages from the existing media after a UI change. A study that needs a different layout can supply `audition/index.html.in`.
 
 For a quick check in chat, [`setloom audition clip`](../../../docs/tooling.md#short-listening-clips) cuts one short clip, and we don't need a page.
 

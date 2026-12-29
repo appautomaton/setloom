@@ -13,6 +13,11 @@ Reference and a Replay make an A/B comparison, for a reconstruction. `GroupSpec`
 which stem of the original became which of our parts, and the two are then compared as
 a whole. The [Booth skill](../.agents/skills/setloom-booth/SKILL.md) has the rules.
 
+Click the large waveform to select a mix and seek to that point. Drag to scrub.
+For a comparison at the same instant, use the version buttons. With two mixes,
+`A` switches between the upper and lower halves. With three or more, each mix
+has a row and a letter key. Switching while paused keeps the player paused.
+
 `setloom.audition` compiles a directly openable `index.html` with inlined CSS, classic JavaScript and display projections while keeping compressed preview audio in relative child paths. Listening requires no server, Python runtime or network access.
 
 For a custom browser layout, [@appautomaton/setloom](../packages/setloom/README.md)

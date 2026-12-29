@@ -175,6 +175,7 @@ export interface WebGLStageOptions {
 }
 
 export interface KeyboardHooks {
+  onEdition?: ((index: number) => boolean) | null;
   onFlipAB?: (() => void) | null;
   onToggleLoop?: (() => void) | null;
   onFullMix?: (() => void) | null;

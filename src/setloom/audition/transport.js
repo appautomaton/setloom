@@ -1877,6 +1877,8 @@ globalThis.SetloomAudition = (() => {
       } else if (event.code === 'ArrowLeft') {
         event.preventDefault();
         transport.seek(transport.now() - 5);
+      } else if (/^[a-z]$/i.test(event.key) && hooks.onEdition?.(event.key.toUpperCase().charCodeAt(0) - 65)) {
+        event.preventDefault();
       } else if (event.key === 'a' || event.key === 'A') {
         if (hooks.onFlipAB) { event.preventDefault(); hooks.onFlipAB(); }
       } else if (event.key === 'l' || event.key === 'L') {

@@ -405,6 +405,9 @@ test('bindKeyboard keeps single-key shortcuts active when a button has focus', (
 // The page of the Booth on a document that is just large enough for it. `fire` sends an event to an element.
 function booth(presentation) {
   const {transport, media, context, raf, pageEvents} = setup();
+  const keyHandlers = [], baselines = new Set();
+  const register = context.addEventListener;
+  context.addEventListener = (type, fn) => type === 'keydown' ? keyHandlers.push(fn) : register(type, fn);
   const elements = new Map(), paint = new Proxy({}, {get: () => () => {}, set: () => true});
   const element = () => ({
     children: [], dataset: {}, style: {setProperty() {}}, clientWidth: 900, offsetWidth: 60, hidden: false, on: new Map(), inside: new Map(),
@@ -414,6 +417,11 @@ function booth(presentation) {
     getBoundingClientRect: () => ({left: 0, top: 0, width: 900, height: 90}), getContext: () => paint,
   });
   const byId = id => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
+  byId('tape').getContext = () => new Proxy(paint, {get: (ctx, name) => {
+    if (name === 'clearRect') return () => baselines.clear();
+    if (name === 'moveTo') return (_, y) => baselines.add(y);
+    return ctx[name];
+  }});
   context.document = {getElementById: byId, createElement: element, querySelectorAll: () => [], addEventListener() {}};
   context.ResizeObserver = class { observe() {} };
   context.getComputedStyle = () => ({columnGap: '8px', paddingLeft: '20px', paddingRight: '20px', fontSize: '16px'}); context.innerHeight = 800;
@@ -424,9 +432,102 @@ function booth(presentation) {
   vm.runInContext(fs.readFileSync(new URL('../src/setloom/audition/default.js', import.meta.url), 'utf8'), context);
   const settle = () => new Promise(resolve => setImmediate(resolve)), fire = (target, type, event = {}) => target.on.get(type)?.({type, button: 0, pointerId: 1, clientX: 450, clientY: 80, ...event});
   const click = async button => { button.onclick(); await settle(); };
-  return {transport, media, raf, pageEvents, byId, fire, click, settle, editions: byId('editions').children, banks: byId('pads').children};
+  const key = async letter => {
+    const event = {key: letter, code: 'Key' + letter.toUpperCase(), preventDefault() { this.defaultPrevented = true; }};
+    for (const fn of keyHandlers) fn(event);
+    await settle();
+    return event.defaultPrevented;
+  };
+  return {transport, media, raf, pageEvents, byId, fire, click, key, baselines, settle, editions: byId('editions').children, banks: byId('pads').children};
 }
 const lit = button => button['aria-pressed'] === 'true';
+
+test('three mix rows stay aligned through pointer, button and letter switches', async () => {
+  const ids = ['one', 'two', 'excerpt'];
+  const versions = ids.map(id => ({id, label: id, mixOption: id}));
+  const {transport, byId, fire, click, key, settle, editions, baselines} = booth({editions: versions});
+  transport.seek(43.125); // All three options cover this session time.
+  const tape = byId('tape');
+  const check = i => {
+    assert.deepEqual([...baselines], [15, 45, 75]);
+    assert.deepEqual(editions.map(lit), ids.map((_, j) => j === i));
+    assert.equal(transport.state().option, ids[i]);
+    assert.equal(transport.now(), 43.125);
+    assert.equal(transport.state().playing, false);
+  };
+  await click(editions[2]);
+  check(2);
+  for (const [i, clientY] of [[1, 33], [0, 15], [2, 75], [1, 55]]) {
+    fire(tape, 'pointerdown', {clientY});
+    fire(tape, 'pointerup', {clientY});
+    await settle();
+    check(i);
+  }
+  for (const [i, letter] of [[2, 'c'], [1, 'B'], [0, 'a']]) {
+    assert.ok(await key(letter));
+    check(i);
+  }
+  transport.destroy();
+});
+
+test('one or two editions keep a single baseline and A toggles a pair', async () => {
+  const one = booth({editions: [{id:'a', label:'One', mixOption:'one'}]});
+  assert.deepEqual([...one.baselines], [45]);
+  one.transport.destroy();
+  const pair = booth({});
+  assert.deepEqual([...pair.baselines], [45]);
+  await pair.key('a');
+  assert.equal(pair.transport.state().option, 'two');
+  await pair.key('a');
+  assert.equal(pair.transport.state().option, 'one');
+  pair.transport.destroy();
+});
+
+test('a tape click seeks at the displayed zoom, a drag scrubs without changing editions', async () => {
+  const {transport, byId, fire, settle, click, editions} = booth({});
+  const tape = byId('tape');
+  transport.seek(9);
+  const press = async (clientX, clientY) => {
+    fire(tape, 'pointerdown', {clientX, clientY});
+    fire(tape, 'pointerup', {clientX, clientY});
+    await settle();
+  };
+  await press(675, 80);
+  assert.equal(transport.now(), 11);
+  assert.equal(transport.state().option, 'two');
+  assert.equal(transport.state().wanted, false);
+  await click(editions[0]);
+  assert.equal(transport.now(), 11);
+  await click(byId('in'));
+  await press(225, 10);
+  assert.equal(transport.now(), 10);
+  await transport.play();
+  fire(tape, 'pointerdown', {clientX:675, clientY:80});
+  fire(tape, 'pointermove', {clientX:450, clientY:80});
+  fire(tape, 'pointerup', {clientX:450, clientY:80});
+  await settle();
+  assert.equal(transport.now(), 11);
+  assert.equal(transport.state().playing, true);
+  assert.equal(transport.state().option, 'one');
+  await press(675, 80);
+  assert.equal(transport.now(), 12);
+  assert.equal(transport.state().playing, true);
+  assert.equal(transport.state().option, 'two');
+  transport.destroy();
+});
+
+test('a tap seeks inside a single mix and never passes either end', async () => {
+  const {transport, byId, fire} = booth({editions:[{id:'a', label:'One', mixOption:'one'}]});
+  const tape = byId('tape');
+  for (const [start, clientX, end] of [[9, 675, 11], [1, 0, 0], [98, 900, 100]]) {
+    transport.seek(start);
+    fire(tape, 'pointerdown', {clientX, pointerType:'touch'});
+    fire(tape, 'pointerup', {clientX, pointerType:'touch'});
+    assert.equal(transport.now(), end);
+    assert.equal(transport.state().wanted, false);
+  }
+  transport.destroy();
+});
 
 test('the Booth switches versions in place while playing and brings the full mix back after a solo', async () => {
   const {transport, media, raf, byId, click, editions: [reference, replay], banks} = booth({

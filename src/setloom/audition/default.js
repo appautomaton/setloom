@@ -49,9 +49,15 @@
   const make = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); if (kids.length) n.append(...kids); return n; };
   SetloomAudition.bindDownloads(exports);
 
-  // With more than two versions the first stays above and the others take turns below.
-  let second = editions[1] || null;
-  const pair = editions.length > 1, sides = () => pair ? [[editions[0], -1], [second, 1]] : [[editions[0], 0]];
+  // Two editions share a baseline. With three or more, each button owns
+  // a full waveform row that never moves when another edition is selected.
+  const pair = editions.length > 1, stacked = editions.length > 2;
+  const lanes = editions.map((e, i) => ({
+    e, center: stacked ? (i + .5) / editions.length : .5,
+    ways: editions.length === 2 ? [i ? 1 : -1] : [-1, 1],
+  }));
+  const laneCount = stacked ? editions.length : 1;
+  let alternate = editions[1] || null;
   // What is heard: one version, and in it the mix, a group or a part. `find` says which recording that is. For a part
   // without one of its own it is the stem of its group, and `wider` says so.
   let focus = null, version = editions.find(e => e.mixOption === transport.state().option) || editions[0];
@@ -63,7 +69,7 @@
   if (view.estimatesHref) $('links').append(make('a', {href: href(view.estimatesHref), textContent: view.estimatesLabel || 'Separated stems', target: '_blank', rel: 'noopener'}));
   for (const file of view.downloads || []) $('links').append(make('a', {href: file.path ? href(file.path) : file.href, download: '', textContent: file.label}));
   $('footnote').textContent = view.footnote || '';
-  $('keys').textContent = ['Space plays.', pair && 'A switches the version.', 'L loops.', passages.length && '↑ and ↓ go from passage to passage.', 'Z zooms.', 'R slows down.', parts.length && 'Esc brings the full mix back.', 'Drag the waveform to move, and scroll on it to zoom.', parts.length && 'Point at the pads to read their names.', pair && 'A white bar is the original of the pads below it.'].filter(Boolean).join(' ');
+  $('keys').textContent = ['Space plays.', stacked ? 'Press a version letter to hear that row.' : pair && 'A switches the version.', 'L loops.', passages.length && '↑ and ↓ go from passage to passage.', 'Z zooms.', 'R slows down.', parts.length && 'Esc brings the full mix back.', 'Click a waveform to seek in that version. Drag to scrub or scroll to zoom.', parts.length && 'Point at the pads to read their names.', pair && parts.length && 'A white bar is the original of the pads below it.'].filter(Boolean).join(' ');
 
   // ---- The recordings, as levels from 0 to 255
   const unpack = text => { const raw = atob(text), out = new Uint8Array(raw.length); for (let k = 0; k < raw.length; k++) out[k] = raw.charCodeAt(k); return out; };
@@ -90,7 +96,7 @@
   const usual = ({data, step}, band, a, b) => { let sum = 0, n = 0; for (let k = Math.max(0, Math.floor(a)), end = Math.min(data.length / step, Math.max(k + 1, Math.ceil(b))); k < end; k++, n++) sum += data[step * k + band]; return n ? sum / n / 255 : 0; };
 
   // ---- Drawing
-  let sizes = new Map(), span = 8;
+  let sizes = new Map(), span = 8, tapeCenter = 0;
   const fit = canvas => { const {width, height} = canvas.getBoundingClientRect(), dpr = globalThis.devicePixelRatio || 1; canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); const ctx = canvas.getContext('2d'); ctx.scale(canvas.width / (width || 1), canvas.height / (height || 1)); return {ctx, width, height}; };
   // Two shades, for the body of a sound and for the bright sounds in it. A mix is white and so is everything from the
   // original, and what we play has the colour of its part.
@@ -105,37 +111,43 @@
   function outline(ctx, height, way, middle, from, to, by, x, least = .75) { ctx.beginPath(); ctx.moveTo(x(from), middle); let k = from; for (; k < to; k += by) ctx.lineTo(x(k + by / 2), middle + way * Math.max(least, height(k, k + by))); ctx.lineTo(x(k), middle); ctx.fill(); }
 
   function run(t) {
-    const {ctx, width, height} = sizes.get($('tape')), from = t - span / 2, scale = width / span, middle = height / 2, room = middle - 14, x = s => (s - from) * scale, {loop} = transport.state(), solo = focus;
+    tapeCenter = t;
+    const {ctx, width, height} = sizes.get($('tape')), from = t - span / 2, scale = width / span, room = Math.max(1, height / (2 * laneCount) - (stacked ? 6 : 14)), x = s => (s - from) * scale, {loop} = transport.state(), solo = focus;
     ctx.clearRect(0, 0, width, height);
     if (loop) { ctx.fillStyle = 'rgb(255 255 255 / .07)'; ctx.fillRect(x(loop.start), 0, (loop.end - loop.start) * scale, height); }
     if (barLength && barLength * scale > 16) { ctx.fillStyle = 'rgb(255 255 255 / .06)'; for (let k = Math.ceil((Math.max(0, from) - origin) / barLength); origin + k * barLength < Math.min(duration, from + span); k++) ctx.fillRect(Math.round(x(origin + k * barLength)), 0, 1, height); }
-    for (const [e, side] of sides()) {
+    for (const {e, center, ways} of lanes) {
+      const middle = center * height;
       const layers = [[mixes.get(e.id), solo ? 'shadow' : e === version ? 'heard' : 'rest']], own = solo && recording(solo, e);
       if (own) layers.push([own, e === version ? 'heard' : 'rest']);
       for (const [sound, light] of layers) {
         const {rate, data, step} = sound, by = Math.max(1, Math.ceil(1.5 * rate / scale)), first = Math.floor(Math.max(0, from) * rate / by) * by, last = Math.min(data.length / step, (from + span) * rate + by), at = k => x(k / rate), [body, bright] = inks(step === 1 ? solo : null, light, e);
-        for (const way of side ? [side] : [-1, 1]) {
+        for (const way of ways) {
           ctx.fillStyle = body; outline(ctx, (a, b) => room * (step === 1 ? loudest(sound, 0, a, b) ** .9 : Math.max(loudest(sound, 0, a, b), .8 * loudest(sound, 1, a, b) ** 1.2)), way, middle, first, last, by, at);
           if (step === 3 && light !== 'shadow') { ctx.fillStyle = bright; outline(ctx, (a, b) => room * .42 * loudest(sound, 2, a, b) ** 1.8, way, middle, first, last, by, at); }
         }
       }
     }
-    // Where the score places the notes of the part, to hold against the attacks of both recordings.
-    if (solo?.notes?.length) { ctx.fillStyle = 'rgb(255 255 255 / .85)'; let free = -9; for (let i = after(solo, from); i < solo.notes.length && solo.notes[i][0] < from + span; i++) { const at = x(solo.notes[i][0]); if (at - free < 5) continue; free = at; ctx.fillRect(at - .75, middle - 5, 1.5, 10); } }
-    ctx.fillStyle = 'rgb(255 255 255 / .16)'; ctx.fillRect(0, middle - .5, width, 1);
+    // A note marker sits on each baseline, at the same session time.
+    for (let row = 0; row < laneCount; row++) {
+      const middle = (row + .5) * height / laneCount;
+      if (solo?.notes?.length) { ctx.fillStyle = 'rgb(255 255 255 / .85)'; let free = -9; for (let i = after(solo, from); i < solo.notes.length && solo.notes[i][0] < from + span; i++) { const at = x(solo.notes[i][0]); if (at - free < 5) continue; free = at; ctx.fillRect(at - .75, middle - 5, 1.5, 10); } }
+      ctx.fillStyle = 'rgb(255 255 255 / .16)'; ctx.fillRect(0, middle - .5, width, 1);
+    }
     ctx.fillStyle = 'rgb(255 255 255 / .7)'; for (const p of passages) if (p.start > from && p.start < from + span) ctx.fillRect(x(p.start) - .75, 0, 1.5, 10);
   }
   const after = (part, t) => { let a = 0, b = part.notes.length; while (a < b) { const m = (a + b) >> 1; if (part.notes[m][0] < t) a = m + 1; else b = m; } return a; };
 
   // The whole song, by how loud each stretch is on average, which reads calmer than its peaks.
   function whole() {
-    const {ctx, width, height} = sizes.get($('wave')), middle = height / 2, solo = focus;
+    const {ctx, width, height} = sizes.get($('wave')), room = Math.max(1, height / (2 * laneCount) - 1), solo = focus;
     ctx.clearRect(0, 0, width, height);
-    for (const [e, side] of sides()) {
+    for (const {e, center, ways} of lanes) {
+      const middle = center * height;
       const own = solo && recording(solo, e), layers = [[mixes.get(e.id), solo ? 'shadow' : e === version ? 'heard' : 'rest'], ...(own ? [[own, e === version ? 'heard' : 'rest']] : [])];
-      for (const [sound, light] of layers) for (const way of side ? [side] : [-1, 1]) {
+      for (const [sound, light] of layers) for (const way of ways) {
         const share = duration * sound.rate / width; ctx.fillStyle = inks(sound.step === 1 ? solo : null, light, e)[0];
-        outline(ctx, (a, b) => (middle - 1) * Math.min(1, sound.step === 1 ? 1.5 * usual(sound, 0, a * share, b * share) : Math.max(1.15 * usual(sound, 0, (a - 2) * share, (b + 2) * share), 1.1 * usual(sound, 1, (a - 2) * share, (b + 2) * share))), way, middle, 0, width, 2, px => px);
+        outline(ctx, (a, b) => room * Math.min(1, sound.step === 1 ? 1.5 * usual(sound, 0, a * share, b * share) : Math.max(1.15 * usual(sound, 0, (a - 2) * share, (b + 2) * share), 1.1 * usual(sound, 1, (a - 2) * share, (b + 2) * share))), way, middle, 0, width, 2, px => px);
       }
     }
     const {loop} = transport.state(); if (loop) { ctx.fillStyle = 'rgb(255 255 255 / .22)'; ctx.fillRect(loop.start / duration * width, 0, Math.max(2, (loop.end - loop.start) / duration * width), height); }
@@ -148,12 +160,13 @@
     const {ctx, width, height} = sizes.get(field); ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = 'rgb(255 255 255 / .05)'; for (const m of marks) if (m.start) ctx.fillRect(Math.round(m.start / duration * width), 0, 1, height);
     for (const {unit, y, tall} of rows) {
-      const middle = y + tall / 2, room = tall / 2 - 3, both = pair && shape(unit, editions[0]) && shape(unit, second);
-      ctx.fillStyle = 'rgb(255 255 255 / .07)'; ctx.fillRect(0, middle - .5, width, 1);
-      for (const [e, side] of sides()) {
-        const sound = shape(unit, e); if (!sound) continue;
-        const share = duration * sound.rate / width, related = !focus || focus === unit || focus.parent === unit || unit.parent === focus; ctx.fillStyle = inks(unit, !related ? 'quiet' : both && e !== version ? 'rest' : 'heard', e)[0];
-        for (const way of both ? [side] : [-1, 1]) outline(ctx, (a, b) => { const v = usual(sound, 0, (a - 1) * share, (b + 1) * share); return v < .012 ? 0 : Math.max(1, room * Math.min(1, 1.35 * v ** .8)); }, way, middle, 0, width, 2, px => px, 0);
+      const visible = lanes.filter(({e}) => shape(unit, e)), multiple = visible.length > 1;
+      const room = stacked && multiple ? Math.max(1, tall / (2 * laneCount) - 1) : tall / 2 - 3;
+      for (const {e, center, ways} of visible) {
+        const sound = shape(unit, e), middle = y + tall * (multiple ? center : .5);
+        ctx.fillStyle = 'rgb(255 255 255 / .07)'; ctx.fillRect(0, middle - .5, width, 1);
+        const share = duration * sound.rate / width, related = !focus || focus === unit || focus.parent === unit || unit.parent === focus; ctx.fillStyle = inks(unit, !related ? 'quiet' : multiple && e !== version ? 'rest' : 'heard', e)[0];
+        for (const way of multiple ? ways : [-1, 1]) outline(ctx, (a, b) => { const v = usual(sound, 0, (a - 1) * share, (b + 1) * share); return v < .012 ? 0 : Math.max(1, room * Math.min(1, 1.35 * v ** .8)); }, way, middle, 0, width, 2, px => px, 0);
       }
     }
   }
@@ -194,11 +207,11 @@
   }
   // Runs only when something other than the time has changed.
   function tell(state, passage) {
-    if (pair && version !== editions[0]) second = version;
+    if (pair && version !== editions[0]) alternate = version;
     $('play').setAttribute('aria-label', state.wanted ? 'Pause' : 'Play'); $('play-shape').setAttribute('d', state.wanted ? 'M6 5H10V19H6ZM14 5H18V19H14Z' : 'M7 4.5L19.5 12L7 19.5Z');
     $('now-number').textContent = focus?.number || ''; $('now-name').textContent = focus?.name || passage?.name || view.question || ''; $('now-text').textContent = focus ? focus.role || '' : passage?.focus || (passage ? '' : view.subtitle || ''); $('now-text').title = $('now-text').textContent;
     $('all').hidden = !focus;
-    // Beside its half every version says what is drawn there, unless it is simply the same thing.
+    // Each button describes the recording beside it.
     for (const [i, button] of [...$('editions').children].entries()) {
       const e = editions[i], found = find(e, focus); button.setAttribute('aria-pressed', String(e === version)); button.disabled = !found;
       button.lastChild.textContent = !focus || found && !found.wider ? e.label : found ? `Whole ${found.unit.name} stem` : 'Not here';
@@ -232,22 +245,54 @@
   const full = () => { if (!focus) return; const back = came || version; came = null; hear(back, null); };
   // What is pressed is what is heard: a white key plays the original, and a coloured one plays ours.
   const take = (pressed, e) => { const unit = single(pressed); if (focus === unit && version === e) return full(); if (e !== version) came ??= version; hear(e, unit); };
-  const pick = unit => { const e = second && has(second, unit) ? second : editions.find(e => has(e, unit)); if (e) take(unit, e); };
+  const pick = unit => { const e = alternate && has(alternate, unit) ? alternate : editions.find(e => has(e, unit)); if (e) take(unit, e); };
   const choose = e => { if (e !== version && find(e, focus)) { came = null; hear(e, focus); } };
   const flip = () => { const i = editions.indexOf(version), other = [...editions.slice(i + 1), ...editions.slice(0, i)].find(e => find(e, focus)); if (other) choose(other); };
   $('play').onclick = () => attempt(() => transport.toggle()); $('prev').onclick = () => move(-1); $('next').onclick = () => move(1); $('prev').hidden = $('next').hidden = !passages.length;
   $('loop').onclick = loop; $('shorter').onclick = () => stretch(.5); $('longer').onclick = () => stretch(2); $('shorter').hidden = $('longer').hidden = !barLength; $('looper').hidden = !barLength && !passages.length;
   $('speed').onclick = speed; $('in').onclick = () => zoom(span / 2); $('out').onclick = () => zoom(span * 2); $('all').onclick = full;
-  SetloomAudition.bindKeyboard(transport, globalThis, {onFlipAB: flip, onToggleLoop: loop, onFullMix: full, onEscape: full, onZoom: () => zoom(span <= 4 ? 32 : span / 2), onRate: speed});
+  SetloomAudition.bindKeyboard(transport, globalThis, {onFlipAB: flip, onEdition: stacked ? index => { if (!editions[index]) return false; choose(editions[index]); return true; } : null, onToggleLoop: loop, onFullMix: full, onEscape: full, onZoom: () => zoom(span <= 4 ? 32 : span / 2), onRate: speed});
   globalThis.addEventListener?.('keydown', event => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown' || event.metaKey || event.ctrlKey || event.altKey || !passages.length) return; event.preventDefault(); move(event.key === 'ArrowUp' ? -1 : 1); });
   // After a click the keys belong to the page again, so that Space plays instead of pressing the same button once more.
   document.addEventListener('pointerup', () => setTimeout(() => { if (document.activeElement !== $('wave')) document.activeElement?.blur?.(); }));
 
-  // A hand on the waveform holds the song, moves it and lets it run on. A press without a move picks the version it lands on.
-  let hand = null, running = false, far = 0;
-  const release = event => { if (!hand) return; hand = null; if (running) attempt(() => transport.play()); if (event.type === 'pointerup' && far < 4 && pair) { const box = $('tape').getBoundingClientRect(); choose(event.clientY > box.top + box.height / 2 ? second : editions[0]); } };
-  $('tape').addEventListener('pointerdown', event => { if (event.button) return; $('tape').setPointerCapture(event.pointerId); hand = event; far = 0; running = false; });
-  $('tape').addEventListener('pointermove', event => { if (!hand) return; far += Math.abs(event.clientX - hand.clientX); if (far >= 4) { if (transport.state().wanted) { running = true; transport.pause(); } transport.seek(transport.now() + (hand.clientX - event.clientX) / $('tape').clientWidth * span); } hand = event; });
+  // Use the frame under the pointer when the press began. Playback may
+  // advance before release, and switching editions can redraw the tape.
+  let hand = null;
+  $('tape').addEventListener('pointerdown', event => {
+    if (event.button || hand) return;
+    const box = $('tape').getBoundingClientRect();
+    const row = Math.floor((event.clientY - box.top) * editions.length / box.height);
+    const secondsPerPixel = span / box.width;
+    $('tape').setPointerCapture(event.pointerId);
+    hand = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, center: tapeCenter, secondsPerPixel,
+      edition: editions[clamp(row, 0, editions.length - 1)],
+      time: tapeCenter + (event.clientX - box.left - box.width / 2) * secondsPerPixel,
+    };
+  });
+  $('tape').addEventListener('pointermove', event => {
+    if (!hand || event.pointerId !== hand.id) return;
+    const delta = hand.x - event.clientX;
+    if (!hand.dragging) {
+      if (Math.abs(delta) < 4) return;
+      hand.dragging = true;
+      hand.resume = transport.state().wanted;
+      if (hand.resume) transport.pause();
+    }
+    transport.seek(hand.center + delta * hand.secondsPerPixel);
+  });
+  const release = event => {
+    if (!hand || event.pointerId !== hand.id) return;
+    const press = hand;
+    hand = null;
+    if (press.dragging) {
+      if (press.resume) attempt(() => transport.play());
+    } else if (event.type === 'pointerup' && Math.abs(event.clientY - press.y) < 8) {
+      choose(press.edition);
+      transport.seek(press.time);
+    }
+  };
   $('tape').addEventListener('pointerup', release); $('tape').addEventListener('pointercancel', release);
   $('tape').addEventListener('wheel', event => {
     if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) { event.preventDefault(); transport.seek(transport.now() + (event.deltaX || event.deltaY) / $('tape').clientWidth * span); }
@@ -264,11 +309,25 @@
   // ---- The versions, the passages and the parts
   if (pair) for (const e of editions) { const b = make('button', {type: 'button', title: e.note || '', onclick: () => choose(e)}, make('b', {textContent: String.fromCharCode(65 + editions.indexOf(e))}), make('span')); b.dataset.edition = e.id; $('editions').append(b); }
   $('booth').classList.toggle('single', !pair);
+  $('booth').classList.toggle('stacked', stacked);
+  $('booth').style.setProperty('--versions', editions.length);
   const sectionOf = p => p.section || p.name, marks = passages.reduce((list, p) => { const name = sectionOf(p); if (list.at(-1)?.name === name) list.at(-1).end = p.end; else list.push({name, start: p.start, end: p.end}); return list; }, []);
   let named = [];
   function label() {
     const width = $('map').clientWidth; let free = -Infinity; named = []; $('labels').replaceChildren();
-    for (const mark of marks) { const left = mark.start / duration * width; if (left < free) continue; const button = make('button', {type: 'button', textContent: mark.name, onclick: () => cue(mark)}); button.style.left = `${left}px`; $('labels').append(button); if (left + button.offsetWidth > width) { button.remove(); continue; } free = left + button.offsetWidth + 12; named.push({mark, button}); }
+    for (const [i, mark] of marks.entries()) {
+      const left = mark.start / duration * width;
+      if (left < free) continue;
+      const next = marks[i + 1], right = next ? next.start / duration * width - 8 : width;
+      const button = make('button', {type: 'button', textContent: mark.name, title: mark.name, onclick: () => cue(mark)});
+      button.style.left = `${left}px`;
+      // Keep the next cue reachable when a long title would cover its start.
+      if (right - left >= 42) button.style.maxWidth = `${right - left}px`;
+      $('labels').append(button);
+      if (left + button.offsetWidth > width + .5) { button.remove(); continue; }
+      free = left + button.offsetWidth + 7;
+      named.push({mark, button});
+    }
   }
   const heads = [...document.querySelectorAll('.head')];
   const names = $('tracks').querySelector('.names'), field = $('tracks').querySelector('canvas'), rows = [], keys = [];

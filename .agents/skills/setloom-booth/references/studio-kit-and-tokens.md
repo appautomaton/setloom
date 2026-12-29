@@ -16,8 +16,10 @@
    The page draws all versions of the mix at one scale (`presentation["bands"]`), and every
    part and group at a scale of its own that its versions share (`partLevels`). A louder
    version therefore also looks larger. The original is white, and our parts have a colour
-   each. Keys: `Space` plays, `A` switches the version, `↑` and `↓` go from passage to
-   passage, `L` loops, `Z` zooms, `R` slows down, and `Esc` brings the full mix back. MIDI and JSON exports up to 64 KB are embedded, and lossless
+   each. `Space` plays. For a pair, `A` switches versions. With three or more mixes,
+   press the letter beside a waveform to select it. Clicking the waveform also
+   seeks to that point. `↑` and `↓` go from passage to passage, `L` loops, `Z` zooms,
+   `R` slows down, and `Esc` brings the full mix back. MIDI and JSON exports up to 64 KB are embedded, and lossless
    downloads are left out.
    `preset`, `tokens`, `artwork`, `visual_shader`, `visual_fps`, `default_waveform_mode` and
    the `color` of parts and editions are still accepted for older songs and for custom
