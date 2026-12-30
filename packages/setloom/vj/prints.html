@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>loading</title>
+<style>html,body{margin:0;background:#111;color:#c9c9c9;font:14px/1.6 "Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif} iframe{border:0;width:960px;height:540px;display:block} pre{margin:16px;font:13px/1.5 ui-monospace,Menlo,monospace}</style>
+<div></div><pre></pre>
+<script src="room.js"></script><script>document.write(`<script src="${VJ.room}catalog.js"><\/script><script src="prints.js"><\/script>`); if (VJ.room) document.write(`<script>globalThis.STANDARD = VJ_PRINTS<\/script><script src="${VJ.room}prints.js"><\/script>`);</script>
+<script>
+// Did a change of the library change a picture? Draws every piece and every creation, or ?pieces=tokyo,altum-tokyo, at eight seconds of its own and compares them with prints.js. With &room= also the creations of that room. `node vj.mjs prints <file>` stores what is in REPORT
+// as the new standard, after somebody has looked at what is different.
+(async () => {
+  const ask = new URLSearchParams(location.search), list = [...VJ_CATALOG.pieces, ...VJ_CATALOG.creations.filter(c => !VJ_CATALOG.pieces.some(p => p.creation === c.id))].filter(p => !ask.has('pieces') || ask.get('pieces').split(',').includes(p.id)), stage = /^(?:\.\.\/)*(?:[\w.-]+\/)*stage\.html$/.exec(ask.get('stage') ?? '')?.[0] ?? 'stage.html', box = document.querySelector('div'), out = document.querySelector('pre'), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  globalThis.REPORT = []; globalThis.CHANGED = [];
+  for (const p of list) {
+    const at = Array.from({length: 8}, (_, i) => +((i + .5) / 8 * p.loop).toFixed(2)), frame = document.createElement('iframe'); frame.src = `${stage}?${p.scene ? 'creation' : 'piece'}=${p.id}&still${p.own ? `&room=${encodeURIComponent(VJ.room)}` : ''}`; document.title = `working · ${p.id}`;
+    const result = await new Promise(done => { const hear = ({data, source}) => { if (source !== frame.contentWindow) return; if (data.vj === 'ready') source.postMessage({vj: 'prints', at}, '*'); if (data.vj === 'prints' || data.vj === 'failed') { removeEventListener('message', hear); done(data); } }; addEventListener('message', hear); box.replaceChildren(frame); });
+    REPORT.push({...result, piece: p.id}); if (result.vj === 'failed') { CHANGED.push(p.id); out.textContent += `${p.id.padEnd(16)} ${result.message}\n`; continue; }
+    const was = (VJ_PRINTS[p.id] ?? globalThis.STANDARD?.[p.id])?.list; if (!was) { CHANGED.push(p.id); out.textContent += `${p.id.padEnd(16)} has no standard yet\n`; continue; }
+    // How far apart: the mean over the picture, and the largest single field, in steps of 255.
+    const far = result.list.map((n, i) => { if (n.exact === was[i]?.exact) return null; const a = bytes(n.small), b = bytes(was[i]?.small ?? ''); let sum = 0, most = 0; a.forEach((v, k) => { const d = Math.abs(v - (b[k] ?? 0)); sum += d; most = Math.max(most, d); }); return {t: n.t, mean: +(sum / a.length).toFixed(2), most}; }).filter(Boolean), moved = far.filter(f => f.most > 2);
+    if (moved.length) CHANGED.push(p.id); out.textContent += `${p.id.padEnd(16)} ${!far.length ? 'the same, pixel for pixel' : !moved.length ? 'the same to the eye' : 'CHANGED at ' + moved.map(f => `${f.t} s (mean ${f.mean}, most ${f.most})`).join(', ')}\n`;
+  }
+  box.replaceChildren(); document.title = `ready · ${CHANGED.length} changed`;
+})();
+</script></html>

@@ -48,6 +48,22 @@ MuScriptor
   (originally Julius, Copyright (c) 2020 Alexandre Defossez, MIT), and
   MT3_FULL_PLUS event decoder (adapted by MuScriptor from YourMT3+, Apache-2.0).
 
+three.js
+  Copyright (c) 2010-2026 three.js authors
+  Licensed under the MIT License: https://opensource.org/license/mit
+  Full license text: packages/setloom/vj/lib/three.LICENSE
+  Source: https://github.com/mrdoob/three.js
+
+  packages/setloom/vj/lib/three.js is release 0.188.0 with some of its
+  add-ons, bundled into one script by build-three.mjs.
+
+Typefaces on the signs of Tokyo
+  Licensed under the SIL Open Font License 1.1: https://openfontlicense.org
+  Copyright holders: packages/setloom/vj/scenes/tokyo/signs/fonts/LICENCES.txt
+
+  packages/setloom/vj/scenes/tokyo/signs/sheet.js is a picture of lettering set
+  in them. The font files are not distributed here.
+
 Machine-local runtime asset sources (binaries are not distributed here)
 
 MuScriptor large checkpoint

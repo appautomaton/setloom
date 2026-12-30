@@ -7,8 +7,7 @@ first second to the last. The package has two halves that share one clock:
 
 - **A player** for a mix and its stems. Switch to a solo, layer a few stems, loop a passage, and stay at the same moment
   in the song.
-- **Pictures** that move with the song's own notes. A piano presses the keys the song plays, a tree grows a branch when
-  a part comes in, and every note leaves a ring on a wet street. Every figure works in every look and every palette.
+- **Pictures** that move with the song's own notes. There are two kinds, [described below](#two-kinds-of-pictures).
 
 Nothing starts by itself, nothing is loaded from elsewhere, and there are no runtime dependencies. You need Node 20 or
 later to build a page and a browser to open it.
@@ -17,15 +16,26 @@ later to build a page and a browser to open it.
 
 | You want to | Start here |
 | --- | --- |
-| Get a page for a song, with a picture | [One command](#make-a-page-for-a-song) |
-| See which pictures there are | `npx @appautomaton/setloom catalog` |
-| Direct the picture: scenes, looks, colours, timing | The `song.js` that the command writes, and the [visuals guide](guides/visuals.md) |
-| Put the picture into a page of your own | [In your own page](#in-your-own-page) |
+| Give a song a picture with real light and real shapes | The [VJ library](vj/README.md), in the repository |
+| Get a page for a song in one command, from npm | [`page`](#make-a-page-for-a-song) |
+| Direct a drawing: scenes, looks, colours, timing | `npx @appautomaton/setloom catalog`, the `song.js` that `page` writes, and the [visuals guide](guides/visuals.md) |
+| Put a drawing into a page of your own | [In your own page](#in-your-own-page) |
 | Put the player into a page of your own, with stems, loops or your own layout | [Player guide](guides/player.md) |
 | Draw a new figure, backdrop, look or palette | [Add a piece of your own](guides/visuals.md#add-a-piece-of-your-own) |
 | Look up a name or a type | `dist/types/*.d.ts`. The modules in `dist/esm/` are readable and commented. |
 
 `npx @appautomaton/setloom` lists the commands. They work without installing anything.
+
+## Two kinds of pictures
+
+![Twelve pieces of the VJ library: machines, a desk, a plum tree, a willow, a snow crystal, cut glass, sweets, gems, cut paper, a grand piano, a valley and a street in Tokyo](../../docs/images/vj-library.webp)
+
+- **[The VJ library](vj/README.md)** is what we recommend. It has seventeen pieces with light, depth and materials that look real, and a street in Tokyo that a song can build, light and black out. It makes
+  Shows with `show` and MP4 films with `record`. It is in the repository and not yet in the npm package.
+- **The drawings** in `src/visuals/` came first. They are flat figures in many looks and palettes, such as a piano, a tree or a whale, and `page` puts one behind a song in a single command. The npm package
+  has these. The published pages of our first songs use them.
+
+Both make the same page around the picture, with the same player.
 
 ## Make a page for a song
 
@@ -135,6 +145,7 @@ On a public site you can load a fixed version instead of copying it:
 | Path | What it is |
 | --- | --- |
 | `bin/` | The commands. |
+| `vj/` | The VJ library. Only in the repository. |
 | `guides/visuals.md`, `guides/player.md` | Everything about each half. |
 | `examples/visuals/live.html` | Any picture, moving, with a menu for each choice. Opens from disk. |
 | `examples/visuals/sheet.html` | Stills of many combinations side by side. |
@@ -159,11 +170,12 @@ repository root:
 
 ```sh
 node packages/setloom/scripts/build.mjs
-node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs
+node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs packages/setloom/tests/vj.test.mjs
 node packages/setloom/scripts/build.mjs --check
 ```
 
 In an unpacked npm archive, `node scripts/build.mjs --from-package --check` checks the outputs.
 
 Code is licensed under **AGPL-3.0-only**. The pages made by the command link to its source. See `LICENSE` and `NOTICE`.
-Documentation is **CC BY-SA 4.0**. The package holds no recordings and no fonts.
+Documentation is **CC BY-SA 4.0**. The package holds no recordings and no fonts. The VJ library carries three.js under the MIT
+license, and a picture of signs set in open fonts, see [LICENSES/NOTICE](../../LICENSES/NOTICE).

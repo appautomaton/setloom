@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="only light">
+<title>Review room</title>
+<link rel="stylesheet" href="review.css">
+<body>
+<main>
+  <section id="one" aria-label="One piece" hidden></section>
+  <section id="all" aria-label="All pieces" hidden></section>
+</main>
+<p id="said" role="status"></p>
+<script src="../room.js"></script>
+<script>document.write(`<script src="../${VJ.room}catalog.js"><\/script>`);</script>
+<script src="review.js"></script>
+</html>

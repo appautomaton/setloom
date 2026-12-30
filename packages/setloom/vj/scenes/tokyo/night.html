@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>loading</title><style>body{margin:0;background:#000}canvas{display:block;width:100%;height:auto}</style>
+<canvas id="c"></canvas>
+<script src="../../lib/three.js"></script><script src="../../parts/curve.js"></script><script src="signs/sheet.js"></script>
+<script src="kit.js"></script><script src="glow.js"></script><script src="stuff.js"></script><script src="facade.js"></script><script src="house.js"></script>
+<script src="fittings.js"></script><script src="roof.js"></script><script src="signs.js"></script><script src="neon.js"></script><script src="rail.js"></script><script src="street.js"></script>
+<script src="cars.js"></script><script src="works.js"></script><script src="traffic.js"></script><script src="walkers.js"></script><script src="rooms.js"></script><script src="far.js"></script><script src="frontage.js"></script><script src="city.js"></script>
+<script src="hours.js"></script><script src="story.js"></script><script src="layout.js"></script><script src="scene.js"></script>
+<script>
+// The street at night without a song: every house stands, and four states say which lamps are on. For looking at the light, and for measuring what it costs.
+// Addresses: ?state=A to G, &t=12 the second (rain and people in the bar move with it), &w=1280&h=720 the size, &style=underground the second style, &light=blue another hour with the same lamps, &shuts=10 the second
+// in which the shops close.
+const ask = new URLSearchParams(location.search), W = +(ask.get('w') ?? 1920), H = +(ask.get('h') ?? 1080), LENS = 156 / 42.5, canvas = document.querySelector('#c');
+const fail = e => { document.title = 'failed ' + (e?.message ?? e); console.error(e); };
+addEventListener('error', e => fail(e.message)); addEventListener('unhandledrejection', e => fail(e.reason));
+
+// The cameras of story.js at bar 0 and bar 48, and the last one.
+const FIRST = {eye: [-9.4, 3.3, 3 + 8.1 * LENS], at: [-11.4, 3.9, 3], tall: 8.1}, MIDDLE = {eye: [7, 12.2, -6 + 21.8 * LENS], at: [3.6, 10.1, -6], tall: 21.8}, LAST = Tokyo.scene.VIEW;
+// Three places where somebody stands: in the street that climbs, on the avenue before the shops, and before the bridge with the street behind it.
+const UPHILL = {eye: [9.5, 2.2, -28], at: [11, 5.5, -70], tall: 20}, AVENUE = {eye: [-4, 2.05, 21.9], at: [-2.3, 2.4, -.6], tall: 6.6}, GATE = {eye: [11.2, 1.9, 20], at: [11.5, 3.1, -60], tall: 33.6};
+// share: how many of the lamps are on. The first lamp always is.
+const STATES = {A: {view: FIRST, share: 0, wet: .12, rain: 0}, B: {view: MIDDLE, share: 1 / 3, wet: .12, rain: 0}, C: {view: LAST, share: 1, wet: 1, rain: .4}, D: {view: LAST, share: 0, wet: 1, rain: 0},
+  E: {view: UPHILL, share: 1, wet: 1, rain: .4, expo: .55}, F: {view: AVENUE, share: 1, wet: 1, rain: .4}, G: {view: GATE, share: 1, wet: 1, rain: .4, expo: .9}};
+const SUN = [-.3, .6, .7], hash = i => { const x = Math.sin(i * 127.1 + 3.7) * 43758.5453; return x - Math.floor(x); };
+let city, scene, state = ask.get('state') ?? 'C', t = +(ask.get('t') ?? 12), hour = ask.get('light') ?? 'night';
+
+// ---- Styles. A style is an hour, and for every lamp how far it is on and in which colour. Nothing else: the shaders know of no style.
+const COLD = [.76, 1, .87], RED = [1, .022, .012];
+const STYLES = {
+  // As the lamps are.
+  warm: {hour: {}, lamp: (l, on) => [on ? l.level : 0]},
+  // Cold tubes, red signals, and much that stays dark.
+  underground: {
+    hour: {
+      zenith: [.0034, .0042, .0046], horizon: [.030, .038, .040], fill: [.0090, .0112, .0116], bounce: [.0060, .0076, .0074], haze: [.0185, .0235, .0245, .0014], steep: 16, lamp: 1.3, expo: Tokyo.LIGHT.night.expo * 1.16, sign: .50,
+      toe: 1.42, knee: .76, shadows: [.84, 1.02, 1.06], highlights: [1, 1.01, .97], halation: .5, reach: 11, flare: [.85, 1, .92], grain: .020, vignette: .16, damp: 1.5, rainlight: 1.4,
+    },
+    lamp(l, on, i) {
+      if (l.kind === 'tube') return [on ? l.key === 'bar' ? .3 : 1 : 0, COLD];
+      if (l.kind === 'signal' || l.kind === 'red') return [on ? 1 : 0, RED];
+      if (l.kind === 'paper') return [l.key === 2 && on ? 1 : 0, [1, .14, .06]];
+      if (l.kind === 'street') return [on && i % 3 ? .62 : 0, COLD];
+      if (l.kind === 'avenue') return [on && l.x > 0 ? .5 : 0, COLD];
+      if (l.kind === 'first') return [.8, COLD];
+      if (l.kind === 'vend') return [on ? .6 : 0, COLD];
+      if (l.kind === 'sign') return [on && l.key === 'oriha' ? .4 : 0, COLD];
+      if (l.kind === 'blade') return [on && hash(i + .4) < .22 ? .7 : 0, COLD];
+      if (l.kind === 'room' || l.kind === 'row') return [on && hash(i + .7) < .07 ? .55 : 0, [.80, 1, .90]];
+      return [0];
+    },
+  },
+};
+let style = ask.get('style') ?? 'warm';
+
+// Tubes for the second style: two rows of them and two uprights on each side make a gate of the bridge, and four arches have one over the door. In the first style they hang there and are off.
+const hang = () => {
+  const tube = (a, b, o) => { const [x, y, z] = a; scene.lights.push({ids: [city.tube(a, b, o).lamp], level: 0, kind: 'tube', key: x < 0 && x > -4 ? 'bar' : 'tube', x, y, z}); };
+  for (const z of [-1.7, -7.2]) {
+    for (const x of [5.4, 10.1, 14.8]) tube([x, 4.62, z], [x + 2.8, 4.62, z], {r: .028, power: 3});
+    tube([4.62, .7, z], [4.62, 4.1, z], {way: [1, 0, 0], r: .028, power: 2}); tube([18.38, .7, z], [18.38, 4.1, z], {way: [-1, 0, 0], r: .028, power: 2});
+  }
+  for (const x of [-22.9, -.7, 23.7, 31.1]) tube([x - 1.2, 4.9, .05], [x + 1.2, 4.9, .05], {r: .022, power: 2});
+};
+
+// beat: how far every lamp is on, for measuring a song in which each picture has other lamps than the one before.
+const show = (name = state, at = t, beat = 1) => {
+  const {view, share, wet, rain, expo = 1} = STATES[state = name], h = view.tall, look = STYLES[style], L = {...Tokyo.LIGHT[hour], ...look.hour}; t = at;
+  city.look(view); city.hour({...L, expo: L.expo * expo, sun: SUN, wet}); city.U.uRain.value = rain; city.fine = Math.min(1, Math.max(0, (26 - h) / 8));
+  scene.lights.forEach((l, i) => {
+    const on = l === scene.first || share === 1 || hash(i) < share, [level, rgb] = look.lamp(l, on, i);
+    for (const id of l.ids) city.lamp(id, level * beat, rgb);
+  });
+  for (const head of scene.heads) city.lamp(head, share === 1 && style === 'warm' ? 1 : 0);
+  city.draw(at);
+};
+const shot = (name, at = t, q = .95) => { show(name, at); return canvas.toDataURL('image/webp', q); };
+const grade = name => { const [w, h] = {preview: [1280, 720], present: [1920, 1080]}[name] ?? [W, H]; city.size(w, h, w * h > 1.5e6 ? 1.5 : 1.4); };
+
+// Milliseconds of a picture, as VJ.bench in stage.js measures them: drawn without a gap and read back, the smaller of timer query and clock, the best of some rounds at every moment.
+const bench = async (name = 'C', {moments = 12, rounds = 3, each = 4} = {}) => {
+  const gl = city.renderer.getContext(), ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'), cost = {};
+  for (const [quality, fps] of [['preview', 30], ['present', 60]]) {
+    grade(quality); const best = Array(moments).fill(Infinity);
+    for (let round = 0; round < rounds; round++) for (let i = 0; i < moments; i++) {
+      const q = ext && gl.createQuery(); city.finishGpu(); const a = performance.now();
+      if (q) gl.beginQuery(ext.TIME_ELAPSED_EXT, q);
+      for (let k = 0; k < each; k++) show(name, 5 + i * 1.7 + k / fps, .98 - .05 * k);
+      if (q) gl.endQuery(ext.TIME_ELAPSED_EXT);
+      city.finishGpu(); best[i] = Math.min(best[i], (performance.now() - a) / each);
+      if (q) { while (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) await new Promise(r => setTimeout(r, 2)); best[i] = Math.min(best[i], gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6 / each); gl.deleteQuery(q); }
+    }
+    cost[quality] = +(best.reduce((a, b) => a + b, 0) / moments).toFixed(2);
+  }
+  grade(); show(name, t); return cost;
+};
+(async () => {
+  await Tokyo.signs.load(); const a = performance.now();
+  city = Tokyo.city(canvas, {light: hour, near: 2048, mid: 1024, over: 1.5, fine: 512, sheet: 3072}); 
+  if (ask.has('shuts')) { const {wall} = city; city.wall = o => wall({...o, shuts: +ask.get('shuts')}); }
+  scene = Tokyo.scene.make(city, {story: null}); hang();
+  Tokyo.works.make(city, {rain: 4600}); city.finish(); city.U.uRich.value = 2; grade(); show(); city.finishGpu();
+  document.title = `ready ${state} ${Math.round(performance.now() - a)} ms`;
+})();
+</script></html>

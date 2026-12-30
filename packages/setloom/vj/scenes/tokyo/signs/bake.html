@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>baking</title>
+<!-- Draws all signs into one sheet. Open it from disk, wait for "ready", then SHEET() gives the picture and PLACES the list. See ../README.md. -->
+<style>
+@font-face{font-family:Dela;src:url(fonts/Dela.ttf)}@font-face{font-family:ZenKaku;font-weight:900;src:url(fonts/ZenKaku-Black.ttf)}@font-face{font-family:ZenKaku;font-weight:700;src:url(fonts/ZenKaku-Bold.ttf)}@font-face{font-family:ZenKaku;font-weight:500;src:url(fonts/ZenKaku-Medium.ttf)}
+@font-face{font-family:ZenMaru;src:url(fonts/ZenMaru-Black.ttf)}@font-face{font-family:Shippori;font-weight:800;src:url(fonts/Shippori-ExtraBold.ttf)}@font-face{font-family:Shippori;font-weight:400;src:url(fonts/Shippori-Regular.ttf)}@font-face{font-family:Kaisei;src:url(fonts/Kaisei-ExtraBold.ttf)}
+@font-face{font-family:Yuji;src:url(fonts/YujiBoku.ttf)}@font-face{font-family:Rock;src:url(fonts/RocknRoll.ttf)}@font-face{font-family:Dot;src:url(fonts/DotGothic.ttf)}@font-face{font-family:MRound;src:url(fonts/MPlusRound-Black.ttf)}@font-face{font-family:Yusei;src:url(fonts/Yusei.ttf)}
+@font-face{font-family:Archivo;font-weight:100 900;font-stretch:62% 125%;src:url(fonts/Archivo.ttf)}@font-face{font-family:Bodoni;font-weight:400 900;src:url(fonts/Bodoni.ttf)}@font-face{font-family:Jost;font-weight:100 900;src:url(fonts/Jost.ttf)}
+body{margin:0;background:#777}canvas{display:block;width:100%}</style><canvas id="c"></canvas>
+<script src="stills.js"></script><script src="designs.js"></script>
+<script>
+addEventListener('error',e=>{document.title='failed '+e.message});
+const IMAGES={},SIZE=4096,GAP=8,PLACES={};let sheet;
+(async()=>{
+  for(const [n,src] of Object.entries(STILLS)){const im=new Image();im.src=src;await im.decode();IMAGES[n]=im;}
+  for(const f of document.fonts)await f.load();
+  sheet=document.querySelector('#c');sheet.width=sheet.height=SIZE;const g=sheet.getContext('2d');g.fillStyle='#555';g.fillRect(0,0,SIZE,SIZE);
+  // Packing along the sky line: each sign goes where its foot is lowest. Several orders are tried, and only when none fits are all of them made a little smaller.
+  const pack=(list,line=[[0,0,SIZE]])=>{const at=new Map();for(const s of list){const W=s.W+GAP*2,H=s.H+GAP*2;let best=null;for(let i=0;i<line.length;i++){const x=line[i][0];if(x+W>SIZE)break;let y=0,left=W,j=i;while(left>0){y=Math.max(y,line[j][1]);left-=line[j][2];j++;}if(y+H<=SIZE&&(!best||y<best.y))best={x,y};}if(!best)return null;at.set(s,best);const {x,y}=best,next=[];for(const [a,b,c] of line){const e=a+c;if(e<=x||a>=x+W){next.push([a,b,c]);continue;}if(a<x)next.push([a,b,x-a]);if(e>x+W)next.push([x+W,b,e-x-W]);}next.push([x,y+H,W]);line=next.sort((p,q)=>p[0]-q[0]);}at.line=line;return at;};
+  let list,at,k0=1;const orders=[(a,b)=>b.H-a.H||b.W-a.W,(a,b)=>b.W-a.W||b.H-a.H,(a,b)=>b.W*b.H-a.W*a.H,(a,b)=>Math.max(b.W,b.H)-Math.max(a.W,a.H)];
+  for(;!at;k0*=.985)for(const order of orders){const all=DESIGNS.map(([name,w,h,k,stuff,draw,last])=>({name,w,h,stuff,draw,last,W:Math.round(w*k*k0),H:Math.round(h*k*k0)})),late=all.filter(s=>s.last);list=all.filter(s=>!s.last).sort(order);if(at=pack(list)){const more=pack(late,at.line);if(!more)throw new Error('no room is left for the last signs');for(const [s,p] of more)at.set(s,p);list.push(...late);break;}}
+  let used=0;for(const s of list){const p=at.get(s);const c=document.createElement('canvas');c.width=s.W;c.height=s.H;s.draw(c.getContext('2d'),s.W,s.H);g.drawImage(c,p.x,p.y,s.W+GAP*2,s.H+GAP*2);g.drawImage(c,p.x+GAP,p.y+GAP);used+=s.W*s.H;PLACES[s.name]=[(p.x+GAP)/SIZE,(p.y+GAP)/SIZE,(p.x+GAP+s.W)/SIZE,(p.y+GAP+s.H)/SIZE,s.w,s.h,s.stuff].map(v=>typeof v==='number'?+v.toFixed(5):v);}
+  globalThis.SHEET=(q=.9)=>sheet.toDataURL('image/webp',q);
+  // For looking: some signs side by side on a wall of their own.
+  globalThis.LOOK=(names,H=1000)=>{const o=document.createElement('canvas'),q=o.getContext('2d');let x=20;const at=names.map(n=>{const [a,b,c,d]=PLACES[n],w=(c-a)*SIZE,h=(d-b)*SIZE,k=Math.min(1,(H-40)/h);const r=[a*SIZE,b*SIZE,w,h,x,20,w*k,h*k];x+=w*k+20;return r;});o.width=x;o.height=H;q.fillStyle='#8b8b88';q.fillRect(0,0,x,H);at.forEach(r=>q.drawImage(sheet,...r));return o.toDataURL('image/webp',.92);};
+  document.title=`ready ${list.length} signs, ${Math.round(used/SIZE/SIZE*100)}% full, at ${Math.round(k0/.985*100)}% of the wished size`;
+})();
+</script>

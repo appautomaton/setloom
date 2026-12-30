@@ -75,3 +75,8 @@ build/
 
 # Linked Git worktrees created from the main checkout stay local.
 /.agents/worktrees/
+
+# The VJ library: typefaces, and what its own pages and scripts make again.
+/packages/setloom/vj/type/
+/packages/setloom/vj/scenes/tokyo/signs/fonts/*.ttf
+/packages/setloom/vj/scenes/tokyo/signs/stills.js

@@ -1,0 +1,14 @@
+Copyright 2020 The Dela Gothic Project Authors (https://github.com/syakuzen/DelaGothic)
+Copyright 2022 The Zen Kaku Gothic Project Authors (https://github.com/googlefonts/zen-kakugothic)
+Copyright 2021 The Zen Maru Gothic Project Authors (https://github.com/googlefonts/zen-marugothic)
+Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho)
+Copyright 2020 The Kaisei Project Authors (https://github.com/Font-Kai/Kaisei)
+Copyright 2021 The Yuji Project Authors (https://github.com/Kinutafontfactory/Yuji)
+Copyright 2020 The RocknRoll Project Authors (https://github.com/fontworks-fonts/RocknRoll)
+Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16)
+Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
+Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type)
+Copyright 2020 The Yusei Magic Project Authors (https://github.com/tanukifont/YuseiMagic)
+Copyright 2016 The Rounded M+ Project Authors.
+All of them are under the SIL Open Font License 1.1, https://scripts.sil.org/OFL. They are needed only to bake the sheet again.

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>loading</title>
+<style>
+:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#e9e8e4;color:#1d1e1f;font:15px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif}
+main{max-width:1920px;margin:0 auto;padding:24px clamp(12px,2vw,32px) 80px}h1,h2{font-weight:600;font-size:20px;margin:0}h2{margin-top:56px}p{margin:2px 0 12px;color:#5b5d5e;max-width:90ch}
+canvas,img{display:block;width:100%;height:auto;background:#7f9cba}.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0}button,select{font:inherit;color:inherit;background:#fff;border:1px solid #b9b8b3;border-radius:4px;padding:6px 14px}input{flex:1;min-width:160px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #b8431f;outline-offset:2px}
+</style>
+<main>
+<h1>Tokyo, a kit of parts</h1><p id="numbers">Preparing.</p>
+<canvas id="block" width="1920" height="1080"></canvas>
+<div class="bar"><button id="play">Grow</button><input id="time" type="range" min="0" max="24" step="0.01" value="24" aria-label="Second"><output id="second">24.0 s</output><label>Light <select id="light"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select></label></div>
+<section id="list"></section>
+<h2>All signs, as they lie in the sheet</h2><p>signs/designs.js</p><img src="signs/sheet.webp" alt="Seventy signs">
+</main>
+<script src="../../lib/three.js"></script><script src="signs/sheet.js"></script>
+<script src="kit.js"></script><script src="stuff.js"></script><script src="facade.js"></script><script src="house.js"></script><script src="fittings.js"></script><script src="roof.js"></script><script src="signs.js"></script><script src="rail.js"></script><script src="street.js"></script><script src="cars.js"></script><script src="back.js"></script><script src="city.js"></script><script src="block.js"></script><script src="exhibits.js"></script>
+<script>
+// Addresses: ?t=3.2 a second of the block, &light=dusk, &only leaves the single parts out, &part=train shows one part and nothing else, &w=1280&h=720 the size.
+const ask = new URLSearchParams(location.search), $ = id => document.getElementById(id), W = +(ask.get('w') ?? 1920), H = +(ask.get('h') ?? 1080), OVER = +(ask.get('over') ?? 2);
+const fail = e => { document.title = 'failed ' + (e?.message ?? e); console.error(e); }; addEventListener('error', e => fail(e.message)); addEventListener('unhandledrejection', e => fail(e.reason));
+let city, on = false, t = +(ask.get('t') ?? 24), last = 0;
+const show = () => { city.draw(t); $('time').value = t; $('second').textContent = `${t.toFixed(1)} s`; };
+// A Mac that stays cool: thirty pictures a second while it grows, none while it stands still.
+const run = now => { if (!on) return; requestAnimationFrame(run); if (now - last < 30) return; t = Math.min(24, t + Math.min(.1, (now - last) / 1000)); last = now; show(); if (t >= 24) { on = false; $('play').textContent = 'Grow'; } };
+// One part on a canvas of its own. The surfaces and signs are kept from one to the next.
+const portrait = (canvas, e, w, h) => { const c = Tokyo.city(canvas, {from: {near: [[-26, -1, -14], [26, 28, 13]]}}); e.make(c); c.finish(); c.size(w, h, OVER); c.look(e.view); c.draw(1e5); return c; };
+(async () => {
+  await Tokyo.signs.load(); const part = ask.get('part');
+  if (part) { document.querySelector('main').replaceChildren($('block')); const e = Tokyo.exhibits.list.find(x => x.id === part); if (!e) return fail(`There is no part called ${part}`); city = portrait($('block'), e, W, H); document.title = `ready ${e.title}`; return; }
+  const a = performance.now(); city = Tokyo.city($('block'), {light: ask.get('light') ?? 'day'}); Tokyo.block.make(city, {when: Tokyo.block.story, train: Tokyo.block.passing}); city.finish(); city.size(W, H, OVER); city.look(Tokyo.block.VIEW); show(); city.finishGpu(); const took = Math.round(performance.now() - a), s = city.stats(t); show(); $('light').value = city.light;
+  $('numbers').textContent = `One block with all parts in it. ${s.calls} draw calls, ${(s.triangles / 1e6).toFixed(2)} million triangles, ${city.counts.windows.toLocaleString('en')} windows, ready in ${took} ms.`; document.title = `ready in ${took} ms`;
+  $('play').onclick = () => { on = !on; if (on) { if (t >= 24) t = 0; last = performance.now(); requestAnimationFrame(run); } $('play').textContent = on ? 'Stop' : 'Grow'; }; $('time').oninput = () => { on = false; $('play').textContent = 'Grow'; t = +$('time').value; show(); }; $('light').onchange = () => { city.use($('light').value); show(); };
+  if (ask.has('only')) return;
+  const work = document.createElement('canvas'); for (const e of Tokyo.exhibits.list) { await new Promise(r => setTimeout(r, 30)); const c = portrait(work, e, 1920, 1080), box = document.createElement('article'), h = document.createElement('h2'), p = document.createElement('p'), out = document.createElement('canvas'); h.textContent = e.title; p.textContent = e.note; out.width = 1920; out.height = 1080; out.getContext('2d').drawImage(work, 0, 0); box.append(h, p, out); $('list').append(box); c.free(e === Tokyo.exhibits.list.at(-1)); } work.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); document.title = 'ready all parts';
+})();
+</script></html>

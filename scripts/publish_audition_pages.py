@@ -49,6 +49,8 @@ PUBLIC_ASSET_SUFFIXES = {
     ".svg",
     ".ico",
     ".txt",
+    ".woff2",
+    ".license",
 }
 
 
@@ -609,6 +611,16 @@ def stage_bundle(
                     norm = _resolve_relative_to_page(root, page_dir, unquote(parsed_tr.path))
                     required.add(norm)
                     core_required.add(norm)
+
+    # A Show from the VJ library plays its picture in a frame, from a folder beside the page whose
+    # files load each other. It also carries its typeface.
+    for page_dir in sorted({page_dir for _, page_dir in visited_js}):
+        if not (page_dir / "picture" / "stage.html").is_file():
+            continue
+        for path in [*(page_dir / "picture").rglob("*"), *page_dir.glob("*.woff2")]:
+            inside = path.relative_to(page_dir)
+            if path.is_file() and not any(part.startswith(".") for part in inside.parts):
+                required.add(_resolve_relative_to_page(root, page_dir, inside.as_posix()))
 
     # A script can name its audio in ways this reader does not follow. Fail instead of staging a
     # Show without it.

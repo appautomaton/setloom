@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-only
 // The package's commands. `npx @appautomaton/setloom` lists them.
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const here = path => fileURLToPath(new URL(path, import.meta.url)), {version} = JSON.parse(readFileSync(here('../package.json'), 'utf8'));
@@ -17,7 +17,10 @@ Make a page for a song. With a picture it is a Setloom Show.
       --layout bare      only the picture and the player      --mix-only   a cover, but the stems stay out of the page
       --title TEXT   --look NAME   --palette NAME   --layout aperture|folio (for a mix alone)
 
-Choose a picture
+${existsSync(here('../vj/vj.mjs')) ? `Pictures with real light and depth, Shows and films made with them
+  node ${here('../vj/vj.mjs')}
+
+` : ''}Choose a drawing
   catalog                     every form, backdrop, look and palette, with one line about each
   catalog --roles             what each look makes of the roles a form is drawn with
   catalog SONG                who plays what and when in your song, and where its music changes

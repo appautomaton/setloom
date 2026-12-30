@@ -1,0 +1,16 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>loading</title>
+<style>html,body{margin:0;background:#111;color:#c9c9c9;font:14px/1.6 "Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif} iframe{border:0;width:960px;height:600px;display:block} pre{margin:16px;font:13px/1.5 ui-monospace,Menlo,monospace}</style>
+<div></div><pre></pre>
+<script src="catalog.js"></script>
+<script>
+// Takes the still and the cost of every piece, or of ?pieces=wall,crystal, one after the other. `node vj.mjs take <file>` stores what is in REPORT.
+(async () => {
+  const wanted = new URLSearchParams(location.search).get('pieces')?.split(',') ?? VJ_CATALOG.pieces.map(p => p.id), box = document.querySelector('div'), out = document.querySelector('pre'); globalThis.REPORT = [];
+  for (const id of wanted) {
+    const frame = document.createElement('iframe'); frame.src = `stage.html?piece=${id}&still`; document.title = `working · ${id}`;
+    const result = await new Promise(done => { const hear = ({data, source}) => { if (source !== frame.contentWindow) return; if (data.vj === 'ready') source.postMessage({vj: 'bench'}, '*'); if (data.vj === 'bench' || data.vj === 'failed') { removeEventListener('message', hear); done(data); } }; addEventListener('message', hear); box.replaceChildren(frame); });
+    REPORT.push({...result, piece: id}); out.textContent += result.vj === 'failed' ? `${id.padEnd(16)} ${result.message}\n` : `${id.padEnd(16)} preview ${result.cost.preview} ms (most ${result.most.preview}), present ${result.cost.present} ms (most ${result.most.present}), script ${result.cpu.preview} and ${result.cpu.present} ms\n`;
+  }
+  box.replaceChildren(); document.title = 'ready';
+})();
+</script></html>

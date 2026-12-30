@@ -50,7 +50,7 @@ Surge XT and SuperCollider are free, and you add them when a song needs them. [T
 | "Why does ours sound smaller?" | Draws the waveform, spectrum, stereo and rhythm of both recordings side by side, with [`setloom inspect`](docs/tooling.md#visual-audio-inspection) |
 | "Can this voice sing the melody?" | Puts a spoken or sung recording on the song's melody, with [`setloom voicebox`](docs/tooling.md#voice-box) |
 | "Play me each part." | Builds the Booth, which is shown below, with [`setloom audition`](docs/audition.md) |
-| "Make a web page for it." | Makes a Show, a page whose picture moves with the song's own notes, with [`npx @appautomaton/setloom page`](packages/setloom/README.md#make-a-page-for-a-song) |
+| "Give it a picture." | Makes a Show, a web page whose picture moves with the song's own notes, or a film of it. The pictures come from the [VJ library](packages/setloom/vj/README.md) |
 
 `uv run setloom --help` lists the commands, so you can also run them yourself.
 
@@ -66,7 +66,7 @@ The Booth is a page on your own disk. Every part of the song has a pad. Press on
 | --- | --- |
 | [`music/`](music/) | Songs with their source: MIDI, instruments, and the code that plays and mixes them. |
 | [`src/setloom/`](src/setloom/) | The tools, written in Python. |
-| [`packages/setloom/`](packages/setloom/) | The npm package that makes Shows and plays a song in the browser. |
+| [`packages/setloom/`](packages/setloom/) | The npm package that makes Shows and plays a song in the browser, and the [VJ library](packages/setloom/vj/README.md) with its seventeen pictures. |
 | [`docs/`](docs/) | How the tools work, with their units and limits. |
 | [`.agents/skills/`](.agents/skills/) | What the agent reads before it arranges, transcribes, reviews or publishes a song. |
 | `tmp/`, `local/`, `models/` | Your work in progress, your private songs and the model weights. Git ignores all three. |

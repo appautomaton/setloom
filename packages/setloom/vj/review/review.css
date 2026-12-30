@@ -1,0 +1,269 @@
+/* One material: the grey card a photographer holds into the picture. It neither glares beside a night picture nor
+   vanishes beside a bright one, and colours are judged fairly against it. One ink: black. */
+:root {
+  --card: #a1a1a1;
+  --ink: #000;
+  --plate: 90px;
+  --pad: 24px;
+  --text: "Avenir Next", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Segoe UI", sans-serif;
+  --figures: "Avenir Next Condensed", "Avenir Next", "Arial Narrow", sans-serif;
+  --move: 240ms cubic-bezier(.3, 0, .1, 1);
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--card);
+  color: var(--ink);
+  font: 500 16px/1.35 var(--text);
+  text-autospace: normal;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+p, h1 { margin: 0; font: inherit; }
+
+button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+
+button:focus-visible, input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: -3px;
+}
+
+#said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* The number and its mark */
+
+.plate { display: block; flex: none; width: var(--plate); height: var(--plate); overflow: visible; }
+.plate text { font: 700 62px/1 var(--figures); text-anchor: middle; fill: var(--ink); stroke: var(--card); stroke-width: 7px; stroke-linejoin: round; paint-order: stroke; }
+.plate path { display: none; fill: none; stroke: var(--ink); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.plate[data-mark=keep] .keep, .plate[data-mark=fix] .fix, .plate[data-mark=drop] .drop { display: inline; }
+.plate:not([data-sure]) path { stroke-dasharray: 0 1; stroke-width: 6.5; }
+/* The dots of the wave sit on its crests and troughs. */
+.plate:not([data-sure]) .fix { stroke-dashoffset: -.5; }
+.plate.drawn path { stroke-dasharray: var(--n); animation: draw 320ms cubic-bezier(.5, 0, .2, 1) both; }
+@keyframes draw { from { stroke-dashoffset: var(--n); } to { stroke-dashoffset: 0; } }
+
+/* Pictures */
+
+section { position: fixed; inset: 0; }
+.screen, .hand { position: absolute; inset: 0; overflow: hidden; }
+.hand { touch-action: pinch-zoom; cursor: pointer; }
+.resting .hand { cursor: none; }
+
+.layer { position: absolute; inset: 0; background: var(--card); }
+.layer img, .layer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.layer img { object-fit: cover; }
+.layer iframe { opacity: 0; }
+.layer p { position: absolute; inset: 0; display: grid; place-content: center; font-size: 24px; font-weight: 600; }
+.layer.live iframe { opacity: 1; transition: opacity 180ms; }
+
+/* The card. All of it is always there; what is not needed is cut off, so that nothing moves when it comes back. */
+
+.card {
+  position: absolute;
+  inset: auto 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--card);
+  clip-path: inset(var(--top, 0) var(--right, 0) 0 0);
+  transition: clip-path var(--move);
+}
+.card.whole { --top: 0 !important; --right: 0 !important; }
+
+.say, .piece { display: flex; align-items: stretch; }
+.say { height: 60px; }
+.piece { min-height: 108px; }
+
+/* Both rows share four columns of a fixed width: leafing through the pieces, only words change, never their places. */
+#one .card { display: grid; grid-template: minmax(60px, auto) minmax(112px, auto) / 300px minmax(0, 1fr) minmax(396px, 29%) 140px; }
+#one .say, #one .piece { display: contents; }
+#one .judge { grid-area: 1 / 1; }
+#one .slot { grid-area: 1 / 2; }
+#one .tools { grid-area: 1 / 3; }
+#one .goall { grid-area: 1 / 4; }
+#one .name { grid-area: 2 / 1; justify-self: start; }
+#one .about { grid-area: 2 / 2; }
+#one .choices { grid-area: 2 / 3; }
+#one .arrows { grid-area: 2 / 4; }
+
+.name { display: flex; align-items: center; gap: 16px; padding: 0 var(--pad) 0 14px; flex: none; }
+.name b { font-weight: 600; font-size: 30px; line-height: 1.05; letter-spacing: -.01em; max-width: 6.4em; text-wrap: balance; }
+
+.name i { display: block; font-style: normal; font-size: 17px; line-height: 1.25; }
+.name i:empty { display: none; }
+
+.about { min-width: 0; align-self: center; padding: 6px 28px 6px 0; font-size: 15.5px; line-height: 1.32; }
+.about p { max-width: 68ch; text-wrap: pretty; }
+
+.choices { display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.choices div { display: flex; flex-wrap: wrap; margin: 0 -8px; }
+.choices button { padding: 0 8px; min-height: 36px; display: inline-flex; align-items: center; white-space: nowrap; }
+.choices span { border-bottom: 2.5px solid transparent; line-height: 1.3; }
+.choices button:hover span { border-color: rgb(0 0 0 / .35); }
+.choices [aria-pressed=true] span { border-color: var(--ink); }
+
+.arrows { display: flex; flex: none; }
+.arrows button { width: 70px; display: grid; place-items: center; }
+.arrows svg { width: 40px; fill: none; stroke: var(--ink); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.judge { display: flex; flex: none; justify-self: start; }
+.judge button { padding: 0 19px; display: grid; place-items: center; font-weight: 600; font-size: 24px; letter-spacing: -.01em; }
+.tools { display: flex; flex: none; margin-left: -13px; }
+.tools button, .goall { padding: 0 13px; display: grid; place-items: center; font-size: 17px; white-space: nowrap; }
+.goall { justify-content: end; padding-right: 17px; }
+.judge button:hover, .tools button:hover, .arrows button:hover, .goall:hover { background: rgb(0 0 0 / .1); }
+.judge [aria-pressed=true], .judge [aria-pressed=true]:hover, .copy { background: var(--ink); color: var(--card); }
+.judge [aria-pressed=true]:focus-visible, .copy:focus-visible { outline-color: var(--card); outline-offset: -6px; }
+
+.slot { min-width: 0; display: flex; align-items: center; }
+.slot input {
+  all: unset;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  font-size: 20px;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.kept { flex: none; padding: 0 28px 0 12px; font-size: 17px; }
+.kept:empty { display: none; }
+.slot input::placeholder { color: #2e2e2e; opacity: 1; }
+
+/* All of them */
+
+#all { overflow-y: auto; overscroll-behavior: contain; padding: 0 28px 40px; }
+.sum { position: sticky; top: 0; z-index: 1; background: var(--card); display: flex; flex-wrap: wrap; align-items: center; min-height: 70px; margin: 0 -10px; font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.sum button { padding: 0 10px; min-height: 48px; display: inline-flex; align-items: center; }
+.sum button span { border-bottom: 3px solid transparent; line-height: 1.25; }
+.sum button:hover span { border-color: rgb(0 0 0 / .35); }
+.sum [aria-pressed=true] span { border-color: var(--ink); }
+.sum .copy { margin-left: auto; margin-right: 10px; padding: 0 18px; font-size: 17px; }
+.sum .again { margin-left: auto; font-size: 17px; font-weight: 500; }
+.sum p { padding: 0 10px; }
+.sum .dots { font-size: 17px; font-weight: 500; letter-spacing: 0; padding: 3px 10px 0 22px; }
+
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: 18px 20px; padding-top: 6px; }
+.cell { scroll-margin: 84px 0 12px; --plate: 46px; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-content: start; }
+.cell .pic { grid-column: 1 / -1; aspect-ratio: 16 / 10; position: relative; overflow: hidden; display: block; }
+.cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cell .none { position: absolute; inset: 0; border: 2px solid var(--ink); display: grid; place-items: center; }
+.cell .plate { margin: 8px 0 0 -2px; }
+.cell .words { align-self: center; padding-top: 8px; line-height: 1.2; }
+.cell b, .cell i { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.cell b { font-weight: 600; font-size: 17px; }
+.cell i { font-size: 15px; }
+.cell .pic > * { transition: opacity 160ms; }
+.cell[hidden] { display: none; }
+.cell[data-other] > * { opacity: .16; }
+.cell[data-other]:is(:hover, :focus-visible) > * { opacity: 1; }
+.cell:hover .pic { outline: 3px solid var(--ink); }
+.cell:focus-visible { outline: none; }
+.cell:focus-visible .pic { outline: 5px solid var(--ink); }
+.keys { margin-top: 30px; max-width: 80ch; }
+
+/* A show */
+
+.present #one .card { display: none; }
+.leave { position: absolute; left: 0; bottom: 0; height: 60px; padding: 0 24px; background: var(--card); font-size: 17px; display: none; place-items: center; }
+.present .leave { display: grid; }
+.present.resting .leave:not(:focus-visible) { opacity: 0; }
+
+.nothing { padding: 28px; font-size: 24px; max-width: 32em; }
+
+/* A large screen is looked at from further away */
+
+@media (min-width: 1800px) {
+  :root { --plate: 112px; }
+  #one .card { grid-template: minmax(72px, auto) minmax(138px, auto) / 380px minmax(0, 1fr) minmax(480px, 29%) 170px; }
+  .say { height: 72px; }
+  .piece { min-height: 138px; }
+  .name b { font-size: 37px; }
+  .name i { font-size: 20px; }
+  .about { font-size: 19px; }
+  .choices button { font-size: 18.5px; }
+  .choices button { min-height: 42px; }
+  .judge button { font-size: 29px; padding: 0 23px; }
+  .tools button, .goall { font-size: 20px; }
+  .slot input { font-size: 23px; }
+  .arrows button { width: 85px; }
+  .arrows svg { width: 46px; }
+  .cell { --plate: 52px; }
+  .cell b { font-size: 19px; }
+  .cell i { font-size: 16.5px; }
+}
+
+/* Narrower windows: the choices take a row of their own */
+
+@media (max-width: 1240px) and (min-width: 641px) {
+  #one .card { grid-template: minmax(60px, auto) minmax(108px, auto) auto / 300px minmax(0, 1fr) 160px; }
+  #one .goall { grid-column: 3; }
+  #one .arrows { grid-column: 3; }
+  #one .choices { grid-area: 3 / 2 / auto / span 2; min-height: 60px; }
+  #one .tools { grid-area: 3 / 1; height: 60px; margin: 0; padding-left: 6px; }
+}
+
+/* A phone held upright: what is needed all the time lies under the thumb */
+
+@media (max-width: 640px) {
+  :root { --plate: 60px; --pad: 16px; }
+  #one .card { display: flex; flex-wrap: wrap; align-items: stretch; }
+  #one .about { order: 1; flex: 1 0 100%; padding: 16px 16px 6px; font-size: 17px; }
+  #one .choices { order: 2; flex: 1 0 100%; padding: 4px 16px; }
+  #one .choices button { min-height: 44px; font-size: 17px; }
+  #one .slot { order: 4; flex: 1 0 100%; padding: 0 16px; min-height: 52px; }
+  #one .slot input { padding: 0; height: 52px; }
+  #one .tools { order: 3; flex: 1 0 calc(100% - 6px); flex-wrap: wrap; margin: 0 3px; }
+  #one .tools button { height: 52px; }
+  #one .name { order: 5; flex: 1 1 calc(100% - 76px); min-width: 0; height: 76px; gap: 12px; padding-left: 12px; }
+  #one .name b { font-size: 24px; }
+  #one .goall { order: 6; flex: 0 0 76px; padding: 0; justify-content: center; }
+  #one .judge { order: 7; flex: 1 1 calc(100% - 76px); height: 58px; }
+  #one .judge button { flex: 1 1 0; padding: 0; }
+  #one .arrows { order: 8; flex: 0 0 76px; }
+  #one .arrows button { flex: 1; }
+  #one .arrows button:first-child { display: none; }
+
+  #all { padding: 0 14px calc(24px + env(safe-area-inset-bottom)); }
+  .sum { font-size: 21px; padding: 10px 0; }
+  .sum button { padding: 0 8px; min-height: 44px; }
+  .sum .dots { font-size: 16px; padding: 6px 8px; flex: 1 0 100%; }
+  .sum .copy { margin: 6px 8px; flex: 1 0 100%; justify-content: center; max-width: calc(100% - 16px); }
+  .grid { gap: 18px 14px; }
+  .cell { scroll-margin-top: 170px; }
+  .cell { --plate: 42px; column-gap: 8px; }
+  .cell b { font-size: 16px; }
+}
+
+@media (hover: none) { .keys { display: none; } }
+@media (hover: hover) and (min-width: 641px) { #one .name { cursor: default; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}
+
+@media (forced-colors: active) {
+  .plate text { fill: CanvasText; stroke: Canvas; }
+  .plate path { stroke: CanvasText; }
+  .judge [aria-pressed=true] { outline: 3px solid Highlight; }
+}

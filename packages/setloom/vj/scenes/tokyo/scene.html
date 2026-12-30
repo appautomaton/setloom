@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>loading</title><style>body{margin:0;background:#14161a}canvas{display:block;width:100%;height:auto}</style>
+<canvas id="c"></canvas>
+<script src="../../room.js"></script>
+<script src="../../lib/three.js"></script><script src="../../parts/curve.js"></script><script src="signs/sheet.js"></script>
+<script src="kit.js"></script><script src="glow.js"></script><script src="stuff.js"></script><script src="facade.js"></script><script src="house.js"></script><script src="fittings.js"></script><script src="roof.js"></script><script src="signs.js"></script><script src="neon.js"></script><script src="rail.js"></script><script src="street.js"></script><script src="cars.js"></script><script src="works.js"></script><script src="traffic.js"></script><script src="walkers.js"></script><script src="rooms.js"></script><script src="far.js"></script><script src="frontage.js"></script><script src="city.js"></script><script src="hours.js"></script><script src="story.js"></script><script src="layout.js"></script><script src="scene.js"></script><script src="play.js"></script>
+<script>
+// One second of a creation in this scene, for looking at and for storing. Addresses: ?creation=altum-tokyo, ?t=333 or ?bar=120, any choice such as &light=warm, &w=1280&h=720 the size, &over=1.5 how much larger it is drawn.
+const ask = new URLSearchParams(location.search), W = +(ask.get('w') ?? 1920), H = +(ask.get('h') ?? 1080), OVER = +(ask.get('over') ?? 1.5), ID = /^[a-z0-9-]+$/.exec(ask.get('creation') ?? '')?.[0] ?? 'altum-tokyo';
+let plan, act; Object.assign(VJ, {creation: p => { plan = VJ.plan = p; if (p.act) document.write(`<script src="../../${VJ.room}creations/${ID}/act.js"><\/script>`); }, act: a => { act = a; }});
+document.write(`<script src="../../${VJ.room}creations/${ID}/plan.js"><\/script>`);
+const fail = e => { document.title = 'failed ' + (e?.message ?? e); console.error(e); }; addEventListener('error', e => fail(e.message)); addEventListener('unhandledrejection', e => fail(e.reason));
+</script>
+<script>if (ask.has('moments')) document.write('<script src="record.js"><\/script>');</script>
+<script>
+let live, t = ask.has('bar') ? +ask.get('bar') * plan.bar : +(ask.get('t') ?? plan.moment);
+const shot = (at, q = .95) => { live.draw(at); return document.querySelector('#c').toDataURL('image/webp', q); };
+// Several seconds side by side, each `wide` pixels wide.
+const sheet = (times, cols, wide, q = .9) => { const o = document.createElement('canvas'), g = o.getContext('2d'), h = Math.round(wide * H / W), rows = Math.ceil(times.length / cols); o.width = cols * wide + (cols - 1) * 8; o.height = rows * h + (rows - 1) * 8; g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.imageSmoothingQuality = 'high'; times.forEach((s, i) => { live.draw(s); g.drawImage(document.querySelector('#c'), i % cols * (wide + 8), Math.floor(i / cols) * (h + 8), wide, h); }); return o.toDataURL('image/webp', q); };
+(async () => { const a = performance.now(); live = await Tokyo.play.make(document.querySelector('#c'), plan, {act, options: Object.fromEntries(Object.keys(plan.options ?? {}).map(name => [name, ask.get(name) ?? Object.keys(plan.options[name].values)[0]])), size: () => [W, H], over: OVER}); live.draw(t); live.city.finishGpu(); document.title = `ready ${Math.round(performance.now() - a)} ms, lamps ${Math.round(live.city.glowTook)} ms, ${live.city.spots.length} spots, ${live.city.counts.windows} windows`;
+  // For record.mjs: from and to in seconds, frames a second, and how many moments make a frame.
+  if (ask.has('moments')) RECORD(live, {W, H, fps: +(ask.get('fps') ?? 60), moments: +ask.get('moments'), from: +(ask.get('from') ?? 0), to: +(ask.get('to') ?? plan.duration)}).then(() => { document.title = 'recorded'; }, fail); })();
+</script></html>

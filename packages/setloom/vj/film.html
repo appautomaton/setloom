@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>loading</title>
+<style>
+  :root{color-scheme:dark;font:500 15px/1.4 "Avenir Next","Helvetica Neue",Helvetica,Arial,sans-serif;color:#fff}
+  *{box-sizing:border-box} html,body{margin:0;height:100%;background:#efeeea;overflow:hidden}
+  iframe{position:fixed;inset:0;width:100%;height:100%;border:0;opacity:0;transition:opacity 1.2s} .shown iframe{opacity:1}
+  #plane{position:fixed;inset:0;cursor:pointer;touch-action:manipulation} .away #plane{cursor:none}
+  button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer} [hidden]{display:none!important}
+  #start{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:88px;height:88px;border-radius:50%;background:#1b1d1cd9;display:grid;place-items:center} #start svg{margin-left:5px}
+  #bar{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(720px,calc(100% - 32px));height:52px;padding:0 8px;display:flex;align-items:center;gap:12px;border-radius:26px;background:#1b1d1cd9;transition:opacity .35s} .away #bar{opacity:0;pointer-events:none}
+  #bar button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none} #bar button:hover{background:#ffffff1f} #bar .choice{width:auto;padding:0 14px;border-radius:20px;white-space:nowrap} input{flex:1;min-width:60px;accent-color:#fff;height:40px;margin:0;cursor:pointer} output{font-variant-numeric:tabular-nums;white-space:nowrap}
+  :focus-visible{outline:2px solid #fff;outline-offset:2px} #note{position:fixed;inset:0;margin:0;display:grid;place-content:center;text-align:center;padding:24px;color:#1b1d1c;pointer-events:none} #note:empty{display:none}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<div id="plane"></div>
+<button id="start" aria-label="Play the song" hidden><svg width="30" height="34" viewBox="0 0 30 34" fill="#fff"><path d="M0 0l30 17L0 34z"/></svg></button>
+<div id="bar" hidden>
+  <button id="play" aria-label="Play"><svg width="16" height="18" viewBox="0 0 16 18" fill="#fff"><path/></svg></button>
+  <input id="line" type="range" min="0" value="0" step="0.1" aria-label="Second of the song"><output id="clock"></output>
+  <button id="full" aria-label="Full screen"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#fff" stroke-width="2"><path d="M1 6V1h5M12 1h5v5M17 12v5h-5M6 17H1v-5"/></svg></button>
+</div>
+<p id="note" role="alert"></p>
+<script src="room.js"></script>
+<script>
+/* SPDX-License-Identifier: AGPL-3.0-only */
+// A creation, or a piece that grows from a whole song, together with that song. The sound is the clock and the stage follows it. Nothing sounds before somebody presses play.
+// Addresses: ?creation=altum-tokyo, or ?piece=valley&song=night with a song from the room, any choice such as &light=warm, &t=128 the second it starts from, &quality=preview for a cooler Mac, &mute for tests, &room= the folder of a creation or a song that isn't in the library.
+const ask = new URLSearchParams(location.search), $ = id => document.getElementById(id), root = document.documentElement, sound = new Audio(), LATE = .03;
+let stage, piece, silent = false, heard = false, held = false, idle = 0;
+const fail = text => { document.title = `failed · ${text}`; $('note').textContent = text; }, tell = message => stage.contentWindow.postMessage(message, '*'), clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const show = t => { if (!held) $('line').value = t; $('clock').textContent = `${clock(t)} / ${clock(piece.loop)}`; };
+// Every choice of the piece is a button that goes to its next value while the song plays on.
+const chosen = () => Object.keys(piece.options ?? {}).filter(name => ask.has(name)).map(name => `&${name}=${encodeURIComponent(ask.get(name))}`).join('');
+const choices = () => { for (const [name, {title, values}] of Object.entries(piece.options ?? {})) {
+  const keys = Object.keys(values), button = document.createElement('button'); let at = Math.max(0, keys.indexOf(ask.get(name)));
+  const say = () => { button.textContent = values[keys[at]]; button.setAttribute('aria-label', `${title}: ${values[keys[at]]}. Change it`); };
+  button.className = 'choice'; button.onclick = () => { at = (at + 1) % keys.length; say(); tell({vj: 'set', options: {[name]: keys[at]}}); look(); }; say(); $('full').before(button);
+} };
+const last = () => piece.loop - .02, now = () => Math.min(last(), sound.currentTime);
+const look = () => { root.classList.remove('away'); clearTimeout(idle); if (!sound.paused || sound.ended) idle = setTimeout(() => root.classList.add('away'), 2200); };
+const turn = () => { if (!stage) return; if (sound.paused) { if (sound.ended || sound.currentTime >= last()) sound.currentTime = 0; sound.play().catch(e => fail(`The song can not be played. ${e.message}`)); } else sound.pause(); };
+const go = t => { sound.currentTime = Math.max(0, Math.min(last(), t)); tell({vj: 'seek', t: now()}); show(now()); look(); };
+const sign = () => { const on = !sound.paused; $('play').querySelector('path').setAttribute('d', on ? 'M1 0h5v18H1zM10 0h5v18h-5z' : 'M1 0l15 9-15 9z'); $('play').setAttribute('aria-label', on ? 'Pause' : 'Play'); };
+
+Object.assign(VJ, {piece: p => { piece = p; }, creation: p => { piece = {title: p.title, sound: p.sound, loop: p.duration, options: p.options}; }, world: () => ({}), wall: () => ({})});
+const song = /^[a-z0-9-]+$/.test(ask.get('song') ?? '') ? ask.get('song') : null, home = VJ.room && `&room=${encodeURIComponent(VJ.room)}`;
+const made = ask.get('creation'), id = made ?? ask.get('piece') ?? 'valley', script = document.createElement('script');
+script.onerror = () => fail(`There is no ${made ? 'creation' : 'piece'} called ${id}.`);
+script.onload = () => {
+  if (song && piece) piece.sound = `songs/${song}.mp3`;
+  if (!piece?.sound) return fail(`${piece?.title ?? id} has no song of its own. Add &song= and the name of one.`);
+  sound.src = (made || song ? VJ.room : '') + piece.sound; sound.preload = 'auto'; sound.muted = ask.has('mute'); $('line').max = last();
+  const from = Math.min(last(), Math.max(0, +ask.get('t') || 0)); sound.addEventListener('loadedmetadata', () => { sound.currentTime = from; }, {once: true});
+  const frame = document.createElement('iframe'); frame.title = piece.title; frame.tabIndex = -1; frame.src = `stage.html?${made ? 'creation' : 'piece'}=${id}&t=${from}&still&quality=${ask.get('quality') === 'preview' ? 'preview' : 'present'}${song ? `&song=${song}` : ''}${home}${chosen()}`; document.body.prepend(frame);
+  addEventListener('message', ({source, data}) => {
+    if (source !== frame.contentWindow || !data?.vj) return;
+    if (data.vj === 'failed') return fail(data.message);
+    if (data.vj === 'ready' && !silent) { stage = frame; choices(); root.classList.add('shown'); $('start').hidden = false; show(from); document.title = `ready · ${piece.title}`; }
+    // The stage counts by itself between two of these, four times a second. It is put right only when it has drifted so far that one could notice.
+    if (data.vj === 'state' && data.on && !sound.paused) { globalThis.drift = data.t - sound.currentTime; if (Math.abs(drift) > LATE) tell({vj: 'seek', t: now()}); show(now()); }
+  });
+};
+script.src = made ? `${VJ.room}creations/${id}/plan.js` : `pieces/${id}.js`; document.head.append(script);
+
+sound.addEventListener('playing', () => { heard = true; $('start').hidden = true; $('bar').hidden = false; tell({vj: 'seek', t: now()}); tell({vj: 'run', on: true}); sign(); look(); });
+for (const e of ['pause', 'ended', 'waiting']) sound.addEventListener(e, () => { if (!stage || !heard) return; tell({vj: 'run', on: false}); tell({vj: 'seek', t: now()}); show(now()); sign(); look(); });
+sound.addEventListener('error', () => { silent = true; fail(`${piece.sound} is missing. \`node vj.mjs song\` puts it there.`); });
+$('plane').onclick = $('start').onclick = $('play').onclick = turn; $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen();
+$('line').oninput = () => { held = true; go(+$('line').value); }; $('line').onchange = () => { held = false; }; addEventListener('pointermove', look);
+addEventListener('keydown', e => { if (!stage || e.metaKey || e.ctrlKey || e.altKey) return; const step = {ArrowLeft: -5, ArrowRight: 5}[e.key]; if (step) { e.preventDefault(); go(sound.currentTime + step); } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); if (!e.repeat) turn(); } else if (e.key === 'f') $('full').click(); });
+</script>
+</html>
