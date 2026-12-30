@@ -10,5 +10,17 @@ declarations are unminified source in dist/esm/, dist/browser/ and dist/types/. 
 from an extracted copy with node scripts/build.mjs --from-package.
 Project repository: https://github.com/appautomaton/setloom
 
-This package has zero runtime dependencies and does not bundle third-party
-icon sets or audio assets.
+This package has zero runtime dependencies and holds no recordings, no fonts and
+no icon sets. The VJ library in vj/ carries the work of others in two places:
+
+three.js
+  Copyright (c) 2010-2026 three.js authors
+  Licensed under the MIT License. Full text: vj/lib/three.LICENSE
+  Source: https://github.com/mrdoob/three.js
+  vj/lib/three.js is release 0.188.0 with some of its add-ons, bundled into one
+  script by vj/lib/build-three.mjs.
+
+Typefaces on the signs of Tokyo
+  Licensed under the SIL Open Font License 1.1: https://openfontlicense.org
+  Copyright holders: vj/scenes/tokyo/signs/fonts/LICENCES.txt
+  vj/scenes/tokyo/signs/sheet.js is a picture of lettering set in them.

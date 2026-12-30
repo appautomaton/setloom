@@ -1305,7 +1305,8 @@ test('package.json maintains zero runtime deps, strict tarball allowlist, valid 
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.dependencies, undefined);
   assert.deepEqual(pkg.files, [
-    'dist/', 'bin/', 'guides/', 'scripts/build.mjs',
+    'dist/', 'bin/', 'guides/', 'vj/', '!vj/type/', '!vj/songs/*.mp3', '!vj/scenes/tokyo/signs/fonts/*.ttf',
+    '!vj/scenes/tokyo/signs/sheet.webp', '!vj/scenes/tokyo/signs/stills.js', 'scripts/build.mjs',
     'examples/score-plate/app.js', 'examples/score-plate/generate-audio.mjs',
     'examples/score-plate/index.html', 'examples/score-plate/score.js', 'examples/score-plate/style.css',
     'examples/visuals/live.html', 'examples/visuals/own-form.html', 'examples/visuals/sheet.html',
@@ -1323,7 +1324,7 @@ test('package.json maintains zero runtime deps, strict tarball allowlist, valid 
     const entries = typeof target === 'string' ? [target] : Object.values(target);
     for (const rel of entries) {
       assert.equal(
-        fs.existsSync(path.join(PKG_DIR, rel)),
+        fs.existsSync(path.join(PKG_DIR, rel.replace(/\*$/, ''))),
         true,
         `Export ${subpath} -> ${rel} missing from dist/`
       );

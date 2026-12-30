@@ -7,16 +7,16 @@ import {cpSync, existsSync, readFileSync, rmSync, statSync, writeFileSync} from 
 import {join, relative, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import vm from 'node:vm';
-import {find as fileOf, LIBRARY as HERE} from './room.mjs';
+import {CLONE, find as fileOf, LIBRARY as HERE, spoken} from './room.mjs';
 
-const USE = 'node vj.mjs show tokyo --mix song.mp3 --out FOLDER [--stems FOLDER] [--midi FILE_OR_FOLDER] [--title TEXT] [--cover SECOND] [--font NAME] [light=cold]';
+const USE = 'node vj.mjs show night-tokyo --mix song.mp3 --out FOLDER [--stems FOLDER] [--midi FILE_OR_FOLDER] [--title TEXT] [--cover SECOND] [--font NAME] [light=cold]';
 const read = (...path) => readFileSync(join(...path), 'utf8');
 const MEASURED = '// Everything below is measured from the song.';   // `setloom page` writes this line into song.js.
 
-// How a picture is called and every file it needs, from this folder. A creation brings its plan and is played in a piece, and some pieces need one too.
+// How a picture is called and every file it needs, from this folder. A creation brings its plan and is played in a piece.
 function pictureOf(piece, creation) {
-  const address = creation ? `creation=${creation}` : `piece=${piece.id}`, plan = creation ?? piece.creation;
-  const files = ['stage.html', 'room.js', 'stage.js', 'engines.js', ...plan ? ['plan.js', 'act.js'].map(file => `creations/${plan}/${file}`).filter(file => existsSync(fileOf(file))) : [], `pieces/${piece.id}.js`, ...piece.files];
+  const address = creation ? `creation=${creation}` : `piece=${piece.id}`;
+  const files = ['stage.html', 'room.js', 'stage.js', 'engines.js', ...creation ? ['plan.js', 'act.js'].map(file => `creations/${creation}/${file}`).filter(file => existsSync(fileOf(file))) : [], `pieces/${piece.id}.js`, ...piece.files];
   if (piece.source) files.push(piece.source);   // Two pieces load this one themselves, so it isn't in their `files`.
   // A licence that lies beside a file has to go where the file goes.
   const licences = files.map(file => file.replace(/\.js$/, '.LICENSE')).filter(file => file.endsWith('.LICENSE') && existsSync(fileOf(file)));
@@ -86,6 +86,11 @@ export function makeShow(args, find, planOf, wrong) {
   if (given.values.font && !existsSync(type)) wrong(`${type} is missing. Put the file there, or leave --font out.`);
   // A creation is a piece with a name, a length and a song of its own.
   const [id, ...wishes] = positionals, plan = planOf(id), card = find(plan?.scene ?? id), piece = plan ? {...card, title: plan.title, loop: plan.duration, sound: plan.sound} : card;
+  // Shown by itself such a scene would play the song of its example under the sound of another one.
+  if (!plan && card.creation) wrong(`${card.title} needs a creation, which says what your song does there. Make one, and then a Show of it:
+  node vj.mjs song night --mix ${mix} --midi FILE_OR_FOLDER --stems FOLDER
+  node vj.mjs create night-${card.id} --scene ${card.id} --song night
+  node vj.mjs show night-${card.id} --mix ${mix} --out ${out}`);
   const folder = resolve(out), picture = pictureOf(piece, plan && id), second = Number(cover);
   const choices = {...piece.options, ...plan?.options};
   for (const wish of wishes) {
@@ -143,5 +148,5 @@ ${measured}`);
   const size = picture.files.reduce((sum, file) => sum + statSync(fileOf(file)).size, 0);
   console.log(`${join(folder, 'index.html')}\n  Open it from disk. Space plays. With ?t=60 behind the name it opens at that second.`);
   console.log(`${join(folder, 'picture')}\n  Its own copy of ${piece.title}: ${picture.files.length} files, ${(size / 1e6).toFixed(1)} MB. Later changes in the library don't reach it.`);
-  if (!piece.sound) console.log(`${piece.title} plays notes of its own for ${piece.loop} s and then starts again. To make it play your song:\n  ${piece.song}`);
+  if (!piece.sound) console.log(`${piece.title} plays notes of its own for ${piece.loop} s and then starts again. To make it play your song:\n  ${spoken(piece.song)}${CLONE}`);
 }

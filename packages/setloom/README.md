@@ -9,15 +9,16 @@ first second to the last. The package has two halves that share one clock:
   in the song.
 - **Pictures** that move with the song's own notes. There are two kinds, [described below](#two-kinds-of-pictures).
 
-Nothing starts by itself, nothing is loaded from elsewhere, and there are no runtime dependencies. You need Node 20 or
-later to build a page and a browser to open it.
+Nothing starts by itself, nothing is loaded from elsewhere, and there are no runtime dependencies. You need Node 22.18 or
+later for the VJ library, Node 20 for everything else, and a browser to open what you make.
 
 ## What do you want to do?
 
 | You want to | Start here |
 | --- | --- |
-| Give a song a picture with real light and real shapes | The [VJ library](vj/README.md), in the repository |
-| Get a page for a song in one command, from npm | [`page`](#make-a-page-for-a-song) |
+| See the pictures with real light and real shapes | `npx @appautomaton/setloom vj` prints the address of a page with all of them |
+| Give your song a street in Tokyo | [A Show in Tokyo](#a-show-in-tokyo) |
+| Get a page for a song in one command | [`page`](#make-a-page-for-a-song) |
 | Direct a drawing: scenes, looks, colours, timing | `npx @appautomaton/setloom catalog`, the `song.js` that `page` writes, and the [visuals guide](guides/visuals.md) |
 | Put a drawing into a page of your own | [In your own page](#in-your-own-page) |
 | Put the player into a page of your own, with stems, loops or your own layout | [Player guide](guides/player.md) |
@@ -28,14 +29,29 @@ later to build a page and a browser to open it.
 
 ## Two kinds of pictures
 
-![Twelve pieces of the VJ library: machines, a desk, a plum tree, a willow, a snow crystal, cut glass, sweets, gems, cut paper, a grand piano, a valley and a street in Tokyo](../../docs/images/vj-library.webp)
+![Twelve pieces of the VJ library: machines, a desk, a plum tree, a willow, a snow crystal, cut glass, sweets, gems, cut paper, a grand piano, a valley and a street in Tokyo](https://raw.githubusercontent.com/appautomaton/setloom/main/docs/images/vj-library.webp)
 
 - **[The VJ library](vj/README.md)** is what we recommend. It has seventeen pieces with light, depth and materials that look real, and a street in Tokyo that a song can build, light and black out. It makes
-  Shows with `show` and MP4 films with `record`. It is in the repository and not yet in the npm package.
-- **The drawings** in `src/visuals/` came first. They are flat figures in many looks and palettes, such as a piano, a tree or a whale, and `page` puts one behind a song in a single command. The npm package
-  has these. The published pages of our first songs use them.
+  Shows with `show` and MP4 films with `record`. Tokyo takes any song. The other sixteen play songs of ours until you name the parts of your song in their files, and for that you work in a clone of the
+  [repository](https://github.com/appautomaton/setloom).
+- **The drawings** came first. They are flat figures in many looks and palettes, such as a piano, a tree or a whale, and `page` puts one behind a song in a single command. The published pages of our first
+  songs use them.
 
 Both make the same page around the picture, with the same player.
+
+## A Show in Tokyo
+
+This needs [FFmpeg](https://ffmpeg.org) on your path. Run it in the folder of your song.
+
+```sh
+npx @appautomaton/setloom vj song night --mix night.mp3 --midi midi/ --stems stems/    # reads the song once, and prints who plays what
+npx @appautomaton/setloom vj create night-tokyo --scene tokyo --song night            # a small creation that already works, and an address to watch it
+npx @appautomaton/setloom vj show night-tokyo --mix night.mp3 --stems stems/ --title "Night" --out night
+```
+
+The first two commands write into a folder `setloom-vj/`. Your creation is `setloom-vj/creations/night-tokyo/creation.ts`: it says which part of the song lights which lamps, when it rains and where the camera
+goes. After every change run `vj make night-tokyo`, and `vj cues tokyo` lists everything a song can do there. The last command makes the page, in a folder that opens from disk and works on any web host. The
+[guide of the library](vj/README.md) has the rest, also how to record an MP4.
 
 ## Make a page for a song
 
@@ -89,7 +105,7 @@ recording. `--layout folio` gives it a light layout.
 ## In your own page
 
 ```sh
-npm install --save-exact @appautomaton/setloom@0.2.9
+npm install --save-exact @appautomaton/setloom@0.3.0
 ```
 
 ```js
@@ -135,9 +151,9 @@ the pictures.
 On a public site you can load a fixed version instead of copying it:
 
 ```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/setloom.css">
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/setloom.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.2.9/dist/browser/visuals.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.3.0/dist/browser/setloom.css">
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.3.0/dist/browser/setloom.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@appautomaton/setloom@0.3.0/dist/browser/visuals.js"></script>
 ```
 
 ## What is in the package
@@ -145,7 +161,7 @@ On a public site you can load a fixed version instead of copying it:
 | Path | What it is |
 | --- | --- |
 | `bin/` | The commands. |
-| `vj/` | The VJ library. Only in the repository. |
+| `vj/` | The VJ library: `vj/README.md`, and `vj/review/index.html` to look through it. |
 | `guides/visuals.md`, `guides/player.md` | Everything about each half. |
 | `examples/visuals/live.html` | Any picture, moving, with a menu for each choice. Opens from disk. |
 | `examples/visuals/sheet.html` | Stills of many combinations side by side. |
@@ -178,4 +194,4 @@ In an unpacked npm archive, `node scripts/build.mjs --from-package --check` chec
 
 Code is licensed under **AGPL-3.0-only**. The pages made by the command link to its source. See `LICENSE` and `NOTICE`.
 Documentation is **CC BY-SA 4.0**. The package holds no recordings and no fonts. The VJ library carries three.js under the MIT
-license, and a picture of signs set in open fonts, see [LICENSES/NOTICE](../../LICENSES/NOTICE).
+license, and a picture of signs set in open fonts. `NOTICE` names both.

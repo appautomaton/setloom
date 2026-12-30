@@ -34,7 +34,9 @@ jobs:
           JS
       - name: Test and pack
         run: |
-          node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs
+          # The tests make a page and a creation from a recording. Without FFmpeg they would be skipped or fail.
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          node --test tests/audition_transport.mjs packages/setloom/tests/package.test.mjs packages/setloom/tests/vj.test.mjs
           node packages/setloom/scripts/build.mjs --check
           cd packages/setloom
           npm pack --pack-destination "$RUNNER_TEMP"

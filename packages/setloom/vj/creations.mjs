@@ -2,13 +2,27 @@
 // The two commands that bring a song in: `song` measures it once, and `make` turns a creation into the plan its scene reads.
 import {execFileSync} from 'node:child_process';
 import {existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {tmpdir} from 'node:os';
-import {dirname, join, relative, resolve} from 'node:path';
+import {dirname, join, relative, resolve, sep} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
-import {find, LIBRARY, list, ROOM} from './room.mjs';
+import {find, INSTALLED, LIBRARY, list, ROOM, spoken} from './room.mjs';
 
 const PACKAGE = resolve(LIBRARY, '..');
+
+// A creation imports the library by its name in npm, wherever the library lies. So a creation can be moved, and it still runs when npm has put the next version into another folder.
+// Node takes the types out of a .ts file by itself, but never in node_modules, so there we do it. Its warning that this function is new is of no use to anybody here.
+// A creation is always a module, also in a project whose package.json says that its files are CommonJS.
+const NAME = '@appautomaton/setloom/vj/', HOME = pathToFileURL(LIBRARY + sep).href;
+const untyped = url => { const warn = process.emitWarning; process.emitWarning = () => {}; try { return stripTypeScriptTypes(readFileSync(new URL(url), 'utf8')); } finally { process.emitWarning = warn; } };
+registerHooks({
+  resolve: (name, context, next) => name.startsWith(NAME) ? {url: new URL(name.slice(NAME.length), HOME).href, shortCircuit: true} : next(name, context),
+  load: (url, context, next) => !url.endsWith('.ts') ? next(url, context)
+    : INSTALLED && url.startsWith(HOME) ? {format: 'module', source: untyped(url), shortCircuit: true}
+    : next(url, {...context, format: 'module-typescript'}),
+});
+
 export const creations = () => list('creations').filter(id => existsSync(find('creations', id, 'creation.ts')));
 
 // The plan as it was last made, or null.
@@ -50,7 +64,8 @@ export function known(name) {
 // What creations/<id>/plan.js should be: creation.ts, run again.
 export async function compose(id) {
   const file = find('creations', id, 'creation.ts'); if (!existsSync(file)) throw new Error(`There is no creations/${id}/creation.ts. There are: ${creations().join(', ')}.`);
-  const {default: plan} = await import(pathToFileURL(file));
+  // Node says what is wrong in the file, and only in its stack also where.
+  const {default: plan} = await import(pathToFileURL(file)).catch(e => { const line = /creation\.ts:(\d+)/.exec(e.stack)?.[1]; throw line ? new Error(`line ${line}: ${e.message}`) : e; });
   const text = `// Written by \`node vj.mjs make ${id}\` from creation.ts. Changes here are lost.\nVJ.creation(${JSON.stringify({id, act: existsSync(join(dirname(file), 'act.js')), ...plan})});\n`;
   return {plan, text};
 }
@@ -62,9 +77,9 @@ export async function make(id) {
 
 // A creation of one's own to begin with: the starter of the scene, with the busiest part of the song in it.
 export function begin(id, scene, name) {
-  const data = known(name), folder = join(ROOM, 'creations', id), starter = join(LIBRARY, 'scenes', scene, 'starter'), library = relative(folder, LIBRARY);
+  const data = known(name), folder = join(ROOM, 'creations', id), starter = join(LIBRARY, 'scenes', scene, 'starter');
   const busy = data.parts.map((part, i) => [data.notes.filter(n => n[4] === i).length, part]).sort((a, b) => b[0] - a[0]).map(([, part]) => part), bars = Math.floor(data.duration * data.bpm / 240);
-  const fill = text => text.replaceAll('../../', `${library}/`).replaceAll('$SONG', name).replaceAll('$PART', busy[0].replaceAll("'", "\\'")).replaceAll('$OTHER', (busy[1] ?? busy[0]).replaceAll("'", "\\'")).replaceAll('$HALF', Math.round(bars / 2)).replaceAll('$END', bars - 1);
+  const fill = text => spoken(text).replaceAll('$SONG', name).replaceAll('$PART', busy[0].replaceAll("'", "\\'")).replaceAll('$OTHER', (busy[1] ?? busy[0]).replaceAll("'", "\\'")).replaceAll('$HALF', Math.round(bars / 2)).replaceAll('$END', bars - 1);
   const files = ['creation.ts', 'act.js'].map(file => [join(folder, file), fill(readFileSync(join(starter, file), 'utf8'))]);
   mkdirSync(folder, {recursive: true}); for (const [file, text] of files) writeFileSync(file, text);
 }

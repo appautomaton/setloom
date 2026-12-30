@@ -60,9 +60,10 @@ build/
 *.[tT][iI][fF][fF]
 *.[bB][mM][pP]
 *.[sS][vV][gG]
-# The pictures in the README are the exception.
+# The pictures in the README and on the review page of the VJ library are the exception.
 !/docs/images/*.svg
 !/docs/images/*.webp
+!/packages/setloom/vj/stills/*.webp
 
 # MIDI and control data can be public production inputs. Private scores belong
 # under /local/ or /tmp/ regardless of format.

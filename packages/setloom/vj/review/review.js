@@ -40,7 +40,8 @@ function after(name, ms, run) { clearTimeout(later[name]); later[name] = run && 
 
 /* What was said about each piece: the catalogue, and on top of it what was said on this page */
 
-const STORE = 'setloom.vj.review';
+// Only a room with verdicts has something to judge. Everybody else looks at the pieces, and has a memory of their own, because all pages from disk share one.
+const JUDGED = pieces.some(p => p.verdict), STORE = JUDGED ? 'setloom.vj.review' : 'setloom.vj.look';
 let saved = {verdicts: {}, copied: '', last: null};
 try { saved = {...saved, ...JSON.parse(localStorage.getItem(STORE))}; } catch {}
 const save = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch {} };
@@ -118,6 +119,7 @@ const copyWords = n => `Copy ${n} ${n === 1 ? 'verdict' : 'verdicts'}`;
 
 const say = text => { $('#said').textContent = text; };
 function describe(p) {
+  if (!JUDGED) return `${p.no} ${p.title}`;
   const v = verdict(p);
   if (v.by === 'user') return `${p.no} ${p.title}. ${SAYS[v.state].is}.${v.words ? ` ${v.words}` : ''}`;
   return `${p.no} ${p.title}. Undecided.${v.state !== 'open' ? ` Suggested: ${v.state}.` : ''}`;
@@ -245,7 +247,7 @@ function makeCard() {
   tools.append(button('Present', () => present(true), {'aria-keyshortcuts': 'p'}), stop);
 
   c.el = h('div', {class: 'card', role: 'group', 'aria-label': 'This piece'},
-    h('div', {class: 'say'}, judging, slot, tools,
+    h('div', {class: 'say'}, JUDGED && judging, JUDGED && slot, tools,
       button('All', () => showAll(), {class: 'goall', 'aria-keyshortcuts': 'a'})),
     h('div', {class: 'piece'}, name, about, choices, h('div', {class: 'arrows'}, prior, next)));
 
@@ -507,7 +509,7 @@ const summary = h('div', {class: 'sum'});
 const grid = h('div', {class: 'grid'});
 let only = null;
 all.append(summary, grid, h('p', {class: 'keys'},
-  'Arrows go on, Space stops, and a number opens that piece. For everything else the key is the first letter of the word: Keep, Fix, Drop, Present, All.'));
+  `Arrows go on, Space stops, and a number opens that piece. For everything else the key is the first letter of the word: ${JUDGED ? 'Keep, Fix, Drop, ' : ''}Present, All.`));
 
 for (const p of pieces) {
   const number = plate(p.no), line = h('i');
@@ -536,7 +538,7 @@ function sum() {
   const filter = (state, words) => button(h('span', null, words), () => { only = state; sum(); }, {'aria-pressed': only === state});
   summary.replaceChildren(
     filter(null, `${pieces.length - (count.drop ?? 0)} pieces`),
-    ...['keep', 'fix', 'drop', 'open'].filter(s => count[s]).map(s => filter(s, `${count[s]} ${SAYS[s].many}`)));
+    ...['keep', 'fix', 'drop', 'open'].filter(s => JUDGED && count[s]).map(s => filter(s, `${count[s]} ${SAYS[s].many}`)));
   if (pieces.some(p => verdict(p).by !== 'user' && verdict(p).state !== 'open')) summary.append(h('p', {class: 'dots'}, 'Dots are a suggestion, ink is your word.'));
   const n = toHandOver();
   if (n) summary.append(button(copyWords(n), copy, {class: 'copy'}));
@@ -658,7 +660,7 @@ function digit(d) {
 }
 
 function press(key) {
-  const k = key.toLowerCase(), piece = looked(), state = {k: 'keep', f: 'fix', d: 'drop'}[k];
+  const k = key.toLowerCase(), piece = looked(), state = JUDGED && {k: 'keep', f: 'fix', d: 'drop'}[k];
   if (/^\d$/.test(k)) digit(k);
   else if (mode === 'all') {
     const i = [...cells.values()].findIndex(c => c.piece === piece), cols = +grid.style.getPropertyValue('--cols');

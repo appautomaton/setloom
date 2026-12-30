@@ -45,10 +45,38 @@ test('a song and an empty folder become a creation and a page', () => {
     assert.match(fs.readFileSync(at('page/song.js'), 'utf8'), /picture\/stage\.html\?creation=night-tokyo/);
 
     // What somebody did wrong is one sentence, and it names what there is.
-    for (const [args, message] of [[['make', 'day']], [['create', 'day', '--scene', 'wall', '--song', 'night'], /wall has no cues/], [['song', 'day'], /no song "day"/], [['verdict', '1', 'keep', 'good'], /verdicts\.json/], [['record', 'day', '--mix', 'x', '--out', 'y'], /which creation/]]) {
+    for (const [args, message] of [[['make', 'day']], [['create', 'day', '--scene', 'wall', '--song', 'night'], /wall has no cues/], [['song', 'day'], /no song "day"/], [['verdict', '1', 'keep', 'good'], /verdicts\.json/], [['record', 'day', '--mix', 'x', '--out', 'y'], /which creation/], [['show', 'tokyo', '--mix', at('night.wav'), '--out', at('other')], /Tokyo needs a creation/], [['song', 'Night', '--mix', at('night.wav')], /small letters/]]) {
       const {status, stderr} = run(...args, '--room', at('room'));
       assert.ok(status === 1 && (message ?? /There is no creations\/day/).test(stderr) && !/\n\s+at /.test(stderr), stderr);
     }
+  } finally { fs.rmSync(home, {recursive: true, force: true}); }
+});
+
+// What is in the npm package is what Git has: no typeface, no recording and nothing else that only lies on this machine.
+test('from npm the library works in an empty folder and stays as it was published', () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'setloom-npm-'))), at = (...p) => path.join(home, ...p), pack = path.join(VJ, '..'), installed = at('node_modules/@appautomaton/setloom');
+  const files = (folder, inside = '') => fs.readdirSync(path.join(folder, inside), {withFileTypes: true}).flatMap(f => f.isDirectory() ? files(folder, `${inside}${f.name}/`) : [`${inside}${f.name}`]).sort();
+  const prints = () => files(installed).map(file => { const {size, mtimeMs} = fs.statSync(path.join(installed, file)); return [file, size, mtimeMs]; });
+  const env = {...process.env, SETLOOM_VJ_ROOM: ''}, vj = (...args) => spawnSync(process.execPath, [path.join(installed, 'bin/setloom.mjs'), 'vj', ...args], {encoding: 'utf8', cwd: home, env});
+  const ok = (...args) => { const {status, stdout, stderr} = vj(...args); assert.equal(status, 0, stdout + stderr); assert.equal(stderr, '', 'no warning of Node'); assert.doesNotMatch(stdout, /node (packages\/setloom\/vj\/)?vj\.mjs/, 'the commands are called as they are here'); return stdout; };
+  try {
+    execFileSync(process.execPath, [path.join(pack, 'scripts/build.mjs')], {stdio: 'pipe'});
+    execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--pack-destination', home], {cwd: pack, stdio: 'pipe'});
+    fs.mkdirSync(installed, {recursive: true}); execFileSync('tar', ['-xzf', at(fs.readdirSync(home).find(f => f.endsWith('.tgz'))), '-C', installed, '--strip-components=1']);
+    const git = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z', 'vj'], {cwd: pack, encoding: 'utf8'}).split('\0').filter(file => file && fs.existsSync(path.join(pack, file))).map(file => file.slice(3)).sort();
+    assert.deepEqual(files(path.join(installed, 'vj')), [...new Set(git)]);
+
+    // Somebody's project: CommonJS, and with a file that is called like one of ours.
+    const before = prints(); fs.writeFileSync(at('package.json'), '{"type": "commonjs"}'); fs.writeFileSync(at('night.mid'), midi()); fs.writeFileSync(at('stage.js'), 'throw new Error("not the stage of the library")');
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=110:duration=16', at('night.wav')]);
+    assert.match(ok('list'), /review\/index\.html/); assert.match(ok('cues', 'tokyo'), /hours/); assert.ok(ok('show', 'gem').includes(path.join(installed, 'vj/scenes/worlds/stones.js'))); assert.ok(!fs.existsSync(at('setloom-vj')), 'looking leaves nothing behind');
+    ok('song', 'night', '--mix', 'night.wav', '--midi', 'night.mid'); const made = ok('create', 'night-tokyo', '--scene', 'tokyo', '--song', 'night'); ok('check');
+    const [, page, room] = /file:\/\/(\S+)\?creation=night-tokyo&room=(\S+)/.exec(made); assert.ok(fs.existsSync(new URL(`${roomOf(room)}creations/night-tokyo/plan.js`, `file://${page}`)));
+    ok('show', 'night-tokyo', '--mix', 'night.wav', '--midi', 'night.mid', '--out', 'page'); assert.equal(fs.readFileSync(at('page/picture/stage.js'), 'utf8'), fs.readFileSync(path.join(VJ, 'stage.js'), 'utf8'));
+    for (const args of [['new', 'night-train'], ['take', 'night.mid']]) assert.match(vj(...args).stderr, /Do it in a clone/);
+    const creation = at('setloom-vj/creations/night-tokyo/creation.ts'), text = fs.readFileSync(creation, 'utf8'), line = text.split('\n').findIndex(l => l.includes("hear('night')")) + 1;
+    fs.writeFileSync(creation, text.replace("hear('night')", 'hear(')); assert.match(vj('make', 'night-tokyo').stderr, new RegExp(`^creations/night-tokyo: line ${line}: [^\\n]+\\n$`)); fs.writeFileSync(creation, text);
+    assert.deepEqual(fs.readdirSync(at('setloom-vj')).sort(), ['catalog.js', 'creations', 'songs']); assert.deepEqual(prints(), before);
   } finally { fs.rmSync(home, {recursive: true, force: true}); }
 });
 

@@ -67,7 +67,7 @@ script.src = made ? `${VJ.room}creations/${id}/plan.js` : `pieces/${id}.js`; doc
 
 sound.addEventListener('playing', () => { heard = true; $('start').hidden = true; $('bar').hidden = false; tell({vj: 'seek', t: now()}); tell({vj: 'run', on: true}); sign(); look(); });
 for (const e of ['pause', 'ended', 'waiting']) sound.addEventListener(e, () => { if (!stage || !heard) return; tell({vj: 'run', on: false}); tell({vj: 'seek', t: now()}); show(now()); sign(); look(); });
-sound.addEventListener('error', () => { silent = true; fail(`${piece.sound} is missing. \`node vj.mjs song\` puts it there.`); });
+sound.addEventListener('error', () => { silent = true; fail(`${piece.sound} is missing. The command \`song\` puts it there. Without sound the picture is at stage.html?${made ? 'creation' : 'piece'}=${id}`); });
 $('plane').onclick = $('start').onclick = $('play').onclick = turn; $('full').onclick = () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen();
 $('line').oninput = () => { held = true; go(+$('line').value); }; $('line').onchange = () => { held = false; }; addEventListener('pointermove', look);
 addEventListener('keydown', e => { if (!stage || e.metaKey || e.ctrlKey || e.altKey) return; const step = {ArrowLeft: -5, ArrowRight: 5}[e.key]; if (step) { e.preventDefault(); go(sound.currentTime + step); } else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); if (!e.repeat) turn(); } else if (e.key === 'f') $('full').click(); });

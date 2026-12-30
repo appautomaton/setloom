@@ -6,12 +6,16 @@ Seventeen moving pictures, each made of light and real shapes: a wall of small m
 Every one is a drawing in code, and the notes of a song move it. Open `review/index.html` from disk to look through all of them. Nothing needs a server or a build.
 
 ```sh
-node packages/setloom/vj/vj.mjs                 # every command, with one line about it
+node packages/setloom/vj/vj.mjs                 # every command, with one line about it, and the address of the review page
 node packages/setloom/vj/vj.mjs list            # every piece: number, name, cost, and what is seen
 ```
 
-You need Node 22.18 or later, because creations are TypeScript that Node runs as it is. `song`, `show` and `record` also need FFmpeg, and `song` and `show` need the package built once with
-`node packages/setloom/scripts/build.mjs`. The library is in the repository and not yet in the npm package.
+**From npm** the same commands are `npx @appautomaton/setloom vj` and `npx @appautomaton/setloom vj list`. So read `node packages/setloom/vj/vj.mjs` below as `npx @appautomaton/setloom vj`. What you make then
+goes into the folder `setloom-vj` where you run the command, which is [your room](#your-own-room). Whatever changes the library itself needs a clone of the repository: a new piece, or your song in a piece other
+than Tokyo.
+
+You need Node 22.18 or later, because creations are TypeScript that Node runs as it is. `song`, `show` and `record` also need FFmpeg, and in a clone `song` and `show` need the package built once with
+`node packages/setloom/scripts/build.mjs`.
 
 What changes often may lean on what changes rarely, and never the other way round:
 
@@ -42,7 +46,8 @@ export SETLOOM_VJ_ROOM=~/my-room                # or --room FOLDER behind a comm
 | `type/<name>.woff2` | Typefaces for your Shows |
 | `catalog.js`, `prints.js` | Written by `build` and `prints` |
 
-A page is told with `&room=` where that is, as a path from the library. The commands print the whole address. Without a room the library is its own.
+A page is told with `&room=` where that is, as a path from the library. The commands print the whole address. Without a room a clone is its own, and the library from npm takes the folder `setloom-vj` where the
+command runs. It makes that folder when it first has something to put there.
 
 ## Make a creation
 
@@ -56,8 +61,8 @@ node packages/setloom/vj/vj.mjs make night-tokyo                                
 ```
 
 ```ts
-import {compose, hear} from '../../compose.ts';               // `create` writes the right paths
-import {tokyo} from '../../scenes/tokyo/cues.ts';
+import {compose, hear} from '@appautomaton/setloom/vj/compose.ts';     // The commands know where that is, wherever this file lies
+import {tokyo} from '@appautomaton/setloom/vj/scenes/tokyo/cues.ts';
 
 const song = hear('night'), {at, notes, some, over} = song;
 
@@ -199,8 +204,8 @@ Light that does not change is worked out once and kept. What is kept may be work
 | `scenes/`, `parts/` | The drawing code. A piece names those files and does not copy them |
 | `engines.js` | What several pieces are drawn with: the worlds and the machines. Knows their files and mounts them |
 | `stage.html` | Plays one piece. `stage.js` has the clock, the size and the messages |
-| `film.html` | Plays a creation together with its song: `film.html?creation=altum-tokyo`. `?piece=valley&song=night` gives a piece the notes and the sound of a song in the room, when its parts have the names the piece asks for. The sound is the clock, nothing sounds before somebody presses play, and tests add `&mute` |
-| `review/index.html` | All pieces to look through, and in a room with verdicts to judge them |
+| `film.html` | Plays a creation together with its song: `film.html?creation=night-tokyo&room=…`, as `make` prints it. `?piece=valley&song=night` gives a piece the notes and the sound of a song in the room, when its parts have the names the piece asks for. The sound is the clock, nothing sounds before somebody presses play, and tests add `&mute` |
+| `review/index.html` | All pieces to look through. In a room with verdicts it also has the buttons to keep, fix and drop them |
 | `prints.html` | Compares every piece and every creation with `prints.js`, the standard |
 | `bench.html` | Makes the stills and measures the costs, of all pieces or of `?pieces=wall,crystal` |
 | `vj.mjs` | The command line |
@@ -208,9 +213,9 @@ Light that does not change is worked out once and kept. What is kept may be work
 | `room.mjs`, `room.js` | Where the room is, for the commands and for the pages |
 | `show.mjs`, `bridge.js` | Make the page of a finished song. `bridge.js` runs in that page and keeps the stage with the sound |
 | `record.mjs` | Takes the frames that `scenes/tokyo/record.js` draws and writes the video. Only Tokyo has the drawing half |
-| `songs/` | ALTUM, EURYDICE and Potential Well, whose scores are in [`music/`](../../../music/), and a study in D minor that `study.mjs` writes. No recordings |
+| `songs/` | ALTUM, EURYDICE and Potential Well, whose scores are in [`music/`](https://github.com/appautomaton/setloom/tree/main/music), and a study in D minor that `study.mjs` writes. No recordings |
 | `catalog.js` | The pieces and creations as data for the pages. Written by `build`, never by hand |
-| `stills/<id>.webp` | One still of each piece, 16:10, 960 pixels wide. Git leaves them out, and `bench.html` makes them |
+| `stills/<id>.webp` | One still of each piece, 16:10, 960 pixels wide, made by `bench.html`. The review page shows them |
 | `lib/three.js` | three.js 0.188.0 with a few of its add-ons, bundled into one classic script that sets `THREE`, so that it loads from disk. A piece that needs it puts `'lib/three.js'` first in `files`. MIT, licence beside it |
 
 ## A piece

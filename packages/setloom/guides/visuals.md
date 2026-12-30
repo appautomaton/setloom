@@ -2,7 +2,7 @@
 
 # Give a song a drawing
 
-This guide is about the flat drawings that the npm package has. For pictures with real light and depth, start with the [VJ library](../vj/README.md).
+This guide is about the flat drawings that `page` puts behind a song. For pictures with real light and depth, start with the [VJ library](../vj/README.md).
 
 A drawing has four choices: a **form** (what is drawn), a backdrop **behind** it, a **look** (what it is made of) and a
 **palette**. Every form works in every look and every palette, and everything that moves is driven by the song's own

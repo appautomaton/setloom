@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What there is to build a picture from, read from the code itself. `bin/setloom.mjs` explains the options.
-import {readFileSync} from 'node:fs';
+import {readFileSync, statSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {runInThisContext} from 'node:vm';
@@ -87,6 +87,7 @@ function map(score, recipe) {
 
 // A song is a score saved as JSON, a module that exports `score` and `recipe`, or the script that `page` writes, which sets `SONG`.
 async function open(file) {
+  if (!statSync(file, {throwIfNoEntry: false})?.isFile()) throw new Error(`There is no song at ${resolve(file)}. Name the song.js that \`page\` wrote.`);
   if (file.endsWith('.json')) return {score: JSON.parse(readFileSync(file, 'utf8'))};
   // The script runs as it does in a page, and so do the files it includes, which see each other's names.
   const text = readFileSync(file, 'utf8'), others = [], run = path => runInThisContext(readFileSync(path, 'utf8'), {filename: path});

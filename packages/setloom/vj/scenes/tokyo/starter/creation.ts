@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A small creation in Tokyo, to write your own in. It has one of everything: lamps on notes, a camera with a cut, an hour of its own, a choice of two lights, and an act.
-// `node packages/setloom/vj/vj.mjs cues tokyo` lists everything a song can do, and `node packages/setloom/vj/vj.mjs song $SONG` who plays what. Bars are counted from 0.
-import {compose, hear} from '../../compose.ts';
-import {tokyo} from '../../scenes/tokyo/cues.ts';
+// `node vj.mjs cues tokyo` lists everything a song can do, and `node vj.mjs song $SONG` who plays what. Bars are counted from 0.
+import {compose, hear} from '@appautomaton/setloom/vj/compose.ts';
+import {tokyo} from '@appautomaton/setloom/vj/scenes/tokyo/cues.ts';
 
 const song = hear('$SONG'), {at, notes, some, over} = song;
 

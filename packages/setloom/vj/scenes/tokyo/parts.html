@@ -11,9 +11,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 <canvas id="block" width="1920" height="1080"></canvas>
 <div class="bar"><button id="play">Grow</button><input id="time" type="range" min="0" max="24" step="0.01" value="24" aria-label="Second"><output id="second">24.0 s</output><label>Light <select id="light"><option value="day">Day</option><option value="dusk">Dusk</option><option value="night">Night</option></select></label></div>
 <section id="list"></section>
-<h2>All signs, as they lie in the sheet</h2><p>signs/designs.js</p><img src="signs/sheet.webp" alt="Seventy signs">
+<h2>All signs, as they lie in the sheet</h2><p>signs/designs.js</p><img id="signs" alt="Seventy signs">
 </main>
-<script src="../../lib/three.js"></script><script src="signs/sheet.js"></script>
+<script src="../../lib/three.js"></script><script src="signs/sheet.js"></script><script>document.getElementById('signs').src = TOKYO_SHEET.image;</script>
 <script src="kit.js"></script><script src="stuff.js"></script><script src="facade.js"></script><script src="house.js"></script><script src="fittings.js"></script><script src="roof.js"></script><script src="signs.js"></script><script src="rail.js"></script><script src="street.js"></script><script src="cars.js"></script><script src="back.js"></script><script src="city.js"></script><script src="block.js"></script><script src="exhibits.js"></script>
 <script>
 // Addresses: ?t=3.2 a second of the block, &light=dusk, &only leaves the single parts out, &part=train shows one part and nothing else, &w=1280&h=720 the size.
